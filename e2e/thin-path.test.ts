@@ -92,7 +92,7 @@ test.concurrent.each([
     await tab.getByText(/Sonnet 5\.6, medium effort · 49\.6K tokens · \d+ s/).waitFor();
     await shot("3-found");
 
-    await tab.getByRole("button", { name: "Usage, 83%" }).click();
+    await tab.getByRole("button", { name: "Usage, 5 hours 42%, Week 83%" }).click();
     const usage = tab.getByRole("dialog");
     await usage.getByRole("meter", { name: "5 hours" }).waitFor();
     await usage.getByText("1 answer, 49.6K tokens").waitFor();
@@ -222,7 +222,7 @@ test.concurrent.each([
 test.concurrent(
   "an answer shows while it is written, and stopping keeps the text so far",
   async () => {
-    const server = start("stream", 1000);
+    const server = start("stream", 1500);
     const { tab, errors, shot } = await open(server.url, 1280, 500);
     await ask(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
@@ -467,8 +467,10 @@ test.concurrent.each([
     const at = await steps.locator('[aria-current="step"]').innerText();
     expect(at).toContain("Add four short boxes");
     await showing("I'm stuck here").nth(1).click();
-    await tab.getByText('You said: I\'m stuck on step 2, "Add four short boxes".').waitFor();
-    expect(await tab.getByRole("button", { name: "I'm stuck here" }).count()).toBe(0);
+    const stuck = 'You said: I\'m stuck on step 2 of "Hand from boxes": Add four short boxes.';
+    await tab.getByText(stuck).waitFor();
+    // Later steps can need help too.
+    await showing("I'm stuck here").nth(1).waitFor();
 
     await ask(tab, "What is my path?");
     const map = tab.getByRole("region", { name: "Path to your goal" });
@@ -573,7 +575,7 @@ test.concurrent.each([
     const roadmap = tab.getByRole("region", { name: "Roadmap" });
     await ask(tab, "Drawing");
     await goal.waitFor();
-    await tab.getByText("Or type your own answer below").waitFor();
+    await tab.getByText("Pick one, or type your own below").waitFor();
     await shot("40-interview");
     await tab.getByRole("radio", { name: "Draw my own anime character" }).click();
     await tab.getByRole("button", { name: "Next", exact: true }).click();
@@ -789,6 +791,249 @@ test.concurrent.each([
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "typed answers and files keep the questions going (%i wide)",
+  async (width, height) => {
+    const server = start(`typed-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "Plan my week");
+    const first = tab.getByRole("heading", { name: "How much time do you have?" });
+    const second = tab.getByRole("heading", { name: "What do you want first?" });
+    await first.waitFor();
+    // Something else can come first, and the questions wait.
+    await tab.getByRole("button", { name: "Ask something else" }).click();
+    await tab.getByRole("button", { name: "Back to the questions" }).click();
+    await tab
+      .locator('input[type="file"]')
+      .setInputFiles({ name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Boxes") });
+    await tab.getByPlaceholder("Type your own answer").fill("Two hours on Sunday");
+    await tab.keyboard.press("Enter");
+    await second.waitFor();
+    await tab.getByText("1 file goes with your answers").waitFor();
+    await tab.getByRole("checkbox", { name: "Clean lines" }).click();
+    await shot("90-typed");
+    await ask(tab, "Hands");
+    await tab
+      .getByText(
+        "You said: How much time do you have? Two hours on Sunday / What do you want first? Clean lines, Hands",
+      )
+      .waitFor();
+    await tab.getByText("plan.txt").first().waitFor();
+    await tab.getByPlaceholder("Ask, or type / for skills").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test("a deleted space can come back, and its name is free for a fresh start", async () => {
+  const server = start("delete-space");
+  const { tab, errors, shot } = await open(server.url, 1280, 800);
+  const home = tab.getByRole("heading", { name: "What are you stuck on?" });
+  await ask(tab, "Drawing");
+  await home.waitFor();
+  await ask(tab, "I can't draw hands");
+  await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+  const remove = async () => {
+    await tab.getByRole("button", { name: "Delete space" }).click();
+    const sure = tab.getByRole("alertdialog", { name: "Delete Drawing?" });
+    await sure.waitFor();
+    await shot("91-delete-space");
+    await sure.getByRole("button", { name: "Delete", exact: true }).click();
+  };
+  await remove();
+  await tab.getByRole("button", { name: "Undo" }).click();
+  await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+  await remove();
+  await tab.getByRole("button", { name: "Restore Drawing" }).waitFor();
+  await shot("92-deleted-space");
+  await ask(tab, "Drawing");
+  await home.waitFor();
+  await tab.getByRole("button", { name: "Library, 0" }).waitFor();
+  expect(errors).toEqual([]);
+  await tab.close();
+  await server.stop(true);
+}, 60_000);
+
+/** The sample space with its first question open. */
+async function withQuestions(name: string, width = 1280, height = 800) {
+  const server = start(name);
+  const opened = await open(server.url, width, height);
+  const { tab } = opened;
+  await ask(tab, "Drawing");
+  await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+  await ask(tab, "Plan my week");
+  const first = tab.getByRole("heading", { name: "How much time do you have?" });
+  const second = tab.getByRole("heading", { name: "What do you want first?" });
+  await first.waitFor();
+  return { ...opened, server, first, second };
+}
+
+test.concurrent(
+  "questions survive a reload, another space and other messages",
+  async () => {
+    const { tab, server, errors, shot, first, second } = await withQuestions("survive");
+    await ask(tab, "Two hours");
+    await second.waitFor();
+    await tab.getByRole("checkbox", { name: "Clean lines" }).click();
+    await tab.reload();
+    await second.waitFor();
+    expect(await tab.getByRole("checkbox", { name: "Clean lines" }).isChecked()).toBe(true);
+
+    await tab.getByRole("combobox", { name: "Space" }).click();
+    await tab.getByLabel("Find a space").fill("Cloud");
+    await tab.keyboard.press("Enter");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await tab.getByRole("combobox", { name: "Space" }).click();
+    await tab.getByRole("option", { name: /Drawing/ }).click();
+    await second.waitFor();
+
+    await tab.getByRole("button", { name: "Ask something else" }).click();
+    await ask(tab, "Paper or a tablet?");
+    await tab.getByText("My pick").waitFor();
+    await shot("93-questions-wait");
+    await tab.getByRole("button", { name: "Back to the questions, 1 left" }).click();
+    await second.waitFor();
+    // A wrong answer can be changed, and own words come back to the box.
+    await tab.getByRole("button", { name: "Back", exact: true }).click();
+    await first.waitFor();
+    expect(await tab.getByRole("textbox").inputValue()).toBe("Two hours");
+    await tab.getByRole("textbox").fill("Three hours");
+    await tab.getByRole("button", { name: "Next", exact: true }).click();
+    await tab.getByRole("checkbox", { name: "A character" }).click();
+    await tab.getByRole("button", { name: "Send", exact: true }).click();
+    await tab
+      .getByText(
+        "You said: How much time do you have? Three hours / What do you want first? A character",
+      )
+      .waitFor();
+    await tab.reload();
+    await tab.getByText("You said:").waitFor();
+    expect(await tab.getByRole("button", { name: /Back to the questions/ }).count()).toBe(0);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "what is in the box goes with the answer, also when sending fails",
+  async () => {
+    const { tab, server, second } = await withQuestions("box");
+    await tab
+      .locator('input[type="file"]')
+      .setInputFiles({ name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Boxes") });
+    await tab.getByRole("radio", { name: /1 hour/ }).click();
+    await tab.getByRole("textbox").fill("only on Sunday");
+    await tab.getByRole("button", { name: "Next", exact: true }).click();
+    await second.waitFor();
+    await tab.getByText("1 file goes with your answers").waitFor();
+    await tab.getByRole("checkbox", { name: "Clean lines" }).click();
+    await tab.getByRole("textbox").fill("Hands");
+    await tab.route("**/ask", (route) => route.abort());
+    await tab.getByRole("button", { name: "Send", exact: true }).click();
+    await tab.getByText("Co-Bench is not running.").waitFor();
+    expect(await tab.getByRole("textbox").inputValue()).toBe("Hands");
+    expect(await tab.getByRole("checkbox", { name: "Clean lines" }).isChecked()).toBe(true);
+    await tab.unroute("**/ask");
+    await tab.getByRole("button", { name: "Send", exact: true }).click();
+    await tab
+      .getByText("have? 1 hour, only on Sunday / What do you want first? Clean lines, Hands")
+      .waitFor();
+    await tab.getByText("plan.txt").first().waitFor();
+    expect(await tab.getByText("Co-Bench is not running.").count()).toBe(0);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "a half written message is still there after a reload or another space",
+  async () => {
+    const { tab, server, errors, shot } = await withQuestions("draft");
+    await tab.getByRole("button", { name: "Ask something else" }).click();
+    await tab.getByRole("textbox").fill("Half a thought");
+    await tab
+      .locator('input[type="file"]')
+      .setInputFiles({ name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Boxes") });
+    await tab.getByRole("combobox", { name: "Space" }).click();
+    await tab.getByLabel("Find a space").fill("Cloud");
+    await tab.keyboard.press("Enter");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    expect(await tab.getByRole("textbox").inputValue()).toBe("");
+    await tab.getByRole("combobox", { name: "Space" }).click();
+    await tab.getByRole("option", { name: /Drawing/ }).click();
+    await tab.getByText("plan.txt").first().waitFor();
+    expect(await tab.getByRole("textbox").inputValue()).toBe("Half a thought");
+    await shot("94-draft");
+    await tab.reload();
+    await tab.getByRole("button", { name: /Back to the questions/ }).waitFor();
+    expect(await tab.getByRole("textbox").inputValue()).toBe("Half a thought");
+    await tab.getByRole("button", { name: "Forget them" }).click();
+    await tab.reload();
+    await tab.getByRole("button", { name: "Library, 0" }).waitFor();
+    expect(await tab.getByRole("button", { name: /Back to the questions/ }).count()).toBe(0);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "a second tab never writes into a deleted space",
+  async () => {
+    const { tab, server } = await withQuestions("tabs");
+    const other = await open(server.url, 1280, 800);
+    await other.tab.getByRole("button", { name: "Delete space" }).click();
+    await other.tab.getByRole("button", { name: "Delete", exact: true }).click();
+    await other.tab.getByRole("button", { name: "Restore Drawing" }).waitFor();
+    await tab.getByRole("button", { name: "Ask something else" }).click();
+    await ask(tab, "Paper or a tablet?");
+    await tab.getByText("This space was deleted.").waitFor();
+    await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await tab.getByRole("button", { name: "Restore Drawing" }).waitFor();
+    await tab.close();
+    await other.tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "when the program stops, the page says so, also over an open panel",
+  async () => {
+    const server = start("stopped", 60, true);
+    const { tab, shot } = await open(server.url, 1280, 800);
+    await ask(tab, "Drawing");
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    await skip.click();
+    await skip.click();
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await tab.getByText("It takes 10 minutes.").waitFor();
+    await server.stop(true);
+    await tab.getByText("This page then connects").waitFor();
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).click();
+    await tab
+      .getByRole("dialog", { name: "Roadmap" })
+      .getByRole("button", { name: "Mark as done" })
+      .first()
+      .click();
+    await tab.getByText("That did not work").waitFor();
+    await shot("95-stopped");
+    await tab.close();
   },
   60_000,
 );

@@ -50,11 +50,13 @@ type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments
 // `shelves` holds what is in each space's library. $space is the space that is looking.
 const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType,
   s.attachmentId, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
-  CASE WHEN s.spaceId <> $space THEN spaces.name END AS "from"`;
+  CASE WHEN s.spaceId <> $space THEN COALESCE(spaces.deletedName, spaces.name) END AS "from"`;
 const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
   LEFT JOIN shelves ON shelves.sourceId = s.id AND shelves.spaceId = $space`;
-// A deleted source lives on for as long as another space has it.
-const ALIVE = "(s.deletedAt IS NULL OR s.id IN (SELECT sourceId FROM shared))";
+// A deleted source, or one from a deleted space, lives on for as long as another space has it.
+const DELETED_SPACES = "(SELECT id FROM spaces WHERE deletedAt IS NOT NULL)";
+const ALIVE = `((s.deletedAt IS NULL AND s.spaceId NOT IN ${DELETED_SPACES})
+  OR s.id IN (SELECT sourceId FROM shared WHERE spaceId NOT IN ${DELETED_SPACES}))`;
 const TURN =
   "id, spaceId, question, status, steps, answer, cards, sourceIds, error, usage, startedAt, finishedAt";
 
@@ -216,7 +218,18 @@ export class Store {
         COMMIT;
       `);
     }
-    this.#erase("s.deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
+    // The name is free again at once, so the old one moves to deletedName.
+    if (version < 10) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE spaces ADD COLUMN deletedAt TEXT;
+        ALTER TABLE spaces ADD COLUMN deletedName TEXT;
+        PRAGMA user_version = 10;
+        COMMIT;
+      `);
+    }
+    this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
+    this.#eraseSources("deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
     // A dismissed find keeps its row, so the agent never offers it again.
     this.#db
       .query("DELETE FROM inbox WHERE dismissedAt IS NULL AND foundAt < ?")
@@ -230,14 +243,77 @@ export class Store {
   }
 
   spaces(): Space[] {
-    return this.#db.query("SELECT id, name FROM spaces ORDER BY rowid").all() as Space[];
+    return this.#db
+      .query("SELECT id, name FROM spaces WHERE deletedAt IS NULL ORDER BY rowid")
+      .all() as Space[];
   }
 
+  /** Also finds a deleted space, because other spaces can still use its sources. */
   space(id: string): Space | null {
-    return (
-      (this.#db.query("SELECT id, name FROM spaces WHERE id = ?").get(id) as Space | undefined) ??
-      null
-    );
+    return this.#db
+      .query("SELECT id, COALESCE(deletedName, name) AS name FROM spaces WHERE id = ?")
+      .get(id) as Space | null;
+  }
+
+  /** The last one deleted comes first. */
+  deletedSpaces(): Space[] {
+    return this.#db
+      .query(
+        "SELECT id, deletedName AS name FROM spaces WHERE deletedAt >= ? ORDER BY deletedAt DESC",
+      )
+      .all(daysAgo(KEEP_DELETED_DAYS)) as Space[];
+  }
+
+  deleteSpace(id: string) {
+    this.#db
+      .query(
+        "UPDATE spaces SET deletedAt = ?, deletedName = name, name = id WHERE id = ? AND deletedAt IS NULL",
+      )
+      .run(new Date().toISOString(), id);
+  }
+
+  /** When a new space took the name, the old one comes back as "Drawing 2". */
+  restoreSpace({ id, name }: Space) {
+    const taken = new Set(this.spaces().map((s) => s.name.toLowerCase()));
+    let free = name;
+    for (let i = 2; taken.has(free.toLowerCase()); i++) free = `${name} ${i}`;
+    this.#db
+      .query(
+        "UPDATE spaces SET name = ?, deletedAt = NULL, deletedName = NULL WHERE id = ? AND deletedAt IS NOT NULL",
+      )
+      .run(free, id);
+  }
+
+  /** Empties old deleted spaces. A source that another space has stays, with its file. */
+  #eraseSpaces(before: string) {
+    const old = this.#db
+      .query("SELECT id, deletedAt FROM spaces WHERE deletedAt < ?")
+      .all(before) as { id: string; deletedAt: string }[];
+    for (const { id, deletedAt } of old) {
+      this.#db.query("DELETE FROM shared WHERE spaceId = ?").run(id);
+      this.#db
+        .query("UPDATE sources SET deletedAt = ? WHERE spaceId = ? AND deletedAt IS NULL")
+        .run(deletedAt, id);
+      this.#eraseSources("spaceId = ?", id);
+      const files = this.#db
+        .query(
+          `SELECT id FROM attachments WHERE spaceId = ?
+           AND id NOT IN (SELECT attachmentId FROM sources WHERE attachmentId IS NOT NULL)`,
+        )
+        .all(id) as { id: string }[];
+      for (const file of files) {
+        this.#db.query("DELETE FROM attachments WHERE id = ?").run(file.id);
+        rmSync(join(this.#dir, "attachments", id, file.id), { force: true });
+      }
+      this.#db
+        .query("DELETE FROM turns WHERE spaceId = ? AND id NOT IN (SELECT turnId FROM attachments)")
+        .run(id);
+      for (const table of ["facts", "inbox", "roadmaps"])
+        this.#db.query(`DELETE FROM ${table} WHERE spaceId = ?`).run(id);
+      this.#db
+        .query("DELETE FROM spaces WHERE id = ? AND id NOT IN (SELECT spaceId FROM sources)")
+        .run(id);
+    }
   }
 
   /** Returns the existing space when the name is taken. */
@@ -448,9 +524,12 @@ export class Store {
   }
 
   /** Removes deleted sources and their files for good, unless another space still has them. */
-  #erase(where: string, ...values: string[]) {
+  #eraseSources(where: string, ...values: string[]) {
     const gone = this.#db
-      .query(`SELECT s.id, s.spaceId FROM sources s WHERE NOT ${ALIVE} AND ${where}`)
+      .query(
+        `SELECT id, spaceId FROM sources
+         WHERE deletedAt IS NOT NULL AND id NOT IN (SELECT sourceId FROM shared) AND ${where}`,
+      )
       .all(...values) as { id: string; spaceId: string }[];
     for (const { id, spaceId } of gone) {
       this.#db.query("DELETE FROM sources WHERE id = ?").run(id);
@@ -473,7 +552,15 @@ export class Store {
     const id = randomUUID();
     const url = input.url === null ? null : canonicalUrl(input.url);
     // Saved again after it was deleted, so the fresh copy takes its place.
-    if (url) this.#erase("s.spaceId = ? AND s.url = ?", spaceId, url);
+    if (url) this.#eraseSources("spaceId = ? AND url = ?", spaceId, url);
+    // Unless a deleted space still holds on to the old copy, then that one comes back.
+    const held = this.#db
+      .query("SELECT id FROM sources WHERE spaceId = ? AND url = ? AND deletedAt IS NOT NULL")
+      .get(spaceId, url) as { id: string } | null;
+    if (held && !existing) {
+      this.restore(spaceId, held.id);
+      return this.source(spaceId, held.id)!;
+    }
     this.#pickFind(spaceId, url);
     mkdirSync(join(this.#dir, "sources", spaceId), { recursive: true });
     if (input.text !== null)

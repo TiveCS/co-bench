@@ -1,4 +1,3 @@
-import { ArrowRightIcon } from "@phosphor-icons/react/dist/csr/ArrowRight";
 import { BookOpenIcon } from "@phosphor-icons/react/dist/csr/BookOpen";
 import { BookmarkSimpleIcon } from "@phosphor-icons/react/dist/csr/BookmarkSimple";
 import { BrowserIcon } from "@phosphor-icons/react/dist/csr/Browser";
@@ -19,8 +18,6 @@ import type { CardOf, KeptCard } from "../../shared/cards.ts";
 import type { Turn } from "../../shared/types.ts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CheckboxCard, CheckboxCardGroup } from "@/components/ui/checkbox-card";
-import { RadioCard, RadioCardGroup } from "@/components/ui/radio-card";
 import { type SortableColumn, SortableTable } from "@/components/ui/sortable-table";
 import { Stepper, StepperStep } from "@/components/ui/stepper";
 import { api } from "./api.ts";
@@ -47,7 +44,7 @@ export function Cards({
   return turn.cards.map((card, i) => {
     const id = `${turn.id}:${i}`;
     if (card.kind === "roadmap") return <Fragment key={id}>{roadmap}</Fragment>;
-    if (card.kind === "questions") return onAsk && <Questions key={id} card={card} onAsk={onAsk} />;
+    if (card.kind === "questions") return null;
     const keep = kept.has(id) ? (
       <span className="flex h-8 shrink-0 items-center gap-1.5 text-[14px] text-fg-2">
         <CheckIcon size={16} aria-hidden />
@@ -170,7 +167,10 @@ function Steps({
         aria-label={card.title}
       >
         {card.steps.map((step, i) => (
-          <StepperStep key={i} title={<span className="text-[16px]">{step.title}</span>}>
+          <StepperStep
+            key={i}
+            title={<span className="text-[16px] whitespace-normal">{step.title}</span>}
+          >
             <div className="flex flex-col gap-3 pb-3">
               <Picture
                 drawing={step.drawing}
@@ -186,7 +186,9 @@ function Steps({
                 {onAsk && (
                   <Button
                     variant="ghost"
-                    onClick={() => onAsk(`I'm stuck on step ${i + 1}, "${step.title}".`)}
+                    onClick={() =>
+                      onAsk(`I'm stuck on step ${i + 1} of "${card.title}": ${step.title}.`)
+                    }
                   >
                     I'm stuck here
                   </Button>
@@ -397,85 +399,3 @@ const Comparison = ({ card, action }: { card: CardOf<"comparison">; action: Reac
     />
   </Panel>
 );
-
-/** Collects every answer first, so they cost one message to the agent and not one each. */
-function Questions({
-  card,
-  onAsk,
-}: {
-  card: CardOf<"questions">;
-  onAsk: (question: string) => void;
-}) {
-  const [answers, setAnswers] = useState<string[]>([]);
-  const [picked, setPicked] = useState<string[]>([]);
-  const total = card.questions.length;
-  const question = card.questions[answers.length];
-  if (!question) return null;
-  const next = (answer: string) => {
-    const all = [...answers, answer];
-    setAnswers(all);
-    setPicked([]);
-    if (all.length === total) onAsk(card.questions.map((q, i) => `${q.text} ${all[i]}`).join("\n"));
-  };
-  return (
-    <section aria-label="Questions" className="flex flex-col gap-4">
-      <div>
-        {total > 1 && (
-          <p className="text-[14px] text-fg-2">
-            Question {answers.length + 1} of {total}
-          </p>
-        )}
-        <h3 className="text-[20px] leading-7 font-medium">{question.text}</h3>
-        {question.several && <p className="text-[14px] text-fg-2">Pick all that fit</p>}
-      </div>
-      {question.several ? (
-        <CheckboxCardGroup
-          key={answers.length}
-          aria-label={question.text}
-          columns={1}
-          value={picked}
-          onValueChange={setPicked}
-        >
-          {question.options.map(({ name, hint }) => (
-            <CheckboxCard
-              key={name}
-              value={name}
-              title={<span className="text-[16px] whitespace-normal">{name}</span>}
-              description={hint ? <span className="text-[14px]">{hint}</span> : undefined}
-            />
-          ))}
-        </CheckboxCardGroup>
-      ) : (
-        <RadioCardGroup
-          key={answers.length}
-          aria-label={question.text}
-          value={picked[0] ?? ""}
-          onValueChange={(name) => setPicked([name])}
-        >
-          {question.options.map(({ name, hint }) => (
-            <RadioCard
-              key={name}
-              value={name}
-              title={<span className="text-[16px]">{name}</span>}
-              description={hint && <span className="text-[14px]">{hint}</span>}
-            />
-          ))}
-        </RadioCardGroup>
-      )}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          variant="primary"
-          disabled={!picked.length}
-          trailingIcon={<ArrowRightIcon size={16} />}
-          onClick={() => next(picked.join(", "))}
-        >
-          {answers.length + 1 === total ? "Send" : "Next"}
-        </Button>
-        <Button variant="ghost" onClick={() => next("(skipped)")}>
-          Skip
-        </Button>
-        <span className="text-[14px] text-fg-2">Or type your own answer below</span>
-      </div>
-    </section>
-  );
-}

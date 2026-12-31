@@ -176,9 +176,25 @@ export function serve({ store, agent, reader, skills, page, port, development = 
               );
         }),
       },
+      "/api/spaces/deleted": { GET: local(() => Response.json(store.deletedSpaces())) },
+      "/api/spaces/:id/delete": {
+        POST: inSpace((space) => {
+          turns.stop(space.id);
+          store.deleteSpace(space.id);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/restore": {
+        POST: inSpace((space) => {
+          store.restoreSpace(space);
+          return new Response(null, { status: 204 });
+        }),
+      },
       "/api/spaces/:id": { GET: inSpace((space) => Response.json(store.view(space))) },
       "/api/spaces/:id/ask": {
         POST: inSpace(async (space, req) => {
+          if (!store.spaces().some((s) => s.id === space.id))
+            return Response.json({ error: "This space was deleted." }, { status: 410 });
           const form = await req.formData().catch(() => null);
           const asked = AskInput.safeParse(form && Object.fromEntries(form));
           const files = form?.getAll("files").filter((f) => f instanceof File) ?? [];
