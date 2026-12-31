@@ -1,0 +1,623 @@
+import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
+import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import type {
+  Account,
+  LoginStatus,
+  ModelOption,
+  SkillList,
+  Source,
+  Space,
+  SpaceView,
+  Step,
+  StepKind,
+  Turn,
+} from "../../shared/types.ts";
+import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
+import { IconButton } from "@/components/ui/icon-button";
+import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
+import { Suggestion, Suggestions } from "@/components/ui/suggestions";
+import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
+import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
+import { api } from "./api.ts";
+import { GrowingMarkdown, Markdown } from "./markdown.tsx";
+import { Attachments } from "./attachments.tsx";
+import { ModelChoice, useChoice } from "./choice.tsx";
+import { ProfilePanel } from "./profile.tsx";
+import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
+import { Library, SavedCopy, SourceCard } from "./sources.tsx";
+import { AnswerFacts, UsagePanel } from "./usage.tsx";
+
+const NO_MODELS: ModelOption[] = [];
+const LAST_SPACE = "co-bench:space";
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : "Something went wrong.";
+
+function App() {
+  const [login, setLogin] = useState<LoginStatus | null>(null);
+  const [spaces, setSpaces] = useState<Space[] | null>(null);
+  const [current, setCurrent] = useState<string | null>(() => localStorage.getItem(LAST_SPACE));
+  const [skills, setSkills] = useState<SkillList>({ skills: [], markets: [] });
+  const [error, setError] = useState<string | null>(null);
+
+  const checkLogin = useCallback(() => {
+    api.login().then(setLogin, (e) => setLogin({ ok: false, reason: message(e) }));
+  }, []);
+  useEffect(() => {
+    checkLogin();
+    api.spaces().then(setSpaces, (e) => setError(message(e)));
+    api.skills().then(setSkills, (e) => setError(message(e)));
+  }, [checkLogin]);
+
+  const select = (id: string) => {
+    localStorage.setItem(LAST_SPACE, id);
+    setCurrent(id);
+  };
+  const create = async (name: string) => {
+    try {
+      const space = await api.createSpace(name);
+      setSpaces(await api.spaces());
+      select(space.id);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+
+  const [naming, setNaming] = useState(false);
+  const space = spaces?.find((s) => s.id === current) ?? spaces?.[0];
+  const notices = (
+    <Notices
+      login={login}
+      error={error}
+      onRetry={() => {
+        setLogin(null);
+        checkLogin();
+      }}
+    />
+  );
+  if (!spaces) return <div className="mx-auto max-w-[680px] p-4">{notices}</div>;
+  if (!space || naming)
+    return (
+      <NewSpace
+        notices={notices}
+        onCancel={space && (() => setNaming(false))}
+        onCreate={(name) => create(name).then(() => setNaming(false))}
+      />
+    );
+  return (
+    <SpaceScreen
+      key={space.id}
+      space={space}
+      spaces={spaces}
+      notices={notices}
+      account={login?.ok ? login.account : null}
+      models={login?.ok ? login.models : NO_MODELS}
+      skills={skills}
+      onSkillsChange={setSkills}
+      onUsageChange={checkLogin}
+      onSelect={select}
+      onCreate={(name) => (name.trim() ? void create(name.trim()) : setNaming(true))}
+    />
+  );
+}
+
+function Notices({
+  login,
+  error,
+  onRetry,
+}: {
+  login: LoginStatus | null;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  return (
+    <>
+      {error && <Callout tone="danger">{error}</Callout>}
+      {login?.ok === false && (
+        <Callout
+          tone="warning"
+          title="Claude is not ready"
+          action={
+            <Button size="sm" onClick={onRetry}>
+              Check again
+            </Button>
+          }
+        >
+          {login.reason}
+        </Callout>
+      )}
+      {login?.ok && login.account.extraUsage && (
+        <Callout tone="warning">
+          Paid extra usage is on in your Claude account. Turn it off in your Claude settings to be
+          sure you never pay more than your plan.
+        </Callout>
+      )}
+      {login?.ok && login.standIn && (
+        <Callout tone="note">Sample answers. Claude is not connected.</Callout>
+      )}
+    </>
+  );
+}
+
+function NewSpace({
+  notices,
+  onCreate,
+  onCancel,
+}: {
+  notices: React.ReactNode;
+  onCreate: (name: string) => void;
+  onCancel?: () => void;
+}) {
+  return (
+    <Home title="What do you want to learn?" notices={notices}>
+      <PromptInput
+        autoFocus
+        allowAttachments={false}
+        maxLength={60}
+        placeholder="Name it, such as Drawing"
+        label="Name of the new space"
+        onSend={(m) => onCreate(m.text.trim())}
+        className="text-[16px] [&_textarea]:text-[16px]"
+      />
+      {onCancel && (
+        <Button variant="ghost" onClick={onCancel} className="self-center">
+          Cancel
+        </Button>
+      )}
+    </Home>
+  );
+}
+
+function Home({
+  title,
+  notices,
+  children,
+}: {
+  title: string;
+  notices: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <main className="flex min-h-0 flex-1 flex-col items-center overflow-auto bg-page px-4 pb-8 text-fg">
+      <div className="my-auto flex w-full max-w-[680px] flex-col gap-6 py-6">
+        <h1 className="text-center text-[34px] leading-[1.1] font-medium tracking-tight text-balance">
+          {title}
+        </h1>
+        {children}
+        {notices}
+      </div>
+    </main>
+  );
+}
+
+function SpaceScreen({
+  space,
+  spaces,
+  notices,
+  account,
+  models,
+  skills,
+  onSkillsChange,
+  onUsageChange,
+  onSelect,
+  onCreate,
+}: {
+  space: Space;
+  spaces: Space[];
+  notices: React.ReactNode;
+  account: Account | null;
+  models: ModelOption[];
+  skills: SkillList;
+  onSkillsChange: (skills: SkillList) => void;
+  onUsageChange: () => void;
+  onSelect: (id: string) => void;
+  onCreate: (name: string) => void;
+}) {
+  const [view, setView] = useState<SpaceView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [attached, setAttached] = useState<PromptAttachment[]>([]);
+  const { choice, pick } = useChoice(models);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [palette, setPalette] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const [library, setLibrary] = useState(false);
+  const [profile, setProfile] = useState(false);
+  const [usage, setUsage] = useState(false);
+  const [reading, setReading] = useState<Source | null>(null);
+  const last = useRef<HTMLElement>(null);
+
+  const load = useCallback(
+    () => api.space(space.id).then(setView, (e) => setError(message(e))),
+    [space.id],
+  );
+  const update = useCallback((turn: Turn) => {
+    setView(
+      (v) =>
+        v && {
+          ...v,
+          turns: v.turns.some((t) => t.id === turn.id)
+            ? v.turns.map((t) => (t.id === turn.id ? turn : t))
+            : [...v.turns, turn],
+        },
+    );
+  }, []);
+  // Loading on every connect also catches up after the program was restarted.
+  useEffect(
+    () =>
+      api.watch(
+        space.id,
+        (turn) => {
+          if (turn.status === "running") return update(turn);
+          void load();
+          onUsageChange();
+        },
+        load,
+      ),
+    [space.id, load, update, onUsageChange],
+  );
+
+  const turns = view?.turns ?? [];
+  const busy = turns.at(-1)?.status === "running";
+  useEffect(() => {
+    last.current?.scrollIntoView({ block: "start" });
+  }, [turns.length]);
+
+  // A skill that was just turned off or removed is no longer picked.
+  const skill = skills.skills.find((s) => s.enabled && s.name === picked)?.name ?? null;
+  const box = useRef<HTMLTextAreaElement>(null);
+  const pickSkill = (name: string) => {
+    setPicked(name);
+    setTimeout(() => box.current?.focus());
+  };
+
+  const ask = async (
+    question: string,
+    attachments: PromptAttachment[] = [],
+    use: string | null = null,
+  ) => {
+    const files = attachments.flatMap((a) => a.file ?? []);
+    if ((!question.trim() && !files.length) || busy) return;
+    setDraft("");
+    setPicked(null);
+    setError(null);
+    try {
+      update(await api.ask(space.id, question, files, choice, use));
+    } catch (e) {
+      setDraft(question);
+      setPicked(use);
+      setAttached(attachments);
+      setError(message(e));
+    }
+  };
+
+  // The limit closest to full is the one that will stop the next answer.
+  const fullest = account?.limits?.length
+    ? Math.max(...account.limits.map((l) => l.usedPercent))
+    : null;
+  const askAgain = async (turn: Turn) => {
+    try {
+      const files = await api.files(turn);
+      await ask(
+        turn.question,
+        files.map((file) => ({
+          id: file.name,
+          name: file.name,
+          size: file.size,
+          type: file.type,
+          file,
+        })),
+        turn.steps.find((s) => s.kind === "skill")?.detail ?? null,
+      );
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+
+  const suggestions = view?.sources.length
+    ? []
+    : [
+        { text: "Find good beginner sources", Icon: MagnifyingGlassIcon },
+        { text: "What should I learn first?", Icon: CompassIcon },
+      ];
+  const prompt = (
+    <div className="flex w-full flex-col gap-3">
+      {error && <Callout tone="danger">{error}</Callout>}
+      <PromptInput
+        value={draft}
+        onValueChange={(text) => {
+          if (text !== "/") return setDraft(text);
+          setDraft("");
+          setPalette(true);
+        }}
+        textareaRef={box}
+        onSend={(m) => void ask(m.text, m.attachments, skill)}
+        tools={
+          skill
+            ? [
+                {
+                  id: skill,
+                  label: skillTitle(skill),
+                  icon: <SkillIcon name={skill} />,
+                  description: "Press to leave this skill out",
+                },
+              ]
+            : []
+        }
+        activeTools={skill ? [skill] : []}
+        onActiveToolsChange={() => setPicked(null)}
+        attachments={attached}
+        onAttachmentsChange={setAttached}
+        generating={busy}
+        onStop={() => void api.stop(space.id)}
+        placeholder={skill ? "What about?" : "Ask, or type / for skills"}
+        minRows={turns.length ? 1 : 2}
+        className="text-[16px] [&_textarea]:text-[16px]"
+      />
+      <ModelChoice models={models} choice={choice} onPick={pick}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 text-[13px] text-fg-2"
+          leadingIcon={<LightningIcon size={16} />}
+          onClick={() => setPalette(true)}
+        >
+          Skills
+        </Button>
+      </ModelChoice>
+      <SkillPalette
+        skills={skills.skills}
+        open={palette}
+        onOpenChange={setPalette}
+        onPick={pickSkill}
+        onManage={() => setManaging(true)}
+      />
+      {!turns.length && !!suggestions.length && (
+        <Suggestions onPick={(text) => void ask(text)}>
+          {suggestions.map(({ text, Icon }) => (
+            <Suggestion
+              key={text}
+              prompt={text}
+              icon={<Icon size={16} />}
+              className="h-10 text-[15px]"
+            >
+              {text}
+            </Suggestion>
+          ))}
+        </Suggestions>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="flex h-dvh flex-col bg-page text-fg">
+      <header className="flex items-center justify-between gap-3 px-4 py-3">
+        <div className="w-44 min-w-0">
+          <WorkspaceSwitcher
+            compact
+            shortcut={false}
+            aria-label="Space"
+            workspaces={spaces}
+            value={space.id}
+            onValueChange={onSelect}
+            onCreate={onCreate}
+          />
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <IconButton label="About you" tooltipSide="bottom" onClick={() => setProfile(true)}>
+            <UserCircleIcon size={18} />
+          </IconButton>
+          {account && (
+            <Button
+              variant="ghost"
+              leadingIcon={<GaugeIcon size={16} />}
+              onClick={() => {
+                onUsageChange();
+                setUsage(true);
+              }}
+            >
+              {fullest === null ? (
+                "Usage"
+              ) : (
+                <span>
+                  <span className="max-sm:sr-only">Usage, </span>
+                  {fullest}%
+                </span>
+              )}
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            leadingIcon={<BooksIcon size={16} />}
+            onClick={() => setLibrary(true)}
+          >{`Library, ${view?.sources.length ?? 0}`}</Button>
+        </div>
+      </header>
+      {view && !turns.length && (
+        <Home title="What are you stuck on?" notices={notices}>
+          {prompt}
+        </Home>
+      )}
+      {!!turns.length && (
+        <>
+          <main className="[container-type:size] min-h-0 flex-1 overflow-auto px-4">
+            <div className="mx-auto flex max-w-[680px] flex-col gap-8 py-6">
+              {turns.map((turn, i) => (
+                <section
+                  key={turn.id}
+                  ref={i === turns.length - 1 ? last : undefined}
+                  // The newest question fills the screen, so it stays at the top while its answer grows.
+                  className="flex scroll-mt-4 flex-col gap-4 last:min-h-[calc(100cqh-40px)]"
+                >
+                  <Attachments turn={turn} />
+                  {turn.steps[0]?.kind === "skill" && (
+                    <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
+                      <SkillIcon name={turn.steps[0].detail} />
+                      {skillTitle(turn.steps[0].detail)}
+                    </p>
+                  )}
+                  {turn.question && (
+                    <p className="max-w-[85%] self-end rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
+                      {turn.question}
+                    </p>
+                  )}
+                  <Reply
+                    turn={turn}
+                    onRead={setReading}
+                    onProfile={() => setProfile(true)}
+                    onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
+                  />
+                </section>
+              ))}
+            </div>
+          </main>
+          <footer className="mx-auto flex w-full max-w-[712px] flex-col gap-3 px-4 pt-2 pb-4">
+            {notices}
+            {prompt}
+          </footer>
+        </>
+      )}
+      {view && (
+        <Library
+          spaceId={space.id}
+          sources={view.sources}
+          onMove={(source, folder) =>
+            void api.move(source, folder).then(load, (e) => setError(message(e)))
+          }
+          open={library}
+          onOpenChange={setLibrary}
+          onRead={setReading}
+          onAsk={(q) => void ask(q)}
+        />
+      )}
+      {view && (
+        <ProfilePanel
+          space={space}
+          facts={view.facts}
+          open={profile}
+          onOpenChange={setProfile}
+          onChange={() => void load()}
+          onError={(e) => setError(message(e))}
+        />
+      )}
+      {account && <UsagePanel account={account} open={usage} onOpenChange={setUsage} />}
+      <SkillsPanel
+        list={skills}
+        onChange={onSkillsChange}
+        open={managing}
+        onOpenChange={setManaging}
+      />
+      <SavedCopy source={reading} onClose={() => setReading(null)} />
+    </div>
+  );
+}
+
+const STEP: Record<StepKind, string> = {
+  library: "Looking in your library",
+  web: "Searching the web",
+  read: "Reading",
+  save: "Saving",
+  remember: "Remembering",
+  organize: "Tidying your library",
+  skill: "Using a skill",
+};
+
+/** Repeated steps of one kind read as one line that keeps changing. */
+const grouped = (steps: Step[]) =>
+  steps.reduce<Step[]>(
+    (out, step) => (out.at(-1)?.kind === step.kind ? [...out.slice(0, -1), step] : [...out, step]),
+    [],
+  );
+
+function Reply({
+  turn,
+  onRead,
+  onProfile,
+  onRetry,
+}: {
+  turn: Turn;
+  onRead: (source: Source) => void;
+  onProfile: () => void;
+  onRetry?: () => void;
+}) {
+  if (turn.status === "running") {
+    if (turn.answer) return <GrowingMarkdown text={turn.answer} />;
+    const steps = grouped(turn.steps);
+    return (
+      <TaskSteps aria-label="What the agent is doing">
+        {steps.length ? (
+          steps.map((s, i) => (
+            <TaskStep
+              key={i}
+              status={i === steps.length - 1 ? "active" : "done"}
+              label={STEP[s.kind]}
+              description={s.kind === "skill" ? skillTitle(s.detail) : s.detail}
+            />
+          ))
+        ) : (
+          <TaskStep status="active" label="Thinking" />
+        )}
+      </TaskSteps>
+    );
+  }
+  return (
+    <>
+      {turn.answer && <Markdown text={turn.answer} />}
+      {!!turn.sources.length && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {turn.sources.map((source) => (
+            <div key={source.id} className="flex flex-col gap-2">
+              <SourceCard source={source} onRead={onRead} />
+              <p className="px-3 text-[15px] leading-5">{source.reason}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {turn.status !== "done" && (
+        <Callout
+          tone={turn.status === "failed" ? "danger" : "note"}
+          action={
+            onRetry && (
+              <Button size="sm" onClick={onRetry}>
+                Ask again
+              </Button>
+            )
+          }
+        >
+          {turn.error ?? "This answer was stopped."}
+        </Callout>
+      )}
+      {turn.steps.some((s) => s.kind === "remember") && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="self-start"
+          leadingIcon={<UserCircleIcon size={16} />}
+          onClick={onProfile}
+        >
+          Remembered about you
+        </Button>
+      )}
+      <AnswerFacts turn={turn} />
+    </>
+  );
+}
+
+// Bun would pack the whole Japanese font (7 MB) into the page's styles. Linked like this, the browser
+// fetches only the pieces that hold the characters on screen.
+const japanese = (
+  <link rel="stylesheet" href="/fonts/noto-sans-jp/index.css" precedence="default" />
+);
+
+createRoot(document.getElementById("root")!).render(
+  <>
+    {japanese}
+    <App />
+  </>,
+);

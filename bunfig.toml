@@ -1,0 +1,7 @@
+[serve.static]
+plugins = ["bun-plugin-tailwind"]
+
+[fmt]
+printWidth = 100
+# Copied from stealth.pm, kept identical to the originals.
+ignorePatterns = ["web/src/components/ui", "web/src/lib", "web/src/styles"]

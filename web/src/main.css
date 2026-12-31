@@ -1,0 +1,36 @@
+@import "tailwindcss";
+@import "./styles/stealth.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+:root {
+  /* Geist has no Japanese. Without a Japanese font, some kanji can show in their Chinese shape.
+     main.tsx loads that font from the server, piece by piece. */
+  --font-geist-sans: "Geist Variable", "Noto Sans JP Variable";
+  --font-geist-mono: "Geist Mono Variable", "Noto Sans JP Variable";
+}
+
+body {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+/* stealth.pm's code colors are gray only. These use its own status colors, so keywords and text stand apart. */
+.sh-keyword {
+  color: var(--info);
+}
+.sh-string {
+  color: var(--success);
+}
+.sh-class,
+.sh-entity {
+  color: var(--warning);
+}
+.sh-sign {
+  color: var(--fg-2);
+}
+.sh-comment {
+  color: var(--fg-3);
+  font-style: italic;
+}

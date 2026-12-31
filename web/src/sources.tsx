@@ -1,0 +1,335 @@
+import { ArticleIcon } from "@phosphor-icons/react/dist/csr/Article";
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
+import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
+import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
+import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
+import { useEffect, useState } from "react";
+import type { SearchHit, Source } from "../../shared/types.ts";
+import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
+import { Combobox } from "@/components/ui/combobox";
+import { EmptyState } from "@/components/ui/empty-state";
+import { HighlightMatch } from "@/components/ui/highlight-match";
+import { IconButton } from "@/components/ui/icon-button";
+import {
+  MorphDialog,
+  MorphDialogContent,
+  MorphDialogFade,
+  MorphDialogImage,
+  MorphDialogSubtitle,
+  MorphDialogTitle,
+  MorphDialogTrigger,
+} from "@/components/ui/morph-dialog";
+import { SearchField } from "@/components/ui/search-field";
+import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { api } from "./api.ts";
+import { Markdown } from "./markdown.tsx";
+import { Masonry } from "./masonry.tsx";
+
+const KINDS = {
+  page: { Icon: ArticleIcon, name: "Web page", open: "Open page", read: "Read saved copy" },
+  video: { Icon: PlayCircleIcon, name: "Video", open: "Watch", read: "Read transcript" },
+  note: { Icon: NotePencilIcon, name: "Note", open: "", read: "Open note" },
+  image: {
+    Icon: ImageIcon,
+    name: "Your picture",
+    open: "Open picture",
+    read: "What the agent saw",
+  },
+  file: { Icon: FileTextIcon, name: "Your file", open: "Download", read: "Read saved copy" },
+};
+
+function Subtitle({ source }: { source: Source }) {
+  const { Icon, name } = KINDS[source.kind];
+  return (
+    <>
+      <Icon size={16} className="me-1.5 inline-block align-[-3px]" aria-hidden />
+      {[name, ...source.labels].join(" · ")}
+    </>
+  );
+}
+
+const opens = (source: Source) => source.url ?? (source.attachmentId ? api.file(source) : null);
+
+export function SourceCard({
+  source,
+  onRead,
+  mover,
+}: {
+  source: Source;
+  onRead: (source: Source) => void;
+  /** The control that moves it to another folder, where moving makes sense. */
+  mover?: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const link = opens(source);
+  const image = source.hasImage && (
+    <MorphDialogImage aspect="8 / 5">
+      <img src={api.image(source)} alt="" className="size-full object-cover" />
+    </MorphDialogImage>
+  );
+  return (
+    <MorphDialog open={open} onOpenChange={setOpen}>
+      <MorphDialogTrigger className="w-full">
+        {image}
+        <span className="relative block px-2 pt-2.5 pb-2">
+          <MorphDialogTitle className="line-clamp-2! text-[16px]! leading-5 font-medium whitespace-normal!">
+            {source.title}
+          </MorphDialogTitle>
+          <MorphDialogSubtitle className="mt-1 text-[14px] text-fg-2">
+            <Subtitle source={source} />
+          </MorphDialogSubtitle>
+        </span>
+      </MorphDialogTrigger>
+      <MorphDialogContent width={520}>
+        {image}
+        <div className="flex flex-col gap-3 p-4">
+          <div>
+            <MorphDialogTitle className="text-[22px] leading-7 font-medium">
+              {source.title}
+            </MorphDialogTitle>
+            <MorphDialogSubtitle className="text-[15px] text-fg-2">
+              <Subtitle source={source} />
+            </MorphDialogSubtitle>
+          </div>
+          <MorphDialogFade className="flex flex-col items-start gap-4">
+            <p className="text-[17px] leading-6">{source.reason}</p>
+            {!source.hasCopy && (
+              <Callout tone="note">
+                No transcript was available, so the agent has not checked what is inside.
+              </Callout>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {link && (
+                <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
+                  {KINDS[source.kind].open}
+                </Button>
+              )}
+              {source.hasCopy && (
+                <Button
+                  variant={link ? "secondary" : "primary"}
+                  onClick={() => {
+                    setOpen(false);
+                    onRead(source);
+                  }}
+                >
+                  {KINDS[source.kind].read}
+                </Button>
+              )}
+            </div>
+            {mover}
+          </MorphDialogFade>
+        </div>
+      </MorphDialogContent>
+    </MorphDialog>
+  );
+}
+
+function FolderCard({
+  name,
+  sources,
+  onOpen,
+}: {
+  name: string;
+  sources: Source[];
+  onOpen: () => void;
+}) {
+  const covers = sources.filter((s) => s.hasImage).slice(0, 4);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full flex-col rounded-xl border border-line bg-raised p-1 text-left transition-colors outline-none hover:border-line-2 hover:bg-hover focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-fg-3 focus-visible:outline-solid"
+    >
+      {!!covers.length && (
+        <span
+          className={`grid aspect-[8/5] gap-0.5 overflow-hidden rounded-lg ${covers.length > 1 ? "grid-cols-2" : ""}`}
+        >
+          {covers.map((s) => (
+            <img key={s.id} src={api.image(s)} alt="" className="size-full min-h-0 object-cover" />
+          ))}
+        </span>
+      )}
+      <span className="flex items-center gap-2 px-2 pt-2.5 pb-2 text-[16px] leading-5 font-medium">
+        <FolderIcon size={18} className="shrink-0 text-fg-2" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        <span className="text-[14px] font-normal text-fg-2 tabular">{sources.length}</span>
+      </span>
+    </button>
+  );
+}
+
+export function Library({
+  spaceId,
+  sources,
+  open,
+  onOpenChange,
+  onRead,
+  onMove,
+  onAsk,
+}: {
+  spaceId: string;
+  sources: Source[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRead: (source: Source) => void;
+  onMove: (source: Source, folder: string | null) => void;
+  onAsk: (question: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<SearchHit[] | null>(null);
+  const wanted = query.trim();
+
+  useEffect(() => {
+    if (!wanted) return;
+    let current = true;
+    api.search(spaceId, wanted).then(
+      (found) => current && setHits(found),
+      () => current && setHits([]),
+    );
+    return () => {
+      current = false;
+    };
+  }, [spaceId, wanted, sources]);
+
+  const [opened, setOpened] = useState<string | null>(null);
+  const folders = [...Map.groupBy(sources, (s) => s.folder)].flatMap(([name, inside]) =>
+    name === null ? [] : { id: name, inside },
+  );
+  // The agent can empty the open folder at any time.
+  const folder = folders.find((f) => f.id === opened);
+  const here = folder ? folder.inside : sources.filter((s) => s.folder === null);
+  // A search always looks through every folder.
+  const searching = !!wanted && !!hits;
+  const shown = (searching ? hits : here.map((source) => ({ source, excerpt: "" }))).map((hit) => ({
+    id: hit.source.id,
+    ...hit,
+  }));
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent defaultWidth={520} maxWidth={760} resizable>
+        <SheetHeader>
+          <SheetTitle>Library</SheetTitle>
+        </SheetHeader>
+        <SheetBody>
+          <div className="flex flex-col gap-4 pb-6">
+            <SearchField
+              value={query}
+              onValueChange={setQuery}
+              shortcut={false}
+              size="lg"
+              aria-label="Search the library"
+              placeholder="Search titles and what is inside"
+            />
+            {!searching && folder && (
+              <div className="flex items-center gap-1">
+                <IconButton label="All folders" onClick={() => setOpened(null)}>
+                  <ArrowLeftIcon size={18} />
+                </IconButton>
+                <h3 className="text-[17px] font-medium">{folder.id}</h3>
+              </div>
+            )}
+            {!searching && !folder && !!folders.length && (
+              <Masonry items={folders} height={(f) => (f.inside.some((s) => s.hasImage) ? 3 : 1)}>
+                {(f) => (
+                  <FolderCard name={f.id} sources={f.inside} onOpen={() => setOpened(f.id)} />
+                )}
+              </Masonry>
+            )}
+            <Masonry items={shown} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
+              {({ source, excerpt }) => (
+                <div className="flex flex-col gap-1">
+                  <SourceCard
+                    source={source}
+                    onRead={onRead}
+                    mover={
+                      <Combobox
+                        label="Folder"
+                        noun="folders"
+                        placeholder="Pick or name a folder"
+                        className="w-full"
+                        options={folders.map((f) => ({ value: f.id, label: f.id }))}
+                        value={source.folder}
+                        onValueChange={(to) => onMove(source, to)}
+                        onCreate={(name) => ({
+                          value: name.slice(0, 30),
+                          label: name.slice(0, 30),
+                        })}
+                      />
+                    }
+                  />
+                  {excerpt && (
+                    <p className="px-3 pb-2 text-[14px] leading-5 text-fg-2">
+                      <HighlightMatch text={excerpt} query={wanted} />
+                    </p>
+                  )}
+                </div>
+              )}
+            </Masonry>
+            {!shown.length &&
+              (searching || !sources.length) &&
+              (wanted ? (
+                <EmptyState
+                  variant="no-results"
+                  heading={`Nothing saved about “${wanted}”`}
+                  description="The agent can look for it on the web."
+                >
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onAsk(`Find sources about ${wanted}`);
+                    }}
+                  >
+                    Ask the agent to find it
+                  </Button>
+                </EmptyState>
+              ) : (
+                <EmptyState
+                  variant="first-use"
+                  heading="Nothing saved yet"
+                  description="Ask for something and the best sources land here."
+                />
+              ))}
+          </div>
+        </SheetBody>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+export function SavedCopy({ source, onClose }: { source: Source | null; onClose: () => void }) {
+  return (
+    <Sheet open={!!source} onOpenChange={(open) => !open && onClose()}>
+      <SheetContent defaultWidth={640} maxWidth={900} resizable>
+        <SheetHeader>
+          <SheetTitle>{source?.title}</SheetTitle>
+        </SheetHeader>
+        <SheetBody>{source && <SavedText key={source.id} source={source} />}</SheetBody>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function SavedText({ source }: { source: Source }) {
+  const [text, setText] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    api.text(source).then(
+      (t) => current && setText(t),
+      () => current && setFailed(true),
+    );
+    return () => {
+      current = false;
+    };
+  }, [source]);
+  if (failed) return <Callout tone="danger">The saved copy could not be opened.</Callout>;
+  return (
+    <div className="pb-8">
+      <Markdown text={text} />
+    </div>
+  );
+}

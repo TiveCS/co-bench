@@ -1,0 +1,159 @@
+import type { Source, Step } from "../shared/types.ts";
+import type { Reader } from "./reader.ts";
+import type { Image, Store } from "./store.ts";
+import { readUpload } from "./uploads.ts";
+
+const PAGE = 20_000;
+
+const describe = (s: Source) => ({
+  id: s.id,
+  title: s.title,
+  kind: s.kind,
+  labels: s.labels,
+  folder: s.folder,
+  reason: s.reason,
+  url: s.url,
+});
+
+export type SaveInput = {
+  url: string;
+  title: string;
+  reason: string;
+  labels: string[];
+  folder: string;
+};
+export type NoteInput = Omit<SaveInput, "url"> & { text: string; id?: string };
+
+export type FileInput = Omit<SaveInput, "url"> & { id: string; text: string };
+
+/** What the agent can do with one space's library during one turn. Every method returns text for the agent. */
+export class LibraryTools {
+  /** Sources the answer shows as cards. */
+  readonly shown = new Map<string, Source>();
+  #store: Store;
+  #reader: Reader;
+  #spaceId: string;
+  #onStep: (step: Step) => void;
+
+  constructor(store: Store, reader: Reader, spaceId: string, onStep: (step: Step) => void) {
+    this.#store = store;
+    this.#reader = reader;
+    this.#spaceId = spaceId;
+    this.#onStep = onStep;
+  }
+
+  search(query: string): string {
+    this.#onStep({ kind: "library", detail: query });
+    const hits = this.#store.search(this.#spaceId, query);
+    if (!hits.length)
+      return "Nothing saved matches. Try other words, or the other language, before you say it is not there.";
+    return JSON.stringify(hits.map((h) => ({ ...describe(h.source), excerpt: h.excerpt })));
+  }
+
+  list(): string {
+    return JSON.stringify(this.#store.sources(this.#spaceId).map(describe));
+  }
+
+  read(id: string, start = 0): string {
+    const source = this.#require(id);
+    this.#onStep({ kind: "read", detail: source.title });
+    const text = this.#store.text(source);
+    if (text === null)
+      return "Only the link was saved for this source. You have not read it, so do not describe what is inside.";
+    const end = start + PAGE;
+    return (
+      text.slice(start, end) +
+      (end < text.length ? `\n\n[More follows. Continue with start=${end}.]` : "")
+    );
+  }
+
+  async save(input: SaveInput): Promise<string> {
+    const existing = this.#store.sourceByUrl(this.#spaceId, input.url);
+    if (existing) {
+      this.shown.set(existing.id, existing);
+      return `Already in the library with id ${existing.id}.`;
+    }
+    this.#onStep({ kind: "save", detail: input.title });
+    const page = await this.#reader(input.url);
+    const source = this.#store.saveSource(this.#spaceId, { ...input, ...page });
+    this.shown.set(source.id, source);
+    return source.hasCopy
+      ? `Saved with id ${source.id}. It starts: ${page.text!.slice(0, 600)}`
+      : `Saved the link only, with id ${source.id}. No transcript was available, so say you have not checked what is inside.`;
+  }
+
+  saveNote({ id, ...input }: NoteInput): string {
+    const existing = id === undefined ? null : this.#require(id);
+    if (existing && existing.kind !== "note")
+      throw new Error("Only notes can be changed. That is a saved page or video.");
+    this.#onStep({ kind: "save", detail: input.title });
+    const note = existing
+      ? this.#store.updateNote(existing, input)
+      : this.#store.saveSource(this.#spaceId, { ...input, url: null, kind: "note", image: null });
+    this.shown.set(note.id, note);
+    return `Saved with id ${note.id}.`;
+  }
+
+  /** Keeps a file the user attached, now or earlier. `text` is what the agent saw, which makes a picture searchable. */
+  async saveFile({ id, text, ...input }: FileInput): Promise<string> {
+    const attachment = this.#store.attachment(this.#spaceId, id);
+    if (!attachment) throw new Error(`No attached file with id ${id}.`);
+    const existing = this.#store.sourceByAttachment(this.#spaceId, id);
+    if (existing) {
+      this.shown.set(existing.id, existing);
+      return `Already in the library with id ${existing.id}.`;
+    }
+    this.#onStep({ kind: "save", detail: input.title });
+    const bytes = await Bun.file(attachment.path).bytes();
+    const upload = attachment.isImage ? null : await readUpload(new File([bytes], attachment.name));
+    const source = this.#store.saveSource(this.#spaceId, {
+      ...input,
+      url: null,
+      attachmentId: id,
+      kind: upload ? "file" : "image",
+      image: upload ? null : { bytes, type: "image/webp" },
+      text: upload?.kind === "text" ? upload.text : text,
+    });
+    this.shown.set(source.id, source);
+    return `Saved with id ${source.id}.`;
+  }
+
+  /** A saved picture of the user's own, so the agent can look at it again. */
+  picture(id: string): Image | null {
+    const source = this.#require(id);
+    return source.kind === "image" ? this.#store.image(source) : null;
+  }
+
+  organize(moves: { ids: string[]; folder: string }[]): string {
+    for (const id of moves.flatMap((m) => m.ids)) this.#require(id);
+    for (const { ids, folder } of moves) {
+      this.#onStep({ kind: "organize", detail: folder });
+      this.#store.moveSources(this.#spaceId, ids, folder);
+    }
+    return this.outline();
+  }
+
+  /** The folders with their sizes, and what still needs one. */
+  outline(): string {
+    const sources = this.#store.sources(this.#spaceId);
+    const folders = Map.groupBy(sources, (s) => s.folder);
+    const loose = folders.get(null) ?? [];
+    folders.delete(null);
+    return [
+      ...[...folders].map(([name, inside]) => `- ${name}: ${inside.length}`),
+      ...loose.map((s) => `- Not in a folder: "${s.title}", id ${s.id}`),
+    ].join("\n");
+  }
+
+  show(ids: string[]): string {
+    const sources = ids.map((id) => this.#require(id));
+    for (const source of sources) this.shown.set(source.id, source);
+    return "The user will see these as cards under your answer.";
+  }
+
+  #require(id: string): Source {
+    const source = this.#store.source(this.#spaceId, id);
+    if (!source) throw new Error(`No source with id ${id}. Use search_library to get ids.`);
+    return source;
+  }
+}

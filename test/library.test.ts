@@ -1,0 +1,225 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LibraryTools } from "../server/library-tools.ts";
+import { type NewSource, Store } from "../server/store.ts";
+import { readUpload } from "../server/uploads.ts";
+
+let dir: string;
+let store: Store;
+let space: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "co-bench-test-"));
+  store = new Store(dir);
+  space = store.createSpace("Drawing").id;
+});
+afterEach(() => {
+  store.close();
+  rmSync(dir, { recursive: true });
+});
+
+const source = (over: Partial<NewSource>): NewSource => ({
+  url: "https://example.com/a",
+  title: "A page",
+  kind: "page",
+  reason: "Useful",
+  labels: [],
+  folder: null,
+  text: "Some text",
+  image: null,
+  ...over,
+});
+const titles = (query: string) => store.search(space, query).map((h) => h.source.title);
+
+test("finds a source by words that are only inside it", () => {
+  store.saveSource(space, source({ title: "Hands", text: "The thumb starts low on the palm." }));
+  store.saveSource(
+    space,
+    source({ url: "https://example.com/b", title: "Eyes", text: "Thick upper lash." }),
+  );
+  expect(titles("where was that thing about the thumb?")).toEqual(["Hands"]);
+});
+
+test("finds Japanese words of any length, in a sentence without spaces", () => {
+  store.saveSource(space, source({ title: "手", text: "漫画の手は、まず大きな箱を描きます。" }));
+  store.saveSource(
+    space,
+    source({ url: "https://example.com/b", title: "Cooking", text: "寿司が好き" }),
+  );
+  for (const query of ["漫画", "箱", "漫画の描き方"]) expect(titles(query)).toEqual(["手"]);
+});
+
+test("full-width and half-width letters match each other", () => {
+  store.saveSource(space, source({ title: "ＪＬＰＴ ｶﾀｶﾅ" }));
+  expect(titles("jlpt")).toHaveLength(1);
+  expect(titles("カタカナ")).toHaveLength(1);
+});
+
+test("a word in the title ranks above the same word in the text", () => {
+  store.saveSource(space, source({ title: "Boxes" }));
+  store.saveSource(
+    space,
+    source({ url: "https://example.com/b", title: "Heads", text: "Practise boxes first." }),
+  );
+  expect(titles("boxes")).toEqual(["Boxes", "Heads"]);
+});
+
+test("the same page is saved once, whatever tracking tags the link has", () => {
+  const first = store.saveSource(space, source({ url: "https://youtu.be/dQw4w9WgXcQ?si=abc" }));
+  const again = store.saveSource(
+    space,
+    source({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=x", title: "Other" }),
+  );
+  expect(again).toEqual(first);
+  expect(store.sources(space)).toHaveLength(1);
+});
+
+test("spaces do not see each other's sources", () => {
+  const saved = store.saveSource(space, source({}));
+  const other = store.createSpace("Japanese").id;
+  expect(store.sources(other)).toEqual([]);
+  expect(store.search(other, "page")).toEqual([]);
+  expect(store.source(other, saved.id)).toBeNull();
+});
+
+test("the library survives a restart, and an unfinished answer is marked as stopped", () => {
+  store.saveSource(space, source({}));
+  store.startTurn(space, "Hello?");
+  store.close();
+  store = new Store(dir);
+  expect(store.sources(space)).toHaveLength(1);
+  expect(store.turns(space)[0].status).toBe("stopped");
+  expect(readdirSync(join(dir, "sources", space))).toHaveLength(1);
+});
+
+test("a page that cannot be read is not saved", async () => {
+  const tools = new LibraryTools(
+    store,
+    async () => Promise.reject(new Error("error 404")),
+    space,
+    () => {},
+  );
+  await expect(
+    tools.save({
+      url: "https://example.com/gone",
+      title: "Gone",
+      reason: "x",
+      labels: [],
+      folder: "X",
+    }),
+  ).rejects.toThrow("404");
+  expect(store.sources(space)).toEqual([]);
+});
+
+test("the agent is told when only a link was saved", async () => {
+  const tools = new LibraryTools(
+    store,
+    async () => ({ kind: "video", text: null, image: null }),
+    space,
+    () => {},
+  );
+  expect(
+    await tools.save({
+      url: "https://youtu.be/dQw4w9WgXcQ",
+      title: "Video",
+      reason: "x",
+      labels: [],
+      folder: "X",
+    }),
+  ).toContain("have not checked");
+  expect(tools.read(store.sources(space)[0].id)).toContain("Only the link");
+});
+
+test("the preview shows plain words around the match", () => {
+  store.saveSource(
+    space,
+    source({
+      text: "## Hands\n\nStart with **one box**, then see [fingers](https://example.com/f).",
+    }),
+  );
+  expect(store.search(space, "fingers")[0].excerpt).toBe(
+    "Hands Start with one box, then see fingers.",
+  );
+});
+
+test("keeps notes without a link, finds them by their code, and changes only notes", () => {
+  const tools = new LibraryTools(
+    store,
+    async () => {
+      throw new Error("not used");
+    },
+    space,
+    () => {},
+  );
+  const note = {
+    reason: "Copy it later",
+    labels: ["Docker"],
+    folder: "Docker",
+    text: "```\nFROM nginx\n```",
+  };
+  tools.saveNote({ title: "First", ...note });
+  tools.saveNote({ title: "Second", ...note, text: "FROM redis" });
+  expect(titles("nginx")).toEqual(["First"]);
+  const id = store.sources(space).find((s) => s.title === "First")!.id;
+  tools.saveNote({ id, title: "First, updated", ...note, text: "FROM caddy" });
+  expect(titles("nginx")).toEqual([]);
+  expect(titles("caddy")).toEqual(["First, updated"]);
+  const page = store.saveSource(space, source({}));
+  expect(() => tools.saveNote({ id: page.id, title: "X", ...note })).toThrow("Only notes");
+});
+
+test("folders ignore letter case, show what is loose, and refuse unknown ids", () => {
+  const tools = new LibraryTools(
+    store,
+    async () => ({ kind: "page", text: "", image: null }),
+    space,
+    () => {},
+  );
+  const a = store.saveSource(space, source({ title: "Palm" }));
+  const b = store.saveSource(space, source({ title: "Thumb", url: "https://example.com/b" }));
+  expect(tools.outline()).toContain(`Not in a folder: "Palm", id ${a.id}`);
+  tools.organize([{ ids: [a.id], folder: "Hands" }]);
+  expect(tools.organize([{ ids: [b.id], folder: "hands" }])).toBe("- Hands: 2");
+  expect(() => tools.organize([{ ids: [a.id, "nope"], folder: "Eyes" }])).toThrow("No source");
+  expect(tools.outline()).toBe("- Hands: 2");
+});
+
+test("keeps attached files once, with a picture to look at and a document to search", async () => {
+  const pixel = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const turn = store.startTurn(space, "My goal", [
+    await readUpload(new File([pixel], "goal.png")),
+    await readUpload(new File(["Week 1: boxes"], "plan.txt")),
+  ]);
+  const [goal, plan] = turn.attachments;
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  const about = { title: "T", reason: "R", labels: [], folder: "Goal" };
+  await tools.saveFile({ ...about, id: goal!.id, text: "Portrait with short hair" });
+  await tools.saveFile({ ...about, id: goal!.id, text: "Again" });
+  await tools.saveFile({ ...about, id: plan!.id, text: "A plan" });
+  expect(store.sources(space).map((s) => [s.kind, s.hasImage, s.attachmentId])).toEqual([
+    ["file", false, plan!.id],
+    ["image", true, goal!.id],
+  ]);
+  expect(store.search(space, "short hair")[0]?.source.kind).toBe("image");
+  expect(store.search(space, "boxes")[0]?.source.kind).toBe("file");
+  const picture = store.search(space, "short hair")[0]!.source.id;
+  expect(tools.picture(picture)?.type).toBe("image/webp");
+
+  const other = store.createSpace("Japanese").id;
+  const elsewhere = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    other,
+    () => {},
+  );
+  expect(elsewhere.saveFile({ ...about, id: goal!.id, text: "x" })).rejects.toThrow("No attached");
+});
