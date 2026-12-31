@@ -189,3 +189,37 @@ test("half a setup is an error, and Claude never sees the keys", () => {
     PATH: "/bin",
   });
 });
+
+test("a text file moves to storage that gives no size for text, as Cloudflare R2 does", async () => {
+  const held = new Map<string, { body: Uint8Array<ArrayBuffer>; type: string }>();
+  using storage = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const { pathname } = new URL(req.url);
+      if (req.method === "PUT") {
+        held.set(pathname, {
+          body: await req.bytes(),
+          type: req.headers.get("content-type") ?? "",
+        });
+        return new Response();
+      }
+      const file = held.get(pathname);
+      if (!file) return new Response(null, { status: 404 });
+      if (req.method !== "HEAD") return new Response(file.body);
+      const size = file.type.startsWith("text/") ? 0 : file.body.length;
+      return new Response(null, { headers: { "content-length": `${size}` } });
+    },
+  });
+  const bucket = bucketFrom({
+    CO_BENCH_S3_ENDPOINT: storage.url.origin,
+    CO_BENCH_S3_BUCKET: "box",
+    CO_BENCH_S3_ACCESS_KEY_ID: "id",
+    CO_BENCH_S3_SECRET_ACCESS_KEY: "key",
+  });
+  const files = new Files(dir, bucket, "me");
+  files.write("sources/a/1.md", bytes("# A page"));
+  await files.sync();
+  expect(files.status()).toMatchObject({ waiting: 0, error: null });
+  expect(words(await files.read("sources/a/1.md"))).toBe("# A page");
+  await files.stop();
+});
