@@ -146,6 +146,54 @@ test.concurrent(
   60_000,
 );
 
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "a fact told in one space is known in another, and can be edited and removed (%i wide)",
+  async (width, height) => {
+    const server = start(`profile-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Cloud");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "I am a .NET developer with two years of experience, and I studied software");
+    await tab.getByRole("button", { name: "Remembered about you" }).click();
+    const panel = tab.getByRole("dialog");
+    await panel.getByText("Only Cloud knows").waitFor();
+    await shot("8-about-you");
+    await panel.getByRole("button", { name: "Edit work" }).click();
+    await panel.getByRole("textbox", { name: "Work" }).fill("Backend developer");
+    await tab.keyboard.press("Enter");
+    await panel.getByText("Backend developer").waitFor();
+    await tab.keyboard.press("Escape");
+    await panel.waitFor({ state: "detached" });
+    const mono = await tab.evaluate(() =>
+      [...document.fonts].some((f) => f.family.includes("Geist Mono") && f.status === "loaded"),
+    );
+    expect(mono).toBe(true);
+    await shot("9-remembered");
+
+    await fetch(new URL("/api/spaces", server.url), { method: "POST", body: '{"name":"Drawing"}' });
+    await tab.evaluate(async () => {
+      const spaces = (await (await fetch("/api/spaces")).json()) as { id: string; name: string }[];
+      localStorage.setItem("co-bench:space", spaces.find((s) => s.name === "Drawing")!.id);
+    });
+    await tab.reload();
+    await tab.getByRole("button", { name: "About you" }).click();
+    await panel.getByText("Backend developer").waitFor();
+    expect(await panel.getByText("Beginner").count()).toBe(0);
+    await panel.getByText("Backend developer").hover();
+    await panel.getByRole("button", { name: "Remove Work" }).click();
+    await tab.waitForTimeout(400);
+    await panel.getByRole("button", { name: "Remove Work" }).click();
+    await panel.getByText("Nothing here yet").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
 test.concurrent("another website cannot reach the program", async () => {
   const server = start("guard");
   const spaces = new URL("/api/spaces", server.url);

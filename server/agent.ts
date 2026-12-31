@@ -1,5 +1,6 @@
 import type { AnswerUsage, LoginStatus, Step, Turn } from "../shared/types.ts";
 import type { LibraryTools } from "./library-tools.ts";
+import type { ProfileTools } from "./profile-tools.ts";
 
 export type Ask = {
   spaceName: string;
@@ -8,6 +9,7 @@ export type Ask = {
   history: Turn[];
   sessionId: string | null;
   tools: LibraryTools;
+  profile: ProfileTools;
   signal: AbortSignal;
   onStep: (step: Step) => void;
   /** Called again whenever more is known. The last call wins. */

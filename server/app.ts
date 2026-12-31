@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
-import type { Space } from "../shared/types.ts";
+import { z } from "zod";
+import { MAX_FACT, type Space } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
 import type { Reader } from "./reader.ts";
 import type { Store } from "./store.ts";
@@ -20,6 +21,9 @@ const JAPANESE_FONT = dirname(
 );
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+const FactKey = z.object({ topic: z.string().min(1), everywhere: z.boolean() });
+const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) });
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 
@@ -104,6 +108,23 @@ export function serve({ store, agent, reader, page, port, development = false }:
       "/api/spaces/:id/stop": {
         POST: inSpace((space) => {
           turns.stop(space.id);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/facts": {
+        POST: inSpace(async (space, req) => {
+          const fact = FactInput.safeParse(await req.json().catch(() => null));
+          if (!fact.success)
+            return Response.json({ error: "That could not be saved." }, { status: 400 });
+          store.saveFact(space.id, fact.data);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/facts/remove": {
+        POST: inSpace(async (space, req) => {
+          const fact = FactKey.safeParse(await req.json().catch(() => null));
+          if (!fact.success) return notFound();
+          store.removeFact(space.id, fact.data.topic, fact.data.everywhere);
           return new Response(null, { status: 204 });
         }),
       },

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
+  Fact,
   AnswerUsage,
   ModelTotal,
   SearchHit,
@@ -84,6 +85,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS turns (
         id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), question TEXT NOT NULL, status TEXT NOT NULL,
         steps TEXT NOT NULL DEFAULT '[]', answer TEXT NOT NULL DEFAULT '', sourceIds TEXT NOT NULL DEFAULT '[]', error TEXT);
+      -- An empty spaceId means every space knows it.
+      CREATE TABLE IF NOT EXISTS facts (
+        spaceId TEXT NOT NULL, topic TEXT NOT NULL COLLATE NOCASE, text TEXT NOT NULL, updatedAt TEXT NOT NULL,
+        PRIMARY KEY (spaceId, topic));
     `);
     const { user_version: version } = this.#db.query("PRAGMA user_version").get() as {
       user_version: number;
@@ -124,7 +129,40 @@ export class Store {
   }
 
   view(space: Space): SpaceView {
-    return { space, sources: this.sources(space.id), turns: this.turns(space.id) };
+    return {
+      space,
+      sources: this.sources(space.id),
+      turns: this.turns(space.id),
+      facts: this.facts(space.id),
+    };
+  }
+
+  /** Everything this space knows about the user, in the order it was learned. */
+  facts(spaceId: string): Fact[] {
+    const rows = this.#db
+      .query(
+        "SELECT topic, text, spaceId = '' AS everywhere, updatedAt FROM facts WHERE spaceId IN ('', ?) ORDER BY rowid",
+      )
+      .all(spaceId) as (Omit<Fact, "everywhere"> & { everywhere: number })[];
+    return rows.map((row) => ({ ...row, everywhere: !!row.everywhere }));
+  }
+
+  saveFact(spaceId: string, fact: Omit<Fact, "updatedAt">) {
+    this.#db
+      .query(
+        `INSERT INTO facts (spaceId, topic, text, updatedAt) VALUES (?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET text = excluded.text, updatedAt = excluded.updatedAt`,
+      )
+      .run(fact.everywhere ? "" : spaceId, fact.topic, fact.text, new Date().toISOString());
+  }
+
+  /** Returns false when there was nothing to remove. */
+  removeFact(spaceId: string, topic: string, everywhere: boolean): boolean {
+    return (
+      this.#db
+        .query("DELETE FROM facts WHERE spaceId = ? AND topic = ?")
+        .run(everywhere ? "" : spaceId, topic).changes > 0
+    );
   }
 
   sessionId(spaceId: string): string | null {

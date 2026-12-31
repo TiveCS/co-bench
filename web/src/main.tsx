@@ -2,6 +2,7 @@ import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
@@ -16,12 +17,14 @@ import type {
 } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { IconButton } from "@/components/ui/icon-button";
 import { PromptInput } from "@/components/ui/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
 import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { api } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
+import { ProfilePanel } from "./profile.tsx";
 import { Library, SavedCopy, SourceCard } from "./sources.tsx";
 import { AnswerFacts, UsagePanel } from "./usage.tsx";
 
@@ -202,6 +205,7 @@ function SpaceScreen({
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [library, setLibrary] = useState(false);
+  const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
   const last = useRef<HTMLElement>(null);
@@ -298,7 +302,7 @@ function SpaceScreen({
   return (
     <div className="flex h-dvh flex-col bg-page text-fg">
       <header className="flex items-center justify-between gap-3 px-4 py-3">
-        <div className="w-44">
+        <div className="w-44 min-w-0">
           <WorkspaceSwitcher
             compact
             shortcut={false}
@@ -309,7 +313,10 @@ function SpaceScreen({
             onCreate={onCreate}
           />
         </div>
-        <div className="flex gap-2">
+        <div className="flex shrink-0 gap-2">
+          <IconButton label="About you" tooltipSide="bottom" onClick={() => setProfile(true)}>
+            <UserCircleIcon size={18} />
+          </IconButton>
           {account && (
             <Button
               variant="ghost"
@@ -351,12 +358,13 @@ function SpaceScreen({
                   ref={i === turns.length - 1 ? last : undefined}
                   className="flex scroll-mt-4 flex-col gap-4"
                 >
-                  <p className="max-w-[85%] self-end rounded-2xl bg-fg px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-page">
+                  <p className="max-w-[85%] self-end rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
                     {turn.question}
                   </p>
                   <Reply
                     turn={turn}
                     onRead={setReading}
+                    onProfile={() => setProfile(true)}
                     onRetry={i === turns.length - 1 ? () => void ask(turn.question) : undefined}
                   />
                 </section>
@@ -379,6 +387,16 @@ function SpaceScreen({
           onAsk={(q) => void ask(q)}
         />
       )}
+      {view && (
+        <ProfilePanel
+          space={space}
+          facts={view.facts}
+          open={profile}
+          onOpenChange={setProfile}
+          onChange={() => void load()}
+          onError={(e) => setError(message(e))}
+        />
+      )}
       {account && <UsagePanel account={account} open={usage} onOpenChange={setUsage} />}
       <SavedCopy source={reading} onClose={() => setReading(null)} />
     </div>
@@ -390,6 +408,7 @@ const STEP: Record<StepKind, string> = {
   web: "Searching the web",
   read: "Reading",
   save: "Saving",
+  remember: "Remembering",
 };
 
 /** Repeated steps of one kind read as one line that keeps changing. */
@@ -402,10 +421,12 @@ const grouped = (steps: Step[]) =>
 function Reply({
   turn,
   onRead,
+  onProfile,
   onRetry,
 }: {
   turn: Turn;
   onRead: (source: Source) => void;
+  onProfile: () => void;
   onRetry?: () => void;
 }) {
   if (turn.status === "running") {
@@ -453,6 +474,17 @@ function Reply({
         >
           {turn.error ?? "This answer was stopped."}
         </Callout>
+      )}
+      {turn.steps.some((s) => s.kind === "remember") && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="self-start"
+          leadingIcon={<UserCircleIcon size={16} />}
+          onClick={onProfile}
+        >
+          Remembered about you
+        </Button>
       )}
       <AnswerFacts turn={turn} />
     </>

@@ -64,8 +64,14 @@ export const standIn = (pause = 700): Agent => ({
       extraUsage: false,
     },
   }),
-  async ask({ question, tools, signal, onStep, onUsage }) {
+  async ask({ question, tools, profile, signal, onStep, onUsage }) {
     const step = () => wait(pause, undefined, { signal });
+    if (/^i am /i.test(question)) {
+      await step();
+      profile.remember({ topic: "Work", text: question, everywhere: true });
+      profile.remember({ topic: "Level", text: "Beginner", everywhere: false });
+      return "Good to know. You won't have to tell me again. In an empty folder, run:\n\n```sh\ndotnet new webapi -n CloudApi\n```\n\nThen add a `Dockerfile`.";
+    }
     const found = tools.search(question);
     const usage = { model: "claude-sonnet-5-6", effort: "medium" };
     onUsage({ ...usage, tokens: null });

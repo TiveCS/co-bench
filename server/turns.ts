@@ -1,6 +1,7 @@
 import type { Space, Step, Turn, TurnStatus } from "../shared/types.ts";
 import { type Agent, AgentError } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
+import { ProfileTools } from "./profile-tools.ts";
 import type { Reader } from "./reader.ts";
 import type { Store } from "./store.ts";
 
@@ -61,6 +62,7 @@ export class Turns {
         history,
         sessionId: this.#store.sessionId(space.id),
         tools,
+        profile: new ProfileTools(this.#store, space.id, onStep),
         signal: abort.signal,
         onStep,
         onUsage: (usage) => {

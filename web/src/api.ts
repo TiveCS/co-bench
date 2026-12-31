@@ -1,4 +1,5 @@
 import type {
+  Fact,
   LoginStatus,
   ModelTotal,
   SearchHit,
@@ -37,6 +38,8 @@ export const api = {
   space: (id: string) => call<SpaceView>(`/spaces/${id}`),
   ask: (id: string, question: string) => call<Turn>(`/spaces/${id}/ask`, { question }),
   stop: (id: string) => call<void>(`/spaces/${id}/stop`, {}),
+  saveFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts`, fact),
+  removeFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts/remove`, fact),
   search: (id: string, query: string) =>
     call<SearchHit[]>(`/spaces/${id}/search?q=${encodeURIComponent(query)}`),
   text: async (s: Source) => {

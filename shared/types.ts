@@ -16,7 +16,7 @@ export type Source = {
 };
 
 export type TurnStatus = "running" | "done" | "stopped" | "failed";
-export type StepKind = "library" | "web" | "read" | "save";
+export type StepKind = "library" | "web" | "read" | "save" | "remember";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused and costs far less. */
@@ -41,7 +41,18 @@ export type Turn = {
   finishedAt: string | null;
 };
 
-export type SpaceView = { space: Space; sources: Source[]; turns: Turn[] };
+export const MAX_FACT = 200;
+
+/** One thing known about the user. A topic holds one fact, so newer news replaces the older. */
+export type Fact = {
+  topic: string;
+  text: string;
+  /** Known in every space, or only in the space it came from. */
+  everywhere: boolean;
+  updatedAt: string;
+};
+
+export type SpaceView = { space: Space; sources: Source[]; turns: Turn[]; facts: Fact[] };
 
 export type PlanLimit = { label: string; usedPercent: number; resetsAt: string | null };
 
