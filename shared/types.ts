@@ -96,8 +96,11 @@ export type ModelOption = { id: string; name: string; description: string; effor
 
 /** Gemini is there when Antigravity is installed and signed in on the computer that runs Co-Bench. */
 export type GeminiStatus =
-  | { state: "ok"; models: ModelOption[] }
-  | { state: "missing" | "signed-out" | "failed"; reason: string };
+  /** On Windows and a Mac the login is shared with Google's own program, so only that one can sign out. */
+  | { state: "ok"; models: ModelOption[]; canSignOut: boolean }
+  /** What to run on the computer that runs Co-Bench. */
+  | { state: "missing"; reason: string; command: string }
+  | { state: "signed-out" | "failed"; reason: string };
 
 /** The model a prompt is sent with says who answers it. */
 export const isGemini = (model: string | null | undefined) => !!model?.startsWith("gemini-");
@@ -137,7 +140,7 @@ export const MODEL_JOBS = {
 
 export const MAX_WORKERS = 4;
 
-/** Applies to every space, because all workers use the same plan. */
+/** Applies to every space. */
 export type WorkerSettings = {
   /** How many run at once. With 0 the agent does its research in the conversation. */
   max: number;

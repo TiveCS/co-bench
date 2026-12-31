@@ -118,6 +118,8 @@ const TURN =
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
+const sameLabel = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 const toSource = ({ labels, here, hasCopy, imageType, pictures, ...row }: SourceRow): Source => ({
   ...row,
   labels: JSON.parse(labels),
@@ -386,6 +388,14 @@ export class Store {
         BEGIN;
         ALTER TABLE turns ADD COLUMN planLimit TEXT;
         PRAGMA user_version = 20;
+        COMMIT;
+      `);
+    }
+    if (version < 21) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN labelEdits TEXT NOT NULL DEFAULT '{"added":[],"removed":[]}';
+        PRAGMA user_version = 21;
         COMMIT;
       `);
     }
@@ -939,10 +949,61 @@ export class Store {
     this.#db.query("UPDATE sources SET title = ? WHERE id = ?").run(title, id);
   }
 
-  setLabels(spaceId: string, ids: string[], labels: string[]) {
-    const known = JSON.stringify(this.#labelNames(spaceId, labels));
+  /**
+   * What the agent wants. The labels the user added stay, and the ones they removed stay away. True when that changed the
+   * outcome.
+   */
+  setLabels(spaceId: string, ids: string[], labels: string[]): boolean {
+    const known = this.#labelNames(spaceId, labels);
     const change = this.#db.query("UPDATE sources SET labels = ? WHERE id = ?");
-    for (const id of ids) change.run(known, id);
+    let changed = false;
+    for (const id of ids) {
+      const { added, removed } = this.#labelEdits(id);
+      const kept = known.filter((l) => !removed.some((r) => sameLabel(r, l)));
+      const all = this.#labelNames(spaceId, [...added, ...kept]);
+      change.run(JSON.stringify(all), id);
+      changed ||= kept.length < known.length || all.length > kept.length;
+    }
+    return changed;
+  }
+
+  /** The agent does what the user asked for, so every difference counts as the user's own. */
+  setLabelsForUser(spaceId: string, ids: string[], labels: string[]) {
+    const wanted = this.#labelNames(spaceId, labels);
+    for (const id of ids) {
+      const { labels: before } = this.source(spaceId, id)!;
+      const missing = (from: string[], other: string[]) =>
+        from.filter((l) => !other.some((o) => sameLabel(o, l)));
+      for (const l of missing(before, wanted))
+        this.editLabel(spaceId, this.source(spaceId, id)!, l, false);
+      for (const l of missing(wanted, before))
+        this.editLabel(spaceId, this.source(spaceId, id)!, l, true);
+    }
+  }
+
+  /** The user puts one label on a source, or takes it off. */
+  editLabel(spaceId: string, source: Source, wanted: string, on: boolean) {
+    const [label] = this.#labelNames(spaceId, [wanted]);
+    if (!label) return;
+    const without = (labels: string[]) => labels.filter((l) => !sameLabel(l, label));
+    const edits = this.#labelEdits(source.id);
+    const added = without(edits.added);
+    const removed = without(edits.removed);
+    (on ? added : removed).push(label);
+    this.#db
+      .query("UPDATE sources SET labels = ?, labelEdits = ? WHERE id = ?")
+      .run(
+        JSON.stringify([...without(source.labels), ...(on ? [label] : [])]),
+        JSON.stringify({ added, removed }),
+        source.id,
+      );
+  }
+
+  #labelEdits(id: string): { added: string[]; removed: string[] } {
+    const row = this.#db.query("SELECT labelEdits FROM sources WHERE id = ?").get(id) as {
+      labelEdits: string;
+    };
+    return JSON.parse(row.labelEdits);
   }
 
   /** "beginner" becomes an existing "Beginner", so letter case never makes a second label. */
@@ -987,18 +1048,18 @@ export class Store {
     this.files.write(sourceKey(home, id, "md"), `# ${input.title}\n\n${input.text}\n`);
     this.#db
       .query(
-        "UPDATE sources SET title = ?, reason = ?, labels = ?, body = ?, cardId = ?, card = ?, kind = ? WHERE id = ?",
+        "UPDATE sources SET title = ?, reason = ?, body = ?, cardId = ?, card = ?, kind = ? WHERE id = ?",
       )
       .run(
         input.title,
         input.reason,
-        JSON.stringify(this.#labelNames(spaceId, input.labels)),
         input.text,
         input.cardId ?? null,
         input.card ? JSON.stringify(input.card) : null,
         input.card?.kind ?? kind,
         id,
       );
+    this.setLabels(spaceId, [id], input.labels);
     this.moveSources(spaceId, [id], input.folder);
     return this.source(spaceId, id)!;
   }
@@ -1320,7 +1381,7 @@ export class Store {
   }
 
   /** Gives everything that would still go to an empty plan to another model: waiting prompts, and what workers find. */
-  handOver(spaceId: string, choice: Choice) {
+  handOver(spaceId: string, choice: Choice, worker: Choice) {
     const to = JSON.stringify(choice);
     // The queue stopped because of the empty plan, so it goes on after the question that is asked again.
     if (this.queue(spaceId).paused === "failed") this.pauseQueue(spaceId, null);
@@ -1330,6 +1391,10 @@ export class Store {
     this.#db
       .query("UPDATE workers SET main = ? WHERE spaceId = ? AND tell != 'told'")
       .run(to, spaceId);
+    // One that failed runs on the other plan too when the user tries it again.
+    this.#db
+      .query("UPDATE workers SET choice = ? WHERE spaceId = ? AND status IN ('waiting', 'failed')")
+      .run(JSON.stringify(worker), spaceId);
   }
 
   isWaiting(spaceId: string, id: string): boolean {

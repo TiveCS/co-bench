@@ -462,13 +462,23 @@ export class LibraryTools {
     return "Renamed. The user sees them under their new names.";
   }
 
-  setLabels(changes: { ids: string[]; labels: string[] }[]): string {
+  /** `asked` is true when the user wants their own labels changed too. */
+  setLabels(changes: { ids: string[]; labels: string[] }[], asked = false): string {
     for (const id of changes.flatMap((c) => c.ids)) this.#requireHere(id);
+    let kept = false;
     for (const { ids, labels } of changes) {
       this.#onStep({ kind: "organize", detail: labels.join(", ") });
-      this.#store.setLabels(this.#spaceId, ids, labels);
+      if (asked) this.#store.setLabelsForUser(this.#spaceId, ids, labels);
+      else kept = this.#store.setLabels(this.#spaceId, ids, labels) || kept;
     }
-    return this.outline();
+    return [
+      ...(kept
+        ? [
+            "Some sources keep labels the user chose, or stay without ones they took off. Change those only when the user asks for it, with userAsked.",
+          ]
+        : []),
+      this.outline(),
+    ].join("\n");
   }
 
   /** The folders with their sizes, and what still needs one. */

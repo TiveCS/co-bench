@@ -3,11 +3,8 @@ import type { Session } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { PasswordField } from "@/components/ui/password-field";
-import { access, api } from "./api.ts";
+import { access, api, message } from "./api.ts";
 import { Arrive } from "./arrive.tsx";
-
-const message = (error: unknown) =>
-  error instanceof Error ? error.message : "Something went wrong.";
 
 /** Shows the app only to someone who is signed in. The server checks every request by itself, too. */
 export function Gate({ children }: { children: (signOut?: () => void) => React.ReactNode }) {

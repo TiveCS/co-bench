@@ -15,6 +15,11 @@ export function findAntigravity(): string | null {
   return places.find((p) => p && existsSync(p)) ?? null;
 }
 
+export const INSTALL =
+  process.platform === "win32"
+    ? "irm https://antigravity.google/cli/install.ps1 | iex"
+    : "curl -fsSL https://antigravity.google/cli/install.sh | bash";
+
 const inside = (home: string) => join(home, ".gemini", "antigravity-cli");
 
 /**

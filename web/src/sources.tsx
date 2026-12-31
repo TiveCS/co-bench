@@ -39,7 +39,7 @@ import { type Adding, AddSources } from "./adding.tsx";
 import { api } from "./api.ts";
 import { CardView } from "./cards.tsx";
 import { Inbox } from "./inbox.tsx";
-import { hasLabels, LabelFilter } from "./label-filter.tsx";
+import { hasLabels, LabelEditor, LabelFilter } from "./label-filter.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Masonry } from "./masonry.tsx";
 import { PictureCarousel, PictureViewer, type Shown } from "./pictures.tsx";
@@ -264,6 +264,7 @@ export function Library({
   onRead,
   onShelve,
   onMove,
+  onLabel,
   onAsk,
 }: {
   spaceId: string;
@@ -280,6 +281,7 @@ export function Library({
   onRead: (source: Source) => void;
   onShelve: (source: Source, on: boolean) => void;
   onMove: (source: Source, folder: string | null) => void;
+  onLabel: (source: Source, label: string, on: boolean) => void;
   onAsk: (question: string) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -337,6 +339,7 @@ export function Library({
     )
     .map((hit) => ({ id: hit.source.id, ...hit }));
   const places = [...new Set(names.flatMap((name) => [topFolder(name), name]))].toSorted();
+  const allLabels = [...new Set(sources.flatMap((s) => s.labels))];
   const results = (found: typeof shown) => (
     <Masonry items={found} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
       {({ source, excerpt }) => (
@@ -347,6 +350,11 @@ export function Library({
             onShelve={onShelve}
             mover={
               <>
+                <LabelEditor
+                  source={source}
+                  labels={allLabels}
+                  onLabel={(label, on) => onLabel(source, label, on)}
+                />
                 <Combobox
                   label="Folder"
                   noun="folders"
@@ -421,6 +429,7 @@ export function Library({
               <LabelFilter
                 sources={scope.map((hit) => hit.source)}
                 picked={labels}
+                showsFolders={!searching}
                 onPick={setPicked}
               />
               {browsing && !folder && !!inbox.length && (

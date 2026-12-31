@@ -1,10 +1,12 @@
 import {
   type AnswerUsage,
   type Choice,
+  isGemini,
   MODEL_JOBS,
   type Space,
   type Step,
   type Worker,
+  type WorkerSettings,
 } from "../shared/types.ts";
 import { type Agent, AgentError } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
@@ -16,7 +18,23 @@ import type { Store } from "./store.ts";
 export type Job = { title: string; brief: string; skill: string | null };
 export type WorkerModel = keyof typeof MODEL_JOBS;
 
-/** Runs research beside the conversations, a few at a time for the whole program, because they share one plan. */
+/**
+ * Research runs on the plan that answers the chat. A Claude model never runs while Gemini answers, because then the
+ * Claude plan may be used up. A Gemini model the user set for workers always does.
+ */
+export function workerChoice(
+  main: Choice,
+  { model, effort }: WorkerSettings,
+  named?: WorkerModel,
+): Choice {
+  if (isGemini(main.model))
+    return isGemini(model) ? { model, effort } : { model: main.model, effort: "medium" };
+  const pick = named ?? (model ? null : "sonnet");
+  // Haiku takes no effort.
+  return pick ? { model: pick, effort: pick === "haiku" ? null : "medium" } : { model, effort };
+}
+
+/** Runs research beside the conversations, a few at a time for the whole program, to spare the plan. */
 export class Workers {
   #running = new Map<string, AbortController>();
   #store: Store;
@@ -183,11 +201,7 @@ export class WorkerDesk {
       .workers(this.#spaceId)
       .find((w) => isLive(w) && w.title.toLowerCase().trim() === job.title.toLowerCase().trim());
     if (twin) throw new Error(`A worker already does "${twin.title}". Wait for its report.`);
-    const named = model ?? (settings.model ? null : "sonnet");
-    const choice: Choice = named
-      ? // Haiku takes no effort.
-        { model: named, effort: named === "haiku" ? null : "medium" }
-      : { model: settings.model, effort: settings.effort };
+    const choice = workerChoice(this.#main, settings, model);
     this.#onStep({ kind: "worker", detail: job.title });
     const { id } = this.#workers.add(this.#spaceId, job, choice, this.#main);
     const waits = this.#store.worker(this.#spaceId, id)?.status === "waiting";

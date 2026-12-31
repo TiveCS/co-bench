@@ -11,6 +11,8 @@ import type {
 } from "../../shared/types.ts";
 import { isGemini } from "../../shared/types.ts";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { TwoStepConfirm } from "@/components/ui/two-step-confirm";
 import { Callout } from "@/components/ui/callout";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -23,7 +25,7 @@ export const count = new Intl.NumberFormat("en", { notation: "compact", maximumF
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** "claude-opus-5-6" reads as "Opus 5.6", and "gemini-4-neon" as "Gemini 4 Neon". Anything else stays as the provider wrote it. */
-function modelName(id: string) {
+export function modelName(id: string) {
   const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|\[|$)/.exec(id) ?? [];
   if (family) return `${capital(family)} ${minor ? `${major}.${minor}` : major}`;
   return isGemini(id) ? id.split("-").map(capital).join(" ") : id;
@@ -60,8 +62,16 @@ function UsedRing({ percent, size }: { percent: number; size: "sm" | "md" }) {
   );
 }
 
+/** When a used up plan has room again. With two full limits, the later one counts. */
+export const fullUntil = (limits: PlanLimit[] | null | undefined) =>
+  (limits ?? [])
+    .filter((l) => l.usedPercent >= 100)
+    .flatMap((l) => l.resetsAt ?? [])
+    .toSorted((a, b) => Date.parse(a) - Date.parse(b))
+    .at(-1) ?? null;
+
 /** The two limits everyone has. One for a single model joins them once it is close. */
-export function LimitsNow({ limits }: { limits: PlanLimit[] }) {
+export function LimitsNow({ limits, provider }: { limits: PlanLimit[]; provider: string | null }) {
   const shown = limits.filter(
     (l) => l.label === "5 hours" || l.label === "Week" || l.usedPercent >= CLOSE,
   );
@@ -69,6 +79,7 @@ export function LimitsNow({ limits }: { limits: PlanLimit[] }) {
   return (
     <>
       <span className="flex gap-3 max-sm:hidden">
+        {provider}
         {shown.map(({ label, usedPercent }) => (
           <span key={label} className="flex items-center gap-1.5">
             <UsedRing percent={usedPercent} size="sm" />
@@ -129,10 +140,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Limits({ account }: { account: Account }) {
-  if (!account.limits?.length)
-    return <Callout tone="note">Claude did not report your plan's limits.</Callout>;
-  return account.limits.map(({ label, usedPercent, resetsAt }) => (
+function Limits({ limits, provider }: { limits: PlanLimit[] | null; provider: string }) {
+  if (!limits?.length)
+    return <Callout tone="note">{provider} did not report your plan's limits.</Callout>;
+  return limits.map(({ label, usedPercent, resetsAt }) => (
     <div key={label} className="flex flex-col gap-1.5">
       <UsageMeter
         label={label}
@@ -151,11 +162,20 @@ function Limits({ account }: { account: Account }) {
 export function UsagePanel({
   account,
   gemini,
+  geminiLimits,
+  geminiFirst,
+  onSetUpGemini,
+  onSignOutOfGemini,
   open,
   onOpenChange,
 }: {
-  account: Account;
+  account: Account | null;
   gemini: GeminiStatus | null;
+  geminiLimits: PlanLimit[] | null;
+  /** Whoever answers now comes first. */
+  geminiFirst: boolean;
+  onSetUpGemini: () => void;
+  onSignOutOfGemini: () => Promise<unknown>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -166,6 +186,27 @@ export function UsagePanel({
     api.storage().then(setStorage, () => setStorage(null));
     api.usage().then(setTotals, () => setTotals("failed"));
   }, [open]);
+  const plans = [
+    account && (
+      <Section key="claude" title="Used from your Claude plan">
+        <Limits limits={account.limits} provider="Claude" />
+      </Section>
+    ),
+    <Section key="gemini" title={gemini?.state === "ok" ? "Used from your Gemini plan" : "Gemini"}>
+      {gemini?.state === "ok" ? (
+        <Limits limits={geminiLimits} provider="Google" />
+      ) : (
+        <>
+          <p className="text-[14px] leading-5">{gemini ? gemini.reason : "Looking for Gemini."}</p>
+          {gemini && (
+            <Button size="sm" className="self-start" onClick={onSetUpGemini}>
+              {gemini.state === "signed-out" ? "Sign in to Google" : "Set up Gemini"}
+            </Button>
+          )}
+        </>
+      )}
+    </Section>,
+  ];
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent defaultWidth={440} maxWidth={640} resizable>
@@ -174,9 +215,7 @@ export function UsagePanel({
         </SheetHeader>
         <SheetBody>
           <div className="flex flex-col gap-8 pb-6">
-            <Section title="Used from your Claude plan">
-              <Limits account={account} />
-            </Section>
+            {geminiFirst ? plans.toReversed() : plans}
             <Section title="Co-Bench, last 7 days">
               {totals === "failed" && (
                 <Callout tone="danger">The totals could not be loaded.</Callout>
@@ -221,27 +260,36 @@ export function UsagePanel({
                 </KeyValueList>
               </Section>
             )}
-            <Section title="Gemini">
-              <p className="text-[14px] leading-5">
-                {!gemini
-                  ? "Looking for Gemini."
-                  : gemini.state === "ok"
-                    ? "Ready, on your Google plan. Paid credits are off. How much is left is not shown here."
-                    : gemini.reason}
-              </p>
-            </Section>
-            <Section title="Claude account">
-              <KeyValueList className="text-[14px]">
-                <KeyValue label="Provider">{account.provider}</KeyValue>
-                <KeyValue label="Signed in as" emptyLabel="Not reported">
-                  {account.email}
-                </KeyValue>
-                <KeyValue label="Plan">{capital(account.plan)}</KeyValue>
-                <KeyValue label="Paid extra usage" emptyLabel="Not reported">
-                  {account.extraUsage === null ? null : account.extraUsage ? "On" : "Off"}
-                </KeyValue>
-              </KeyValueList>
-            </Section>
+            {gemini?.state === "ok" && (
+              <Section title="Google account">
+                <p className="text-[14px] leading-5">
+                  Signed in. Paid credits stay off, so Gemini stops at its limit.
+                </p>
+                {gemini.canSignOut && (
+                  <TwoStepConfirm
+                    size="sm"
+                    className="self-start"
+                    onConfirm={() => void onSignOutOfGemini()}
+                  >
+                    Sign out of Google
+                  </TwoStepConfirm>
+                )}
+              </Section>
+            )}
+            {account && (
+              <Section title="Claude account">
+                <KeyValueList className="text-[14px]">
+                  <KeyValue label="Provider">{account.provider}</KeyValue>
+                  <KeyValue label="Signed in as" emptyLabel="Not reported">
+                    {account.email}
+                  </KeyValue>
+                  <KeyValue label="Plan">{capital(account.plan)}</KeyValue>
+                  <KeyValue label="Paid extra usage" emptyLabel="Not reported">
+                    {account.extraUsage === null ? null : account.extraUsage ? "On" : "Off"}
+                  </KeyValue>
+                </KeyValueList>
+              </Section>
+            )}
           </div>
         </SheetBody>
       </SheetContent>

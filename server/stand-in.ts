@@ -1,8 +1,9 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { isGemini, EFFORTS } from "../shared/types.ts";
+import type { ModelOption } from "../shared/types.ts";
 import type { Card } from "../shared/cards.ts";
 import type { Roadmap, RoadmapPlan } from "../shared/roadmap.ts";
-import { type Agent, AgentError, LimitError } from "./agent.ts";
+import { type Agent, AgentError, type GeminiAccount, LimitError } from "./agent.ts";
 import type { Reader } from "./reader.ts";
 import type { Fetcher } from "./skills.ts";
 import type { Image } from "./store.ts";
@@ -360,6 +361,56 @@ const PLAN: RoadmapPlan = {
 
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
+/** Every code signs in, except "wrong". */
+function pretendGoogle(): GeminiAccount {
+  let signedIn = true;
+  return {
+    status: async () =>
+      signedIn
+        ? { state: "ok", canSignOut: true, models: GEMINI_MODELS }
+        : { state: "signed-out", reason: "Gemini is not signed in to Google." },
+    limits: async () =>
+      signedIn
+        ? [
+            { label: "5 hours", usedPercent: 12, resetsAt: inHours(3) },
+            { label: "Week", usedPercent: 64, resetsAt: inHours(90) },
+          ]
+        : null,
+    startSignIn: async () => "https://accounts.google.com/",
+    finishSignIn: async (code) => {
+      if (code === "wrong")
+        throw new AgentError(
+          "Google did not accept that code. Open Google again and copy the new one.",
+        );
+      signedIn = true;
+    },
+    signOut: async () => {
+      signedIn = false;
+    },
+  };
+}
+
+const GEMINI_MODELS: ModelOption[] = [
+  {
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon",
+    description: "",
+    efforts: ["low", "medium", "high", "xhigh"],
+  },
+  {
+    id: "gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen",
+    description: "",
+    efforts: ["low", "medium", "high"],
+  },
+  {
+    id: "gemini-3.8-flash",
+    name: "Gemini 3.8 Flash",
+    description: "",
+    efforts: ["medium", "high"],
+  },
+];
+
 export const standIn = (pause = 700): Agent => ({
   login: async () => ({
     models: [
@@ -391,29 +442,7 @@ export const standIn = (pause = 700): Agent => ({
       extraUsage: false,
     },
   }),
-  gemini: async () => ({
-    state: "ok",
-    models: [
-      {
-        id: "gemini-4-neon",
-        name: "Gemini 4 Neon",
-        description: "",
-        efforts: ["low", "medium", "high", "xhigh"],
-      },
-      {
-        id: "gemini-4-hydrogen",
-        name: "Gemini 4 Hydrogen",
-        description: "",
-        efforts: ["low", "medium", "high"],
-      },
-      {
-        id: "gemini-3.8-flash",
-        name: "Gemini 3.8 Flash",
-        description: "",
-        efforts: ["medium", "high"],
-      },
-    ],
-  }),
+  gemini: pretendGoogle(),
   async ask({
     role,
     desk,
@@ -439,7 +468,11 @@ export const standIn = (pause = 700): Agent => ({
       return answer;
     };
     if (role === "worker") {
-      onUsage({ model: "claude-sonnet-5-6", effort: "medium", tokens: null });
+      const runsOn = {
+        model: isGemini(choice.model) ? choice.model! : "claude-sonnet-5-6",
+        effort: choice.effort,
+      };
+      onUsage({ ...runsOn, tokens: null });
       onStep({ kind: "web", detail: question });
       for (let i = 0; i < 6; i++) await step();
       if (question.includes("broken")) throw new AgentError("Your Claude plan's limit is reached.");
@@ -447,18 +480,17 @@ export const standIn = (pause = 700): Agent => ({
       await tools.save({ url, title, reason, labels, folder });
       for (let i = 0; i < 6; i++) await step();
       onUsage({
-        model: "claude-sonnet-5-6",
-        effort: "medium",
+        ...runsOn,
         tokens: { read: 41_000, cached: 30_000, written: 900 },
       });
       return "Most teachers start with **one flat box** for the palm.";
     }
-    if (isGemini(choice.model)) {
+    if (isGemini(choice.model) && !question.startsWith("Look into ")) {
       const gemini = { model: choice.model!, effort: choice.effort ?? "high" };
       onUsage({ ...gemini, tokens: null });
       await step();
       if (question.includes("everything is used up"))
-        throw new LimitError("Your Google plan's limit for Gemini is reached.", null);
+        throw new LimitError("Your Google plan's limit for Gemini is reached.", inHours(3));
       onUsage({ ...gemini, tokens: { read: 12_000, cached: 8_000, written: 300 } });
       const before = history.filter((t) => t.answer).at(-1)?.question;
       return write(`Gemini here. ${before ? `Before this you asked "${before}".` : "Hello."}`);
@@ -466,7 +498,7 @@ export const standIn = (pause = 700): Agent => ({
     if (question.includes("used up")) {
       await step();
       throw new LimitError(
-        "Your Claude plan's limit is reached. It resets soon.",
+        "Your Claude plan's limit is reached.",
         question.includes("for a moment") ? new Date(Date.now() + 5_000).toISOString() : inHours(2),
       );
     }
