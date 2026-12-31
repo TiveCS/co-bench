@@ -14,7 +14,7 @@ import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import { Handle, type Node, Position, ReactFlow } from "@xyflow/react";
-import { useState, useSyncExternalStore } from "react";
+import { Fragment, useState, useSyncExternalStore } from "react";
 import type { CardOf, KeptCard } from "../../shared/cards.ts";
 import type { Turn } from "../../shared/types.ts";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +33,7 @@ export function Cards({
   onAsk,
   kept,
   onKeep,
+  roadmap,
 }: {
   turn: Turn;
   onAsk: Ask;
@@ -40,9 +41,11 @@ export function Cards({
   kept: Set<string | null>;
   /** Missing while the answer is still being written. */
   onKeep?: (at: number) => void;
+  roadmap: React.ReactNode;
 }) {
   return turn.cards.map((card, i) => {
     const id = `${turn.id}:${i}`;
+    if (card.kind === "roadmap") return <Fragment key={id}>{roadmap}</Fragment>;
     if (card.kind === "questions") return onAsk && <Questions key={id} card={card} onAsk={onAsk} />;
     const keep = kept.has(id) ? (
       <span className="flex h-8 shrink-0 items-center gap-1.5 text-[14px] text-fg-2">

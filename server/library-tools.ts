@@ -1,4 +1,5 @@
 import { type Card, problem } from "../shared/cards.ts";
+import { applyPlan, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
 import type { Find, Source, Step } from "../shared/types.ts";
 import type { Reader } from "./reader.ts";
 import type { Image, Store } from "./store.ts";
@@ -35,6 +36,7 @@ export type FileInput = Omit<SaveInput, "url"> & { id: string; text: string };
 export class LibraryTools {
   /** Sources the answer shows as cards. */
   readonly shown = new Map<string, Source>();
+  #roadmapShown = false;
   #store: Store;
   #reader: Reader;
   #spaceId: string;
@@ -185,6 +187,53 @@ export class LibraryTools {
   picture(id: string): Image | null {
     const source = this.#require(id);
     return source.kind === "image" ? this.#store.image(source) : null;
+  }
+
+  /** Makes the roadmap or changes it. What the user finished is only dropped when they start over. */
+  setRoadmap(plan: RoadmapPlan, startOver = false): string {
+    const old = this.#store.roadmap(this.#spaceId);
+    for (const { sourceId } of plan.stages.flatMap((s) => s.tasks))
+      if (sourceId) this.#requireHere(sourceId);
+    const next = applyPlan(startOver ? null : old, plan, () => crypto.randomUUID().slice(0, 8));
+    const kept = new Set(tasksOf(next).map((t) => t.id));
+    const lost = old && !startOver ? tasksOf(old).filter((t) => t.done && !kept.has(t.id)) : [];
+    if (lost.length)
+      throw new Error(
+        `The user finished these, so keep them with their ids: ${lost.map((t) => `"${t.title}", id ${t.id}`).join("; ")}. Set startOver only when the user wants a new roadmap.`,
+      );
+    this.#store.saveRoadmap(this.#spaceId, next);
+    this.#onStep({ kind: "roadmap", detail: next.goal });
+    // The card always shows the newest version, so one for each answer is enough.
+    if (!this.#roadmapShown) this.#onCard({ kind: "roadmap", title: next.goal });
+    this.#roadmapShown = true;
+    return `Saved. The user sees it under your answer, so do not repeat it. ${this.roadmap()}`;
+  }
+
+  tickTasks(ids: string[], done: boolean): string {
+    const found = this.#store.tickTasks(this.#spaceId, ids, done);
+    if (!found.length) throw new Error("No task has that id. Call read_roadmap to get ids.");
+    for (const { title } of found) this.#onStep({ kind: "roadmap", detail: title });
+    return `Updated: ${found.map((t) => t.title).join(", ")}.\n${this.roadmapNow()}`;
+  }
+
+  roadmap(): string {
+    return JSON.stringify(this.#store.roadmap(this.#spaceId));
+  }
+
+  /** Where the user is, in a few lines. */
+  roadmapNow(): string {
+    const roadmap = this.#store.roadmap(this.#spaceId);
+    if (!roadmap) return "";
+    const now = currentStage(roadmap);
+    return [
+      `- Goal: ${roadmap.goal}`,
+      `- Stages: ${roadmap.stages.map((s) => `${s.name} ${s.tasks.filter((t) => t.done).length}/${s.tasks.length}`).join(", ")}`,
+      ...(now
+        ? now.tasks.map(
+            (t) => `- ${now.name}: ${t.done ? "[done]" : "[to do]"} ${t.title}, id ${t.id}`,
+          )
+        : ["- Everything is done."]),
+    ].join("\n");
   }
 
   organize(moves: { ids: string[]; folder: string }[]): string {

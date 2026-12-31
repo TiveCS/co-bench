@@ -8,6 +8,7 @@ import {
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { RoadmapInput } from "../shared/roadmap.ts";
 import { ComparisonInput, MapInput, QuestionsInput, StepsInput } from "../shared/cards.ts";
 import {
   type AnswerUsage,
@@ -27,6 +28,7 @@ const instructions = (
   space: string,
   facts: Fact[],
   library: string,
+  roadmap: string,
 ) => `You are the agent of one learning space in Co-Bench, named "${space}". The user is a beginner who dislikes long text. Teach the way a good teacher would at a whiteboard.
 
 ## Answering
@@ -39,13 +41,22 @@ const instructions = (
 ## Cards
 A card shows what words would make long. Most answers need one or none. Short facts, chat and feedback need none.
 - show_steps: something to do in order, such as a drawing exercise, a setup or a plan for the week. One action in each step.
-- show_map: a path to a goal, or how parts work together. Links follow the order things happen. Mark where the user is only when you know it.
+- show_map: how parts work together, or the order things happen. For the way to their goal, use the roadmap. Links follow the order things happen. Mark where the user is only when you know it.
 - show_comparison: two or three choices on the same points. Use it in place of a Markdown table. Name your pick, and say why in your first sentence.
 - ask_user: when a good answer depends on something only the user knows. Ask at most four short questions, never anything you already know, and never when a sensible guess will do.
 - Call the tool first, then write the sentences that go above the card.
 - In a step you see or draw, add a drawing: a clean SVG with no background, because it is shown on white, with dark outlines and flat colors, that shows only what this step adds. Draw simple shapes, such as boxes, guide lines and arrows. You cannot draw a finished figure or face well, so for those use the picture of a saved source.
-- Keep a card with save_card when the user will come back to it: a path to their goal, a practice plan, an exercise to repeat, a setup, or a choice they made. Do it without asking. Leave quick explanations in the chat. When a kept card changes, such as a new place on their path, show the new one and save it with replaces, so there is only ever one.
+- Keep a card with save_card when the user will come back to it: an exercise to repeat, a setup, or a choice they made. Do it without asking. Leave quick explanations in the chat. When a kept card changes, show the new one and save it with replaces, so there is only ever one.
 - When the user says they are stuck on a step, explain only that step in a different way.
+
+## The user's roadmap
+One per space, on its own screen, with tasks the user ticks off. It now:
+${roadmap || "- None yet."}
+- Make one with set_roadmap when the user has a goal and asks for a plan, a roadmap or what to learn. Each task is one thing they can do today without asking you more: how much, how, and when it is good enough. Fit the minutes to the time they have. Write the first two stages in full detail. Later stages can be shorter, and you fill them in when the user gets there.
+- When they ask what to do next, answer with the first task that is not done.
+- When they say or show that a task is done, call tick_tasks. If their work shows it needs more practice, say so kindly and leave it open.
+- Change it when they ask, or when a task turns out too hard or too easy. Call read_roadmap first, and send every task that stays with its id. Do not change it for any other reason.
+- Give a task a sourceId when a saved source teaches exactly that.
 
 ## Code
 - Put code in a fenced block that names its language, such as csharp, dockerfile, hcl, yaml or bash. In steps, put it in the step it belongs to. Say which file it belongs in, and explain only the lines that are new to the user.
@@ -252,6 +263,24 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
         async (a) => text(library.card({ kind: "questions", ...a })),
       ),
       tool(
+        "set_roadmap",
+        "Make or change this space's roadmap, and show it. Send the whole roadmap each time.",
+        {
+          ...RoadmapInput,
+          startOver: z.boolean().optional().describe("True only when the user wants a new roadmap"),
+        },
+        async ({ startOver, ...plan }) => text(library.setRoadmap(plan, startOver)),
+      ),
+      tool("read_roadmap", "Read the whole roadmap, with every task and its id.", {}, async () =>
+        text(library.roadmap()),
+      ),
+      tool(
+        "tick_tasks",
+        "Mark roadmap tasks as done, or as not done after all.",
+        { ids: z.array(z.string()).min(1).max(20), done: z.boolean() },
+        async (a) => text(library.tickTasks(a.ids, a.done)),
+      ),
+      tool(
         "organize",
         "Move saved sources into folders. To rename or merge a folder, move everything in it.",
         {
@@ -373,7 +402,12 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
       // Without this, a continued conversation keeps the first turn's instructions and never sees new facts.
       systemPrompt: {
         type: "custom",
-        prompt: instructions(ask.spaceName, ask.profile.facts(), ask.tools.outline()),
+        prompt: instructions(
+          ask.spaceName,
+          ask.profile.facts(),
+          ask.tools.outline(),
+          ask.tools.roadmapNow(),
+        ),
         snapshot: false,
       },
       mcpServers: { library: libraryServer(ask.tools, ask.profile, ask.skills) },

@@ -1,6 +1,7 @@
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
+import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
@@ -37,7 +38,8 @@ import { Cards } from "./cards.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
-import { Library, type LibraryView, SavedCopy, SourceCard } from "./sources.tsx";
+import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
+import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
 import { AnswerFacts, UsagePanel } from "./usage.tsx";
 
 const NO_MODELS: ModelOption[] = [];
@@ -251,6 +253,7 @@ function SpaceScreen({
   const [palette, setPalette] = useState(false);
   const [managing, setManaging] = useState(false);
   const [library, setLibrary] = useState<LibraryView | null>(null);
+  const [planning, setPlanning] = useState(false);
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
@@ -372,6 +375,22 @@ function SpaceScreen({
     };
     change(move());
   };
+  const roadmap = view?.roadmap && {
+    roadmap: view.roadmap,
+    sources: view.sources,
+    onTick: (task: string, done: boolean) => change(api.tick(space.id, task, done)),
+    onSource: (source: Source) => {
+      const link = opens(source);
+      if (link) window.open(link, "_blank", "noopener");
+      else setReading(source);
+    },
+    onAsk: busy
+      ? undefined
+      : (question: string) => {
+          setPlanning(false);
+          void ask(question);
+        },
+  };
   const kept = new Set(view?.sources.map((s) => s.cardId));
 
   const suggestions = [
@@ -472,6 +491,18 @@ function SpaceScreen({
           <IconButton label="About you" tooltipSide="bottom" onClick={() => setProfile(true)}>
             <UserCircleIcon size={18} />
           </IconButton>
+          {view?.roadmap && (
+            <Button
+              variant="ghost"
+              onClick={() => setPlanning(true)}
+              leadingIcon={<PathIcon size={16} />}
+            >
+              <span>
+                <span className="max-sm:sr-only">Roadmap, </span>
+                {doneShare(view.roadmap)}%
+              </span>
+            </Button>
+          )}
           {account && (
             <Button
               variant="ghost"
@@ -495,7 +526,12 @@ function SpaceScreen({
             variant="secondary"
             leadingIcon={<BooksIcon size={16} />}
             onClick={() => setLibrary("library")}
-          >{`Library, ${view?.sources.length ?? 0}`}</Button>
+          >
+            <span>
+              <span className="max-sm:sr-only">Library, </span>
+              {view?.sources.length ?? 0}
+            </span>
+          </Button>
         </div>
       </header>
       {view && !turns.length && (
@@ -533,6 +569,8 @@ function SpaceScreen({
                     kept={kept}
                     onKeep={(at) => change(api.keepCard(turn, at))}
                     onProfile={() => setProfile(true)}
+                    onRoadmap={() => setPlanning(true)}
+                    roadmap={roadmap && <RoadmapStages {...roadmap} />}
                     onInbox={() => setLibrary("inbox")}
                     onAsk={
                       i === turns.length - 1 && !busy ? (question) => void ask(question) : undefined
@@ -575,6 +613,18 @@ function SpaceScreen({
           onError={(e) => setError(message(e))}
         />
       )}
+      {roadmap && (
+        <RoadmapPanel
+          {...roadmap}
+          open={planning}
+          onOpenChange={setPlanning}
+          onChangeIt={() => {
+            setPlanning(false);
+            setDraft("Change my roadmap: ");
+            setTimeout(() => box.current?.focus(), 300);
+          }}
+        />
+      )}
       {account && <UsagePanel account={account} open={usage} onOpenChange={setUsage} />}
       <SkillsPanel
         list={skills}
@@ -596,6 +646,7 @@ const STEP: Record<StepKind, string> = {
   organize: "Tidying your library",
   delete: "Deleting",
   inbox: "Leaving more in your inbox",
+  roadmap: "Updating your roadmap",
   skill: "Using a skill",
 };
 
@@ -614,6 +665,8 @@ function Reply({
   onKeep,
   onProfile,
   onInbox,
+  onRoadmap,
+  roadmap,
   onRetry,
   onAsk,
 }: {
@@ -624,6 +677,8 @@ function Reply({
   onKeep: (at: number) => void;
   onProfile: () => void;
   onInbox: () => void;
+  onRoadmap: () => void;
+  roadmap: React.ReactNode;
   onRetry?: () => void;
   /** Missing while an answer is on its way, and for older answers. */
   onAsk?: (question: string) => void;
@@ -633,6 +688,7 @@ function Reply({
       turn={turn}
       onAsk={onAsk}
       kept={kept}
+      roadmap={roadmap}
       onKeep={turn.status === "running" ? undefined : onKeep}
     />
   );
@@ -662,6 +718,8 @@ function Reply({
       </TaskSteps>
     );
   }
+  const ticked =
+    turn.steps.some((s) => s.kind === "roadmap") && !turn.cards.some((c) => c.kind === "roadmap");
   const more = turn.steps.filter((s) => s.kind === "inbox").length;
   return (
     <>
@@ -690,6 +748,17 @@ function Reply({
         >
           {turn.error ?? "This answer was stopped."}
         </Callout>
+      )}
+      {ticked && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="self-start"
+          leadingIcon={<PathIcon size={16} />}
+          onClick={onRoadmap}
+        >
+          Roadmap updated
+        </Button>
       )}
       {!!more && (
         <Button

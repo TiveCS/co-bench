@@ -103,10 +103,12 @@ export type Card =
   | ({ kind: "steps" } & Filled<typeof StepsInput>)
   | ({ kind: "map" } & Filled<typeof MapInput>)
   | ({ kind: "comparison" } & Filled<typeof ComparisonInput>)
-  | ({ kind: "questions" } & Filled<typeof QuestionsInput>);
+  | ({ kind: "questions" } & Filled<typeof QuestionsInput>)
+  /** Marks where the roadmap was shown. The page draws it as it is now. */
+  | { kind: "roadmap"; title: string };
 export type CardOf<K extends Card["kind"]> = Extract<Card, { kind: K }>;
-/** Questions end with their answer, so there is nothing to keep. */
-export type KeptCard = Exclude<Card, { kind: "questions" }>;
+/** Questions end with their answer, and the roadmap has its own place. */
+export type KeptCard = Exclude<Card, { kind: "questions" | "roadmap" }>;
 
 /** The card in words, for searching and for the agent to read again. */
 export function asText(card: KeptCard): string {

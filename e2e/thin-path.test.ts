@@ -560,7 +560,7 @@ test.concurrent.each([
     const level = tab.getByRole("heading", { name: "What can you do today?" });
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     const home = tab.getByRole("heading", { name: "What are you stuck on?" });
-    const map = tab.getByRole("region", { name: "Path to your goal" });
+    const roadmap = tab.getByRole("region", { name: "Roadmap" });
     await ask(tab, "Drawing");
     await goal.waitFor();
     await tab.getByText("Or type your own answer below").waitFor();
@@ -574,14 +574,8 @@ test.concurrent.each([
         "What do you want to be able to do? Draw my own anime character What can you do today? (skipped)",
       )
       .waitFor();
-    await map.getByText("In library").waitFor();
+    await roadmap.getByText("0 of 2 done").waitFor();
     await shot("41-interview-done");
-    await tab.getByRole("button", { name: "Library, 1" }).click();
-    const library = tab.getByRole("dialog", { name: "Library" });
-    await library.getByRole("button", { name: /^My goal/ }).click();
-    await library.getByRole("button", { name: /^Path to your goal/ }).waitFor();
-    await tab.keyboard.press("Escape");
-    await library.waitFor({ state: "hidden" });
     await tab.getByRole("button", { name: "About you", exact: true }).click();
     const about = tab.getByRole("dialog", { name: "About you" });
     await about.getByText("Only Drawing knows").waitFor();
@@ -616,7 +610,7 @@ test.concurrent.each([
     await skip.click();
     await level.waitFor();
     await skip.click();
-    await map.getByText("In library").waitFor();
+    await roadmap.getByText("0 of 2 done").waitFor();
     await tab.getByRole("button", { name: "About you", exact: true }).click();
     await about.getByText("Nothing here yet").waitFor();
     expect(errors).toEqual([]);
@@ -660,6 +654,52 @@ test.concurrent.each([
     await library.getByRole("button", { name: /^Why thumbs look wrong/ }).waitFor();
     await shot("53-library");
     expect(errors.filter((e) => !e.includes("502"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "the roadmap is ticked off by the user and by the agent (%i wide)",
+  async (width, height) => {
+    const server = start(`roadmap-${width}`, 60, true);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    await skip.click();
+    await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
+    await skip.click();
+    await tab.getByText("Today, draw 20 straight lines.").waitFor();
+    const stages = tab.getByRole("region", { name: "Roadmap" });
+    await stages.getByText("0 of 2 done").waitFor();
+
+    await ask(tab, "I drew the lines");
+    await tab.getByRole("button", { name: "Roadmap updated" }).click();
+    const panel = tab.getByRole("dialog", { name: "Roadmap" });
+    await panel.getByText("1 of 2 done").waitFor();
+    await shot("60-roadmap");
+    await panel.getByRole("button", { name: /Heads/ }).click();
+    await panel.getByText("Good enough when both eyes sit on one line.").waitFor();
+    await panel.getByRole("button", { name: "Close Heads" }).first().click();
+    await panel.getByRole("button", { name: /Lines and boxes.*You are here/s }).click();
+    await panel.getByRole("checkbox", { name: /Draw 10 boxes/ }).click();
+    // Finishing a stage opens the next one.
+    await panel.getByText("Good enough when both eyes sit on one line.").waitFor();
+    await shot("61-next-stage");
+    await tab.reload();
+    await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).click();
+    await panel.getByRole("checkbox", { name: /Draw 5 heads/ }).waitFor();
+    await panel.getByRole("button", { name: "Help me with this" }).click();
+    await tab.getByText("You said: Help me with this task: Draw 5 heads").waitFor();
+    await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).click();
+    await panel.getByRole("button", { name: "Ask to change it" }).click();
+    await panel.waitFor({ state: "hidden" });
+    expect(await tab.getByRole("textbox").inputValue()).toBe("Change my roadmap: ");
+    expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
   },

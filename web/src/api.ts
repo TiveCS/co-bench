@@ -92,6 +92,8 @@ export const api = {
   /** Puts another space's source in this space's library, or takes it out again. */
   shelve: (id: string, s: Source, on: boolean) =>
     call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),
+  tick: (id: string, task: string, done: boolean) =>
+    call<void>(`/spaces/${id}/roadmap/tick`, { id: task, done }),
   saveFind: (id: string, find: Find) => call<void>(`/spaces/${id}/inbox/${find.id}/save`, {}),
   dismissFinds: (id: string, finds: Find[], dismissed: boolean) =>
     call<void>(`/spaces/${id}/inbox/dismiss`, { ids: finds.map((f) => f.id), dismissed }),
