@@ -1,7 +1,9 @@
 import type { Card } from "./cards.ts";
 import type { Roadmap } from "./roadmap.ts";
+import type { Teaching } from "./teaching.ts";
+import type { SpacePurpose } from "./space-purpose.ts";
 
-export type Space = { id: string; name: string };
+export type Space = { id: string; name: string; purpose: SpacePurpose };
 
 /** A source as one space sees it. It is stored once, and other spaces can put it in their library too. */
 export type Source = {
@@ -43,6 +45,8 @@ export type StepKind =
   | "delete"
   | "inbox"
   | "roadmap"
+  | "purpose"
+  | "teaching"
   | "skill";
 export type Step = { kind: StepKind; detail: string };
 
@@ -113,6 +117,7 @@ export type SpaceView = {
   /** Extra finds that wait for the user, newest first. */
   inbox: Find[];
   roadmap: Roadmap | null;
+  teaching: Teaching | null;
   turns: Turn[];
   facts: Fact[];
 };

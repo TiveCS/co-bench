@@ -90,7 +90,7 @@ export class Turns {
     let status: Exclude<TurnStatus, "running">;
     try {
       turn.answer = await this.#agent.ask({
-        spaceName: space.name,
+        space,
         question: turn.question,
         ...asked,
         skills: this.#skills,

@@ -15,6 +15,7 @@ import type {
   SpaceView,
   Turn,
 } from "../../shared/types.ts";
+import type { SpacePurpose } from "../../shared/space-purpose.ts";
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(
@@ -47,7 +48,9 @@ export const api = {
   login: () => call<LoginStatus>("/login"),
   usage: () => call<ModelTotal[]>("/usage"),
   spaces: () => call<Space[]>("/spaces"),
-  createSpace: (name: string) => call<Space>("/spaces", { name }),
+  createSpace: (name: string, purpose: SpacePurpose) => call<Space>("/spaces", { name, purpose }),
+  setPurpose: (id: string, purpose: SpacePurpose) =>
+    call<void>(`/spaces/${id}/purpose`, { purpose }),
   deletedSpaces: () => call<Space[]>("/spaces/deleted"),
   deleteSpace: (id: string) => call<void>(`/spaces/${id}/delete`, {}),
   restoreSpace: (id: string) => call<void>(`/spaces/${id}/restore`, {}),
@@ -99,6 +102,8 @@ export const api = {
     call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),
   tick: (id: string, task: string, done: boolean) =>
     call<void>(`/spaces/${id}/roadmap/tick`, { id: task, done }),
+  settleRoadmap: (id: string, use: "new" | "old") =>
+    call<void>(`/spaces/${id}/roadmap/settle`, { use }),
   saveFind: (id: string, find: Find) => call<void>(`/spaces/${id}/inbox/${find.id}/save`, {}),
   dismissFinds: (id: string, finds: Find[], dismissed: boolean) =>
     call<void>(`/spaces/${id}/inbox/dismiss`, { ids: finds.map((f) => f.id), dismissed }),

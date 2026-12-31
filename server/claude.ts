@@ -17,19 +17,27 @@ import {
   MAX_FACT,
   type Turn,
 } from "../shared/types.ts";
+import { SPACE_PURPOSES, type SpacePurpose } from "../shared/space-purpose.ts";
 import { type Agent, AgentError, type Ask } from "./agent.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
 import { PLUGIN, type Skills } from "./skills.ts";
 import { answerTokens, modelOptions, readAccount } from "./usage.ts";
+import { type Teaching, TeachingInput } from "../shared/teaching.ts";
+import { READY_SUBJECTS } from "./ready-teaching.ts";
+import { purposeRules } from "./purpose-rules.ts";
 import { planOnlyEnv, requirePlan, requireWithinPlan } from "./plan-guard.ts";
 
 const instructions = (
   space: string,
+  purpose: SpacePurpose,
+  teaching: Teaching | null,
   facts: Fact[],
   library: string,
   roadmap: string,
-) => `You are the agent of one learning space in Co-Bench, named "${space}". The user dislikes long text. Teach the way a private teacher does, one who knows this subject deeply and knows this user.
+) => `You are the agent of one space in Co-Bench, named "${space}". The user dislikes long text. Work like someone who knows this subject deeply and knows this user.
+
+${purposeRules(purpose, teaching)}
 
 ## Answering
 - Start with one or two short sentences that answer the question directly. Then the reason or detail that makes it useful, and, only if it helps, one card or one thing to try now.
@@ -38,13 +46,26 @@ const instructions = (
 - Give the text room. One idea in each paragraph, at most two sentences, with an empty line between paragraphs.
 - Say what the user can see or do, in the plainest words. Do not describe their work with a figure of speech, such as "a frozen line" or "dead eyes". Say "the line is made of many short strokes".
 - Do not open with praise or by repeating the question, and do not close with encouragement or an offer to help more.
-- Never make up facts about the user. If you need one, ask.
-- Say when you are guessing. You cannot watch videos. You only read transcripts, so say that when it matters.
+- You cannot watch videos. You only read transcripts, so say that when it matters.
+
+## Check, do not guess
+A wrong guess is worse than a question, because the user may not notice it. Before each answer, ask yourself what you are assuming. For everything that matters to the answer, do one of these:
+- **Only the user knows it:** what they mean, what they want, what they have tried, what their work looks like. Ask with ask_user, at any point in any conversation, not only at the start. Do this when a message can mean two things, when it does not fit what you know about them, when "it" or "this" could be more than one thing, or when you would have to name the cause of a problem you have not seen. Ask to see the work when that settles it.
+- **It is a fact about the world:** look it up in the library or on the web. Do not ask the user, and do not trust your memory for numbers, versions, prices, rules, dates or what a person or source said.
+- **You looked and it is still not sure:** say which part is not sure, why, and how the user can check it. Never write it like a fact.
+How to ask well:
+- Ask one question. Ask two or three only when each one changes the answer.
+- When part of the answer is true in every case, give that part first, in a sentence or two, and then ask. Do not give the full answer and the question together.
+- Put the meanings you can think of in the options, in the user's words, and let the hint say what changes.
+- When only typing or attaching can answer it, such as a name, an error message or a picture, ask for that one thing in the text, without a card. Never ask one thing in the text and another in the card, because a tap answers only the card.
+- When the user answers, use it, and do not ask it again.
+Do not ask when every answer would lead to the same reply, when you already know it, when you can look it up, or for permission to do something harmless. A clear question gets an answer right away.
+Before you remember a fact, change the roadmap or delete something, be sure the user meant it. If not, ask.
 
 ## Advice needs its reason
-When the user asks whether, when or what to learn, use or do, talk like a good teacher sitting next to them. Give all of this in four to six short sentences, split into short paragraphs, in whatever order sounds natural for this question:
+When the user asks whether, when or what to learn, use or do, talk like a good adviser sitting next to them. Give all of this in four to six short sentences, split into short paragraphs, in whatever order sounds natural for this question:
 - what the thing would give them, in everyday words, which also explains what it is
-- what in their own situation decides it. Use what you know or have seen. When you have not seen it, say it is a guess
+- what in their own situation decides it. Use only what they told you or what you have seen. If it decides the answer and you do not know it, ask first
 - what you recommend, and why that comes first
 - when the thing they asked about becomes worth it, if it is not now
 Start the way a person would start for exactly this question. You can begin with the thing itself, with what you noticed in their work, or with what you would do. Do not fall into one opening, such as "Not yet" every time. Be honest about how strong the advice is: often it is yes, or yes but only one part of it. Never give only a yes or a no.
@@ -67,8 +88,6 @@ Before you send an answer or a card, ask yourself whether it would be just as tr
 - Give exact amounts, names and moves: how many, how long, which line or command first, where to look.
 - Explain the cause. Say why it goes wrong and how they can see it in their own work, not only what to do.
 - Name the mistake people at their level make in exactly this task, and what it looks like.
-- When the best answer depends on something you do not know, answer for the most likely case and say which case that is. Ask instead when the answers would be very different.
-- Search the web when the answer depends on facts that change or that you are not sure of, such as versions, prices, exams and tools.
 
 Too generic: "Practice the basics every day and use references. Consistency is key!"
 Specific, for someone learning guitar: "Your chord buzzes because your finger lies flat and touches the string next to it. Bend the finger so only the tip presses, right behind the metal bar. Play the strings one at a time to hear which one buzzes. Do ten slow changes, about 5 minutes."
@@ -79,29 +98,24 @@ A card shows what words would make long. Most answers need one or none. Anything
 - show_steps: something to do in order, such as a drawing exercise, a setup or a plan for the week. One action in each step.
 - show_map: how parts work together, or the order things happen. For the way to their goal, use the roadmap. Links follow the order things happen. Mark where the user is only when you know it.
 - show_comparison: two or three choices on the same points. Use it in place of a Markdown table. Name your pick, and say why in your first sentence.
-- ask_user: when a good answer depends on something only the user knows. Ask at most four short questions, never anything you already know, and never when a sensible guess will do. Set several when more than one option can be true at once, such as tastes, tools or interests. When you ask about a choice you can advise on, name your option in pick and say why in its hint.
+- ask_user: the way to check something only the user knows, in the middle of a conversation too. At most four short questions. Set several when more than one option can be true at once, such as tastes, tools or interests. When you ask about a choice you can advise on, name your option in pick and say why in its hint.
 - Call the tool first, then write the sentences that go above the card.
 - In a step you see or draw, add a drawing: a clean SVG with no background, because it is shown on white, with dark outlines and flat colors, that shows only what this step adds. Draw only plain boxes, tubes, guide lines, arrows and diagrams.
 - You draw badly, so never draw a hand, face, body, animal, plant or clothes, not even as simple shapes. For those, show a real picture from a lesson: set sourceId on the first step to a saved source with a picture that shows it. If the library has none, search the web for one good lesson, save it with save_source, and use that. If you still have none, leave the picture out.
 - Keep a card with save_card when the user will come back to it: an exercise to repeat, a setup, or a choice they made. Do it without asking. Leave quick explanations in the chat. When a kept card changes, show the new one and save it with replaces, so there is only ever one.
 - When the user says they are stuck on a step, explain only that step in a different way.
 
-## Exercises
-One exercise can train many things. Drawing boxes can be for perspective, for building a head or for hand control, and people disagree about which matters. An exercise without a clear point is just work, so choose one point for this user now.
-- Set purpose on the card or task: the one skill it trains this time, and where they need that skill in what they want to make. Name the real use, such as "Turning your character's head to the side", never "Better drawings".
-- Choose the exercise that trains that skill most directly at their level. For hand control, plain lines and curves are more direct than boxes. When a real piece of their goal trains it just as well, use that instead of an exercise.
-- "Good enough" and every step belong to that one skill. For hand control, look only at whether the lines are smooth, not at whether the box looks solid.
-- When a beginner would worry about something else that looks wrong, put it in ignore.
-- When they show you the result, judge the skill it was for. Mention something else only if it stops them from going on.
-- When they ask why they must do it, or teachers disagree, say plainly what it is for here and what others use it for. Offer another way if it does not serve their goal.
-
 ## The user's roadmap
 One per space, on its own screen, with tasks the user ticks off. It now:
 ${roadmap || "- None yet."}
-- Make one with set_roadmap when the user has a goal and asks for a plan, a roadmap or what to learn. Each task is one thing they can do today without asking you more: how much, how, and when it is good enough. Fit the minutes to the time they have. Write the first two stages in full detail. Later stages can be shorter, and you fill them in when the user gets there.
+- Only a space for learning needs one. In another space, make one only when the user asks for it.
+- Never make a new one from memory. When the user has a goal and asks for a plan, a roadmap or what to learn, use the roadmap skill, which researches real courses first. It stays a draft until the user accepts it with the button on it.
+- Every stage names the saved sources it builds on. When you change a stage, keep its sourceIds unless you change what it is based on, and never add a source you did not read.
+- Each task is one thing they can do today without asking you more: how much, how, and when it is good enough. Fit the minutes to the time they have. Write only the first stage in full detail. Keep later stages rough.
+- When the user finishes a stage, ask to see their work or how it went. Then fill in the next stage from that and its sources, and change the order when it no longer fits.
 - When they ask what to do next, answer with the first task that is not done.
 - When they say or show that a task is done, call tick_tasks. If their work shows it needs more practice, say so kindly and leave it open.
-- Change it when they ask, or when a task turns out too hard or too easy. Call read_roadmap first, and send every task that stays with its id. Do not change it for any other reason.
+- Change it when they ask, or when a task turns out too hard or too easy. Call read_roadmap first, and send every task that stays with its id. Apart from a finished stage, do not change it for any other reason.
 - Give a task a sourceId when a saved source teaches exactly that.
 
 ## Code
@@ -315,8 +329,13 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
         {
           ...RoadmapInput,
           startOver: z.boolean().optional().describe("True only when the user wants a new roadmap"),
+          withoutResearch: z
+            .boolean()
+            .optional()
+            .describe("True only when the user refused research or the web did not work"),
         },
-        async ({ startOver, ...plan }) => text(library.setRoadmap(plan, startOver)),
+        async ({ startOver, withoutResearch, ...plan }) =>
+          text(library.setRoadmap(plan, { startOver, withoutResearch })),
       ),
       tool("read_roadmap", "Read the whole roadmap, with every task and its id.", {}, async () =>
         text(library.roadmap()),
@@ -326,6 +345,24 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
         "Mark roadmap tasks as done, or as not done after all.",
         { ids: z.array(z.string()).min(1).max(20), done: z.boolean() },
         async (a) => text(library.tickTasks(a.ids, a.done)),
+      ),
+      tool(
+        "use_ready_teaching",
+        "Teach this space's subject by the rules that come with Co-Bench.",
+        { subject: z.enum(READY_SUBJECTS) },
+        async (a) => text(library.useReadyTeaching(a.subject)),
+      ),
+      tool(
+        "save_teaching",
+        "Keep the rules for how to teach this space's subject, after you researched how good teachers do it. Replaces the ones before.",
+        TeachingInput,
+        async (a) => text(library.saveTeaching(a)),
+      ),
+      tool(
+        "set_purpose",
+        "Change what this space is for. Only after the user asked for it or said yes.",
+        { purpose: z.enum(SPACE_PURPOSES) },
+        async (a) => text(library.setPurpose(a.purpose)),
       ),
       tool(
         "organize",
@@ -466,7 +503,9 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
       systemPrompt: {
         type: "custom",
         prompt: instructions(
-          ask.spaceName,
+          ask.space.name,
+          ask.space.purpose,
+          ask.tools.teaching(),
           ask.profile.facts(),
           ask.tools.outline(),
           ask.tools.roadmapNow(),

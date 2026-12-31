@@ -1,11 +1,11 @@
-import type { AnswerUsage, Choice, LoginStatus, Step, Turn } from "../shared/types.ts";
+import type { AnswerUsage, Choice, LoginStatus, Space, Step, Turn } from "../shared/types.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
 import type { Skills } from "./skills.ts";
 import type { Upload } from "./uploads.ts";
 
 export type Ask = {
-  spaceName: string;
+  space: Space;
   question: string;
   /** Each with the id it is kept under. */
   attachments: (Upload & { id: string })[];

@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Card, KeptCard } from "../shared/cards.ts";
 import { tasksOf } from "../shared/roadmap.ts";
+import { z } from "zod";
+import { TeachingInput } from "../shared/teaching.ts";
+import { purposeRules } from "../server/purpose-rules.ts";
+import { READY_SUBJECTS, readyTeaching } from "../server/ready-teaching.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { type NewSource, Store } from "../server/store.ts";
 import { readUpload } from "../server/uploads.ts";
@@ -14,7 +19,7 @@ let space: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "co-bench-test-"));
   store = new Store(dir);
-  space = store.createSpace("Drawing").id;
+  space = store.createSpace("Drawing", "learn").id;
 });
 afterEach(() => {
   store.close();
@@ -78,7 +83,7 @@ test("the same page is saved once, whatever tracking tags the link has", () => {
 });
 
 test("a source can be in two libraries without a copy, each with its own folder", () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const saved = store.saveSource(space, source({ title: "Palm", folder: "Hands" }));
   expect(store.sources(other)).toEqual([]);
   const [hit] = store.search(other, "palm");
@@ -130,7 +135,7 @@ test("a deleted source can come back, and is erased with its files after 30 days
 });
 
 test("deleting a source leaves it in the other spaces that have it", () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const saved = store.saveSource(space, source({ title: "Palm" }));
   store.share(other, saved, null);
   store.remove(space, saved.id);
@@ -148,7 +153,7 @@ test("deleting a source leaves it in the other spaces that have it", () => {
 });
 
 test("this library's matches come before other spaces', and the same page shows once", () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   store.saveSource(other, source({ title: "Palm palm", url: "https://example.com/other" }));
   store.saveSource(other, source({ title: "Palm twin", url: "https://example.com/twin" }));
   store.saveSource(
@@ -159,7 +164,7 @@ test("this library's matches come before other spaces', and the same page shows 
 });
 
 test("the agent borrows from another space instead of downloading again", async () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const saved = store.saveSource(space, source({ title: "Palm" }));
   const tools = new LibraryTools(
     store,
@@ -342,7 +347,7 @@ test("keeps attached files once, with a picture to look at and a document to sea
   const picture = store.search(space, "short hair")[0]!.source.id;
   expect(tools.picture(picture)?.type).toBe("image/webp");
 
-  const other = store.createSpace("Japanese").id;
+  const other = store.createSpace("Japanese", "learn").id;
   const elsewhere = new LibraryTools(
     store,
     () => Promise.reject(new Error("no web")),
@@ -406,7 +411,7 @@ test("the roadmap keeps what the user finished when the agent changes it", () =>
     ],
   });
   expect(tools.roadmapNow()).toBe("");
-  tools.setRoadmap(plan(task("Line"), task("Box")));
+  tools.setRoadmap(plan(task("Line"), task("Box")), { withoutResearch: true });
   const [line, box] = store.roadmap(space)!.stages[0]!.tasks;
   tools.tickTasks([line!.id], true);
   expect(tools.roadmapNow()).toContain("Lines 1/2, Heads 0/1");
@@ -423,11 +428,11 @@ test("the roadmap keeps what the user finished when the agent changes it", () =>
     true,
   );
   expect(tools.roadmapNow()).toContain("Everything is done");
-  tools.setRoadmap(plan(task("New")), true);
+  tools.setRoadmap(plan(task("New")), { startOver: true, withoutResearch: true });
   expect(tools.roadmapNow()).toContain("Lines 0/1");
   expect(() => tools.tickTasks(["nope"], true)).toThrow("read_roadmap");
   expect(shown).toEqual(["roadmap"]);
-  expect(store.roadmap(store.createSpace("Cloud").id)).toBeNull();
+  expect(store.roadmap(store.createSpace("Cloud", "learn").id)).toBeNull();
 });
 
 test("labels ignore letter case, and the agent sees and fixes them", () => {
@@ -450,7 +455,7 @@ test("labels ignore letter case, and the agent sees and fixes them", () => {
 });
 
 test("a deleted space comes back whole, and another space keeps what it uses", () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const kept = store.saveSource(space, source({ title: "Kept" }));
   store.saveSource(space, source({ url: "https://example.com/b", title: "Left" }));
   store.share(other, kept, null);
@@ -458,11 +463,11 @@ test("a deleted space comes back whole, and another space keeps what it uses", (
   store.startTurn(space, "Hands?");
   store.deleteSpace(space);
   expect(store.spaces().map((s) => s.name)).toEqual(["Cloud"]);
-  expect(store.deletedSpaces()).toEqual([{ id: space, name: "Drawing" }]);
+  expect(store.deletedSpaces()).toEqual([{ id: space, name: "Drawing", purpose: "learn" }]);
   expect(store.source(other, kept.id)?.from).toBe("Drawing");
   expect(store.search(other, "left")).toEqual([]);
 
-  const fresh = store.createSpace("drawing");
+  const fresh = store.createSpace("drawing", "learn");
   expect(fresh.id).not.toBe(space);
   expect(store.view(fresh)).toMatchObject({ sources: [], turns: [], facts: [] });
   store.restoreSpace({ id: space, name: "Drawing" });
@@ -472,7 +477,7 @@ test("a deleted space comes back whole, and another space keeps what it uses", (
 });
 
 test("after 30 days a deleted space is gone, except for what another space uses", async () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const file = await readUpload(new File(["My goal"], "goal.txt"));
   const turn = store.startTurn(space, "Hands?", [file, file]);
   const [used, unused] = turn.attachments;
@@ -501,4 +506,137 @@ test("after 30 days a deleted space is gone, except for what another space uses"
   store = new Store(dir);
   setSystemTime();
   expect(store.space(space)).toBeNull();
+});
+
+test("a new roadmap needs sources that were read, and stays a draft until the user takes it", async () => {
+  const page = (text: string | null) =>
+    Promise.resolve({ kind: "page" as const, text, image: null });
+  const tools = new LibraryTools(
+    store,
+    (url) => page(url.includes("empty") ? null : "First lines, then boxes."),
+    space,
+    () => {},
+    () => "card",
+  );
+  const save = async (name: string) => {
+    const url = `https://example.com/${name}`;
+    const said = await tools.save({ url, title: name, reason: "R", labels: [], folder: "Goal" });
+    return said.match(/with id ([\w-]+)/)![1]!;
+  };
+  const plan = (goal: string, ...sourceIds: string[]) => ({
+    goal,
+    stages: ["Lines", "Heads"].map((name) => ({
+      name,
+      result: "R",
+      sourceIds,
+      tasks: [{ title: "T", how: "H", minutes: 10 }],
+    })),
+  });
+  const [a, b, empty] = [await save("course-a"), await save("course-b"), await save("empty")];
+  expect(() => tools.setRoadmap(plan("From memory"))).toThrow("needs research first");
+  expect(() => tools.setRoadmap(plan("One teacher", a))).toThrow("needs research first");
+  expect(() => tools.setRoadmap(plan("Not read", a, empty))).toThrow("could not read");
+  expect(store.roadmap(space)).toBeNull();
+
+  tools.setRoadmap(plan("First", a, b));
+  expect(tools.roadmapNow()).toContain("has not accepted");
+  // There is nothing to go back to.
+  expect(store.settleRoadmap(space, "old")).toBe(false);
+  expect(store.settleRoadmap(space, "new")).toBe(true);
+  expect(tools.roadmapNow()).not.toContain("draft");
+  store.tickTasks(space, [tasksOf(store.roadmap(space)!)[0]!.id], true);
+
+  // Two tries at a new one still leave the accepted one, with its ticks, to go back to.
+  tools.setRoadmap(plan("Second", a, b), { startOver: true });
+  tools.setRoadmap(plan("Third", a, b), { startOver: true });
+  expect(store.roadmap(space)!.goal).toBe("Third");
+  expect(store.settleRoadmap(space, "old")).toBe(true);
+  expect(store.roadmap(space)!.goal).toBe("First");
+  expect(tasksOf(store.roadmap(space)!)[0]!.done).toBe(true);
+  expect(store.settleRoadmap(space, "new")).toBe(false);
+});
+
+test("a space keeps its purpose through deleting, and the agent can change it", () => {
+  const { id } = store.createSpace("Coffee", "research");
+  store.deleteSpace(id);
+  store.restoreSpace({ id, name: "Coffee" });
+  expect(store.createSpace("coffee", "learn")).toEqual({ id, name: "Coffee", purpose: "research" });
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  tools.setPurpose("build");
+  expect(store.space(space)?.purpose).toBe("build");
+  expect(store.space(id)?.purpose).toBe("research");
+});
+
+test("a space made before purposes existed is for learning", () => {
+  const old = mkdtempSync(join(tmpdir(), "co-bench-old-"));
+  new Store(old).close();
+  const db = new Database(join(old, "library.db"));
+  db.exec("ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; PRAGMA user_version = 10;");
+  db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
+  db.close();
+  const now = new Store(old);
+  expect(now.spaces()).toEqual([{ id: "a", name: "Drawing", purpose: "learn" }]);
+  now.close();
+  rmSync(old, { recursive: true, force: true });
+});
+
+test("a subject is taught by ready rules or by researched ones, never by made up ones", () => {
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  expect(tools.teaching()).toBeNull();
+  tools.useReadyTeaching("drawing");
+  expect(tools.teaching()).toMatchObject({ subject: "Drawing", ready: true });
+
+  const read = store.saveSource(space, source({ title: "A guitar course", text: "Chords first." }));
+  const also = store.saveSource(
+    space,
+    source({ url: "https://example.com/b", title: "A study", text: "Slow practice." }),
+  );
+  const link = store.saveSource(
+    space,
+    source({ url: "https://example.com/c", title: "Closed page", text: null }),
+  );
+  const plan = (...ids: (string | undefined)[]) => ({
+    subject: "Guitar",
+    rules: ids.map((sourceId, i) => ({ name: `Rule ${i}`, text: "Do this.", sourceId })),
+  });
+  expect(() => tools.saveTeaching(plan(read.id, read.id, undefined))).toThrow("need research");
+  expect(() => tools.saveTeaching(plan(read.id, link.id))).toThrow("could not read");
+  expect(tools.teaching()?.subject).toBe("Drawing");
+
+  tools.saveTeaching(plan(read.id, also.id, undefined));
+  // The rules keep saying where they came from after the source is gone.
+  tools.delete([read.id]);
+  expect(tools.teaching()?.rules.map((r) => r.source?.title)).toEqual([
+    "A guitar course",
+    "A study",
+    undefined,
+  ]);
+  expect(store.teaching(store.createSpace("Cloud", "learn").id)).toBeNull();
+});
+
+test("only a space for learning gets rules for teaching", () => {
+  const drawing = readyTeaching("drawing");
+  const learn = purposeRules("learn", drawing);
+  expect(learn).toContain("How to teach Drawing");
+  for (const { text } of drawing.rules) expect(learn).toContain(text);
+  expect(purposeRules("learn", null)).toContain("use_ready_teaching");
+  expect(purposeRules("research", drawing)).not.toContain("How to teach");
+});
+
+test("every ready rule fits the limits the agent has, and shows its source", () => {
+  for (const { subject, rules } of READY_SUBJECTS.map(readyTeaching)) {
+    const parsed = z.object(TeachingInput).safeParse({ subject, rules });
+    expect(parsed.error?.issues ?? []).toEqual([]);
+    for (const r of rules) if (r.source) expect(URL.canParse(r.source.url ?? "")).toBe(true);
+  }
 });

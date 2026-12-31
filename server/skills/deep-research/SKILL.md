@@ -19,7 +19,7 @@ If no topic is given, use what the conversation is about. If it is still unclear
    - One section for each smaller question, short, with a link after each claim: [name](address).
    - A table, when options are compared.
    - What is uncertain, disputed or not found.
-8. **If the user wanted a roadmap,** make it with set_roadmap from the findings, and link the saved sources to its tasks.
+8. **If the user wanted a roadmap,** make it with set_roadmap from the findings. Name the sources behind each stage in sourceIds, and where they disagree in choice.
 9. **Answer in the chat** with the conclusion, the first step to take, and how sure you are. The note holds the rest, so do not repeat it.
 
 Only link to pages you opened. If a page could not be opened, do not use it as a source. Never fill a gap with a guess.

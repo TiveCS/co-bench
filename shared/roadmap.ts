@@ -29,6 +29,18 @@ export const RoadmapInput = {
       z.object({
         name: z.string().min(1).max(40),
         result: z.string().min(1).max(140).describe("What the user can do after this stage"),
+        sourceIds: z
+          .array(z.string())
+          .max(4)
+          .optional()
+          .describe(
+            "Saved sources that support this stage. Without any, the user sees it is a guess",
+          ),
+        choice: z
+          .string()
+          .max(240)
+          .optional()
+          .describe("Where teachers disagree about this stage, and why this way for this user"),
         tasks: z.array(TaskInput).min(1).max(8),
       }),
     )
@@ -39,7 +51,17 @@ export const RoadmapInput = {
 export type RoadmapPlan = z.infer<z.ZodObject<typeof RoadmapInput>>;
 export type Task = Omit<z.infer<typeof TaskInput>, "id"> & { id: string; done: boolean };
 export type Stage = Omit<RoadmapPlan["stages"][number], "tasks"> & { tasks: Task[] };
-export type Roadmap = { goal: string; stages: Stage[] };
+export type Roadmap = {
+  goal: string;
+  stages: Stage[];
+  /** Set until the user accepts it. `old` is the accepted roadmap it would replace. */
+  draft?: { old: Roadmap | null };
+};
+
+/** Every source the stages build on, once. */
+export const basisOf = (roadmap: { stages: { sourceIds?: string[] }[] }) => [
+  ...new Set(roadmap.stages.flatMap((s) => s.sourceIds ?? [])),
+];
 
 export const tasksOf = (roadmap: Roadmap) => roadmap.stages.flatMap((s) => s.tasks);
 

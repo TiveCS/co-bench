@@ -47,9 +47,9 @@ const open = (files: Record<string, string> = REPO) =>
 
 test("built-in skills are there from the start and stay off once turned off", () => {
   const skills = open();
-  expect(skills.enabled()).toEqual(["deep-research", "interview"]);
+  expect(skills.enabled()).toEqual(["deep-research", "interview", "roadmap"]);
   skills.enable("deep-research", false);
-  expect(open().enabled()).toEqual(["interview"]);
+  expect(open().enabled()).toEqual(["interview", "roadmap"]);
   expect(() => skills.remove("deep-research")).toThrow("Turn it off");
 });
 
@@ -69,7 +69,7 @@ test("a marketplace shows each skill once, and plugins kept elsewhere", async ()
 test("adding a skill brings its own files but no hooks, tools or commands", async () => {
   const skills = open();
   await skills.add("some/market", QUIZ);
-  expect(skills.enabled()).toEqual(["deep-research", "interview", "quiz"]);
+  expect(skills.enabled()).toEqual(["deep-research", "interview", "quiz", "roadmap"]);
   const saved = readFileSync(join(dir, "skills/quiz/SKILL.md"), "utf8");
   expect(saved).toContain("Quiz me on $ARGUMENTS");
   expect(saved).toContain("five of them");

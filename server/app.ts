@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
+import { SPACE_PURPOSES } from "../shared/space-purpose.ts";
 import { z } from "zod";
 import { EFFORTS, MAX_FACT, type Space } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
@@ -31,6 +32,11 @@ const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) 
 
 const MoveInput = z.object({ folder: z.string().trim().min(1).max(30).nullable() });
 const DismissInput = z.object({ ids: z.array(z.string()).min(1), dismissed: z.boolean() });
+const SpaceInput = z.object({
+  name: z.string().trim().min(1).max(60),
+  purpose: z.enum(SPACE_PURPOSES),
+});
+const SettleInput = z.object({ use: z.enum(["new", "old"]) });
 const TickInput = z.object({ id: z.string(), done: z.boolean() });
 const ShelfInput = z.object({ on: z.boolean() });
 const AskInput = z.object({
@@ -167,11 +173,11 @@ export function serve({ store, agent, reader, skills, page, port, development = 
       "/api/spaces": {
         GET: local(() => Response.json(store.spaces())),
         POST: local(async (req) => {
-          const name = await field(req, "name", 60);
-          return name
-            ? Response.json(store.createSpace(name))
+          const made = SpaceInput.safeParse(await req.json().catch(() => null));
+          return made.success
+            ? Response.json(store.createSpace(made.data.name, made.data.purpose))
             : Response.json(
-                { error: "Give the space a name of up to 60 characters." },
+                { error: "Give the space a name of up to 60 characters, and pick what it is for." },
                 { status: 400 },
               );
         }),
@@ -181,6 +187,15 @@ export function serve({ store, agent, reader, skills, page, port, development = 
         POST: inSpace((space) => {
           turns.stop(space.id);
           store.deleteSpace(space.id);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/purpose": {
+        POST: inSpace(async (space, req) => {
+          const purpose = z.enum(SPACE_PURPOSES).safeParse(await field(req, "purpose", 20));
+          if (!purpose.success)
+            return Response.json({ error: "Pick a purpose from the list." }, { status: 400 });
+          store.setPurpose(space.id, purpose.data);
           return new Response(null, { status: 204 });
         }),
       },
@@ -266,6 +281,14 @@ export function serve({ store, agent, reader, skills, page, port, development = 
         POST: inSpace(async (space, req) => {
           const tick = TickInput.safeParse(await req.json().catch(() => null));
           return tick.success && store.tickTasks(space.id, [tick.data.id], tick.data.done).length
+            ? new Response(null, { status: 204 })
+            : notFound();
+        }),
+      },
+      "/api/spaces/:id/roadmap/settle": {
+        POST: inSpace(async (space, req) => {
+          const input = SettleInput.safeParse(await req.json().catch(() => null));
+          return input.success && store.settleRoadmap(space.id, input.data.use)
             ? new Response(null, { status: 204 })
             : notFound();
         }),
