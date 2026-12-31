@@ -372,7 +372,8 @@ export function gemini(
           ask.onUsage({
             ...usage,
             tokens: {
-              read: used.inputTokens,
+              // Antigravity leaves the reused part out of its input.
+              read: used.inputTokens + used.cachedReadTokens,
               cached: used.cachedReadTokens,
               written: used.outputTokens,
             },

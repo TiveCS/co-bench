@@ -779,6 +779,33 @@ test("a space made before purposes existed is for learning", () => {
   rmSync(old, { recursive: true, force: true });
 });
 
+test("Gemini answers from before its reused tokens were counted right are put right once", () => {
+  const usage = (model: string) => ({
+    model,
+    effort: "medium" as const,
+    tokens: { read: 24_000, cached: 34_000, written: 900 },
+  });
+  for (const model of ["gemini-4-helium", "claude-sonnet-5-6"]) {
+    const turn = startTurn(store, space, model);
+    store.finishTurn({
+      ...turn,
+      status: "done",
+      answer: "A",
+      usage: usage(model),
+    });
+  }
+  store.close();
+  const db = new Database(join(dir, "library.db"));
+  db.exec("PRAGMA user_version = 23");
+  db.close();
+  const read = () => store.turns(space).map((t) => t.usage!.tokens!.read);
+  store = new Store(dir);
+  expect(read()).toEqual([58_000, 24_000]);
+  store.close();
+  store = new Store(dir);
+  expect(read()).toEqual([58_000, 24_000]);
+});
+
 test("a subject is taught by ready rules or by researched ones, never by made up ones", () => {
   const tools = new LibraryTools(
     store,
