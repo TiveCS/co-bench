@@ -18,7 +18,7 @@ export type Source = {
   url: string | null;
   title: string;
   /** The last three are cards the agent made, kept so they open as they were. */
-  kind: "page" | "video" | "note" | "image" | "file" | "steps" | "map" | "comparison";
+  kind: "page" | "video" | "note" | "image" | "file" | "pdf" | "steps" | "map" | "comparison";
   /** Why the agent kept it, in one line. */
   reason: string;
   labels: string[];
@@ -29,11 +29,27 @@ export type Source = {
   hasImage: boolean;
   /** The pictures inside a saved page, in reading order. Its text points at them as picture:1, picture:2 and so on. */
   pictures: Picture[];
+  /** The name of the file kept with it, when it came from the web or was added in the library. */
+  original: string | null;
+  /** How many pages a PDF has. Each can be shown as a picture. */
+  pages: number | null;
   /** The attached file it was made from, when it is one of the user's own. */
   attachmentId: string | null;
   /** The card in the conversation it was made from. */
   cardId: string | null;
   savedAt: string;
+};
+
+/** The largest file the user can add to the library. A web server set up as in the README lets it through. */
+export const MAX_ADDED = 48 * 1024 * 1024;
+
+/** What happened to a file or link the user added. */
+export type Added = {
+  source: Source;
+  /** It was in the library, or in another space's, before. */
+  already: boolean;
+  /** Why only the link was kept. */
+  missing?: string;
 };
 
 export type TurnStatus = "running" | "done" | "stopped" | "failed";

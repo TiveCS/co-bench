@@ -738,7 +738,7 @@ test("a space made before purposes existed is for learning", () => {
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();
@@ -820,7 +820,9 @@ test("a search gives the paragraphs that match, and where to read on", () => {
   expect(hit!.passages).toHaveLength(1);
   expect(hit!.passages[0]!.text).toContain("The thumb starts low, at the wrist.");
   expect(hit!.passages[0]!.text.length).toBeLessThanOrEqual(600);
-  expect(tools.read(id, hit!.passages[0]!.start).slice(0, 700)).toContain("The thumb starts low");
+  expect(tools.read(id, { start: hit!.passages[0]!.start }).slice(0, 700)).toContain(
+    "The thumb starts low",
+  );
 });
 
 test("the library list comes in pages, and one folder at a time", () => {

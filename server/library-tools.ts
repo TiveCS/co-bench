@@ -4,9 +4,11 @@ import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
 import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
 import type { Find, Source, Step } from "../shared/types.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
-import type { Reader } from "./reader.ts";
+import { pdfPage, type Reader } from "./reader.ts";
 import { passages } from "./search.ts";
-import type { Image, Store } from "./store.ts";
+import { hashOf } from "./adding.ts";
+import { pageAt, startOfPage } from "../shared/pdf-pages.ts";
+import { hasPicture, type Image, type Store } from "./store.ts";
 import { readUpload } from "./uploads.ts";
 import { findVideos } from "./youtube.ts";
 
@@ -24,6 +26,7 @@ const describe = (s: Source) => ({
   reason: s.reason,
   url: s.url,
   ...(s.pictures.length && { pictures: s.pictures.length }),
+  ...(s.pages && { pages: s.pages }),
   ...(s.from && { savedIn: s.from }),
   ...(!s.here && { inThisLibrary: false }),
 });
@@ -74,7 +77,9 @@ export class LibraryTools {
     return JSON.stringify(
       hits.map(({ source, excerpt }, i) => {
         const text = i < IN_FULL && !source.cardId ? this.#store.text(source) : null;
-        const found = text ? passages(text, query, 2) : [];
+        const found = text
+          ? passages(text, query, 2).map((p) => ({ ...p, page: pageAt(text, p.start) }))
+          : [];
         return { ...describe(source), ...(found.length ? { passages: found } : { excerpt }) };
       }),
     );
@@ -99,14 +104,23 @@ export class LibraryTools {
     });
   }
 
-  read(id: string, start = 0): string {
+  /** From a character, or from a page of a PDF. */
+  read(id: string, from: { start?: number; page?: number } = {}): string {
     const source = this.#require(id);
     this.#onStep({ kind: "read", detail: source.title });
     const text = this.#store.text(source);
+    if (text === null && source.kind === "image") return "The user's own picture.";
+    if (text === null && source.pages)
+      return `This PDF has ${source.pages} pages, and they are pictures without text. Look at one with picture set to its page number.`;
     if (text === null)
       return "Only the link was saved for this source. You have not read it, so do not describe what is inside.";
+    const start = from.page === undefined ? (from.start ?? 0) : startOfPage(text, from.page);
+    if (start === undefined)
+      throw new Error(`"${source.title}" has ${source.pages ?? "no"} pages, and no ${from.page}.`);
     const end = start + PAGE;
+    const page = start && source.pages ? pageAt(text, start) : undefined;
     return (
+      (page && startOfPage(text, page) !== start ? `[Page ${page}, continued]\n` : "") +
       text.slice(start, end) +
       (end < text.length ? `\n\n[More follows. Continue with start=${end}.]` : "")
     );
@@ -125,10 +139,12 @@ export class LibraryTools {
     }
     this.#onStep({ kind: "save", detail: input.title });
     const page = await this.#reader(input.url);
-    const source = this.#store.saveSource(this.#spaceId, { ...input, ...page });
+    const source = this.#store.saveSource(this.#spaceId, { ...page, ...input });
     this.shown.set(source.id, source);
+    if (source.pages && !source.hasCopy)
+      return `Saved with id ${source.id}. ${this.read(source.id)} Look before you say what is inside.`;
     return source.hasCopy
-      ? `Saved with id ${source.id}. ${source.pictures.length ? `It has ${source.pictures.length} pictures inside, marked in its text as picture:1 and so on. ` : ""}It starts: ${page.text!.slice(0, 600)}`
+      ? `Saved with id ${source.id}. ${source.pages ? `It has ${source.pages} pages, marked in its text as [Page 1] and so on. ` : ""}${source.pictures.length ? `It has ${source.pictures.length} pictures inside, marked in its text as picture:1 and so on. ` : ""}It starts: ${page.text!.slice(0, 600)}`
       : `Saved the link only, with id ${source.id}. Its words could not be read: ${page.missing ?? "nothing was found."} You only know its title and description, so do not say what is inside.`;
   }
 
@@ -199,24 +215,31 @@ export class LibraryTools {
   async saveFile({ id, text, ...input }: FileInput): Promise<string> {
     const attachment = this.#store.attachment(this.#spaceId, id);
     if (!attachment) throw new Error(`No attached file with id ${id}.`);
-    const existing = this.#store.sourceByAttachment(this.#spaceId, id);
-    if (existing) {
+    const bytes = await this.#store.files.read(attachment.key);
+    const existing =
+      this.#store.sourceByAttachment(this.#spaceId, id) ??
+      (bytes && this.#store.sourceByFile(this.#spaceId, hashOf(bytes)));
+    if (existing?.here) {
       this.shown.set(existing.id, existing);
       return `Already in the library as "${existing.title}" with id ${existing.id}. Nothing was changed. Use rename_sources for another title.`;
     }
     this.#onStep({ kind: "save", detail: input.title });
-    const bytes = await this.#store.files.read(attachment.key);
     if (!bytes) throw new Error(`The file "${attachment.name}" is no longer there.`);
     const upload = attachment.isImage
       ? null
       : await readUpload(new File([bytes as BlobPart], attachment.name));
+    // One that cannot be opened here still has what the agent saw in it.
+    const pdf =
+      upload?.kind === "pdf" ? await pdfPage(bytes, attachment.name).catch(() => null) : null;
     const source = this.#store.saveSource(this.#spaceId, {
       ...input,
       url: null,
       attachmentId: id,
-      kind: upload ? "file" : "image",
-      image: upload ? null : { bytes, type: "image/webp" },
-      text: upload?.kind === "text" ? upload.text : text,
+      fileHash: hashOf(bytes),
+      kind: pdf ? "pdf" : upload ? "file" : "image",
+      image: upload ? (pdf?.image ?? null) : { bytes, type: "image/webp" },
+      pages: pdf?.pages,
+      text: upload?.kind === "text" ? upload.text : (pdf?.text ?? text),
     });
     this.shown.set(source.id, source);
     return `Saved with id ${source.id}.`;
@@ -229,7 +252,7 @@ export class LibraryTools {
       const image = await this.#store.picture(source, number);
       if (!image)
         throw new Error(
-          `"${source.title}" has ${source.pictures.length} pictures, and no ${number}.`,
+          `"${source.title}" has ${source.pages ?? source.pictures.length} ${source.pages ? "pages" : "pictures"}, and no ${number}.`,
         );
       return image;
     }
@@ -239,6 +262,7 @@ export class LibraryTools {
   caption(id: string, number: number): string {
     const source = this.#require(id);
     this.#onStep({ kind: "read", detail: source.title });
+    if (source.pages) return `Page ${number} of "${source.title}".`;
     return `picture:${number} of "${source.title}". Caption: ${source.pictures[number - 1]?.caption || "none"}`;
   }
 
@@ -434,7 +458,7 @@ export class LibraryTools {
   card(card: Card): string {
     const wrong = problem(card, (id, number) => {
       const source = this.#store.source(this.#spaceId, id);
-      return number ? !!source?.pictures[number - 1] : !!source?.hasImage;
+      return !!source && (number ? hasPicture(source, number) : source.hasImage);
     });
     if (wrong) throw new Error(wrong);
     const id = this.#onCard(card);

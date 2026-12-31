@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   type Account,
+  type Added,
   type Choice,
   type Find,
   KEEP_DELETED_DAYS,
@@ -55,6 +56,7 @@ import { tasksOf } from "../../shared/roadmap.ts";
 import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
 import { reviewsByTask } from "./review.tsx";
 import { StuckQuestion } from "./stuck.tsx";
+import { type Adding, useAdding } from "./adding.tsx";
 import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
 import { Gate } from "./gate.tsx";
 import { AnswerFacts, LimitsNow, UsagePanel } from "./usage.tsx";
@@ -81,6 +83,15 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
   const { choice, pick } = useChoice(models);
 
   const toast = useToast();
+  /** Counts what the user added, so the open library shows it. */
+  const [arrived, setArrived] = useState(0);
+  const arrive = ({ source, already, missing }: Added) => {
+    setArrived((n) => n + 1);
+    if (already) toast.add({ title: "Already in your library", description: source.title });
+    else if (missing)
+      toast.add({ title: "Only the link was saved", description: `${source.title}. ${missing}` });
+  };
+  const adding = useAdding(arrive);
   /** The name so far of the space being made, or null when none is. */
   const [naming, setNaming] = useState<string | null>(null);
 
@@ -191,6 +202,14 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       skills={skills}
       onSkillsChange={setSkills}
       onUsageChange={checkUsage}
+      adding={adding(space.id)}
+      arrived={arrived}
+      onLink={async (link) => {
+        const added = await api.addLink(space.id, link);
+        arrive(added);
+        if (!added.already && !added.missing)
+          toast.add({ title: "Saved", description: added.source.title });
+      }}
       onSelect={select}
       onCreate={(name) => setNaming(name.trim())}
       onDelete={() => remove(space)}
@@ -352,6 +371,9 @@ function SpaceScreen({
   skills,
   onSkillsChange,
   onUsageChange,
+  adding,
+  arrived,
+  onLink,
   onSelect,
   onCreate,
   onDelete,
@@ -367,6 +389,9 @@ function SpaceScreen({
   skills: SkillList;
   onSkillsChange: (skills: SkillList) => void;
   onUsageChange: () => void;
+  adding: Adding;
+  arrived: number;
+  onLink: (link: string) => Promise<void>;
   onSelect: (id: string) => void;
   onCreate: (name: string) => void;
   onDelete: () => Promise<void>;
@@ -405,6 +430,9 @@ function SpaceScreen({
     () => api.space(space.id).then(setView, (e) => setError(message(e))),
     [space.id],
   );
+  useEffect(() => {
+    if (arrived) void load();
+  }, [arrived, load]);
   const update = useCallback((turn: Turn) => {
     setView(
       (v) =>
@@ -957,6 +985,8 @@ function SpaceScreen({
           inbox={view.inbox}
           view={library}
           onView={setLibrary}
+          adding={adding}
+          onLink={onLink}
           onSaveFind={(find) => api.saveFind(space.id, find).then(load)}
           onDismiss={dismiss}
           onRead={setReading}

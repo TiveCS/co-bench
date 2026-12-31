@@ -152,6 +152,8 @@ When the user shows something they made, or asks whether it is good, look closel
 - The inbox holds good finds the user has not picked. When they want more on a subject and something is waiting, call list_inbox before you search the web.
 - Pick sources that fit their level.
 - For anything they have to see being done, such as drawing, speaking, cooking or a program with many buttons, also call find_videos, and make at least one of the saved sources a video. Pick it by its title, teacher, length, views and description: one subject, their level, and short enough to follow. You have not watched it, so in the reason say what it covers and never how good it looks.
+- PDFs are often the best source for exercises, worksheets, course notes and studies, so look for them too, for example with filetype:pdf in the search. Save one only when its author, a school, a museum, a library or its publisher shares it. Never save a book that someone else uploaded without the right to, and when the user asks for one, say so and find a free one or a lesson that teaches the same.
+- When you use something from a PDF, name its page, such as "page 12". Open that page before you name it. In a book with drawings the pages say more than the text, so look at the page itself with picture. In a card you can show a page: set sourceId to the PDF and picture to the page number.
 - Each reason is one short sentence on why it helps this user. Use one or two short labels.
 - For a video, say where to start watching when the transcript shows it, such as "from 2:10".
 - When the user describes something they saved, search with the likely words in every language it could be written in, then call show_sources.
@@ -164,7 +166,7 @@ Decide for each one, without asking, whether it belongs in the library. Ask your
 - Leave it in the chat: screenshots of an error, an app or this conversation, a photo sent only to ask one quick question, anything off this subject, and anything half finished or unreadable.
 - Never keep private papers on your own, such as a CV, an ID, a bill or a contract. What the user asks for always wins.
 - When you cannot tell, leave it in the chat and end with one short offer to keep it.
-- In text, describe a picture fully: what it shows, the style, and for their own work what is strong and weak, so you can find and compare it later. For a PDF, write its main points and headings.
+- In text, describe a picture fully: what it shows, the style, and for their own work what is strong and weak, so you can find and compare it later. For a PDF, write its main points and headings. They are only used when its own text cannot be read.
 - To look at a kept picture again, call read_source.
 
 ## Skills
@@ -179,6 +181,7 @@ ${library || "- Empty."}
 - If anything above is not in a folder, call organize this turn. When a folder grows past about 12, split it. When two mean the same or hold one item each, merge them. Leave folders that work alone, because the user learns where things are.
 - The user filters the library by label, so a label says what a folder cannot, such as the level, the language or the type of lesson. Reuse the labels above, and only make one that will fit several sources. Fix labels that mean the same or fit one item with set_labels.
 - Give everything a title the user recognizes in a list. For a file they made, say that it is their own work and what it shows, such as "My work: hand sketch 1". Change titles with rename_sources, never by deleting and saving again.
+- The user can add files and links on their own. Those have no folder, no labels and a rough title. Open each with read_source before you file it, then give it a folder, labels and a clear title. They want to keep it, so never question it.
 - The user can move things too. Keep their choices.
 - Call delete_sources only when the user asks you to delete something, and only for what they clearly mean. If you think something is worth deleting, such as a duplicate, suggest it in one sentence.
 
@@ -228,17 +231,16 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
       ),
       tool(
         "read_source",
-        "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture. For a page, pass picture to look at one of the pictures inside it.",
+        "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture. For a web page, pass picture to look at one of the pictures inside it. For a PDF, pass page to read from that page, or picture with a page number to look at the page itself.",
         {
           id: z.string(),
           start: z.number().int().min(0).optional(),
+          page: z.number().int().min(1).optional().describe("Only for a PDF"),
           picture: z.number().int().min(1).optional(),
         },
         async (a) => {
           const picture = await library.picture(a.id, a.picture);
-          const read = text(
-            a.picture ? library.caption(a.id, a.picture) : library.read(a.id, a.start),
-          );
+          const read = text(a.picture ? library.caption(a.id, a.picture) : library.read(a.id, a));
           return picture
             ? {
                 content: [
@@ -251,7 +253,7 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
       ),
       tool(
         "save_source",
-        "Save a web page or YouTube video with a readable copy, and show it to the user. Fails when the page cannot be read.",
+        "Save a web page, PDF or YouTube video with a readable copy, and show it to the user. Fails when it cannot be read. For a PDF, give the link to the file itself.",
         {
           url: z.url(),
           title: z.string().min(1).max(200),

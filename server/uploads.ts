@@ -1,4 +1,5 @@
 import mammoth from "mammoth";
+import { isPdf } from "./pdf.ts";
 import { htmlToMarkdown } from "./reader.ts";
 
 /** A file the user attached, in the one form that is both kept and given to the agent. */
@@ -21,20 +22,20 @@ const startsWith = (bytes: Uint8Array, start: string) =>
   start === new TextDecoder("latin1").decode(bytes.subarray(0, start.length));
 
 /** What a file is comes from its content. Its name and declared type can be wrong. */
-export async function readUpload(file: File): Promise<Upload> {
+export async function readUpload(file: File, maxText = MAX_TEXT): Promise<Upload> {
   const { name } = file;
   const bytes = await file.bytes();
   if (!bytes.length) throw new UploadError(`${name} is empty.`);
   const image = await readImage(name, bytes);
   if (image) return image;
-  if (startsWith(bytes, "%PDF-")) return { name, bytes, kind: "pdf" };
+  if (isPdf(bytes)) return { name, bytes, kind: "pdf" };
   const text = startsWith(bytes, "PK") ? await wordText(name, bytes) : plainText(bytes);
   if (text === null)
     throw new UploadError(
       `${name} can't be read. Photos, PDF, Word (.docx) and text files work. Save others as PDF first.`,
     );
   if (!text.trim()) throw new UploadError(`${name} has no text in it.`);
-  return { name, bytes, kind: "text", text: shortened(text) };
+  return { name, bytes, kind: "text", text: shortened(text, maxText) };
 }
 
 async function readImage(name: string, bytes: Uint8Array): Promise<Upload | null> {
@@ -83,7 +84,7 @@ function plainText(bytes: Uint8Array): string | null {
   return null;
 }
 
-const shortened = (text: string) =>
-  text.length > MAX_TEXT
-    ? `${text.slice(0, MAX_TEXT)}\n\n[The file is longer. Only this first part was given to you, so say so.]`
+const shortened = (text: string, max: number) =>
+  text.length > max
+    ? `${text.slice(0, max)}\n\n[The file is longer. Only this first part was given to you, so say so.]`
     : text;

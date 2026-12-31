@@ -61,6 +61,14 @@ Copy `.env.example` to `.env` to change it, then start Co-Bench again.
 
 To look around without Claude, run `bun stand-in`. It gives sample answers and keeps its own library.
 
+## Adding your own sources
+
+Press "Add" in the library to choose or drop files, or to paste a link to a page, video or PDF. A file can have up to 48 MB.
+They are saved right away without Claude, and the agent sorts them into folders the next time it answers in that space.
+
+A PDF is kept whole, together with its text, so the agent can quote it by page and look at the drawings on a page. A scan
+has no text to search, but the agent can still look at its pages. A PDF with a password cannot be added.
+
 ## Reviews of your work
 
 Press "Review my work" on a roadmap task and add a photo, text or code. The review says what is good, what is missing and

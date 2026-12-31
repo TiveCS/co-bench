@@ -35,11 +35,14 @@ import type { SpacePurpose } from "../shared/space-purpose.ts";
 import { asText, type Card, type CardOf, type KeptCard } from "../shared/cards.ts";
 import type { Bucket } from "./bucket.ts";
 import { Files } from "./files.ts";
+import { drawPage } from "./pdf.ts";
 import { readUpload, type Upload } from "./uploads.ts";
 import type { NewPicture } from "./reader.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
+/** A file as the user or the web gave it, with its name. */
+export type Original = { name: string; bytes: Uint8Array };
 export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labels" | "folder"> & {
   attachmentId?: string;
   cardId?: string;
@@ -47,6 +50,10 @@ export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labe
   text: string | null;
   image: Image | null;
   pictures?: NewPicture[];
+  original?: Original;
+  pages?: number;
+  /** What tells one of the user's own files from another. */
+  fileHash?: string;
 };
 
 export type NewPrompt = Pick<Waiting, "question" | "skill" | "choice"> & { attachments: Upload[] };
@@ -70,7 +77,7 @@ type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments
 
 // `shelves` holds what is in each space's library. $space is the space that is looking.
 const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType, s.pictures,
-  s.attachmentId, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
+  s.original, s.pages, s.attachmentId, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
   CASE WHEN s.spaceId <> $space THEN COALESCE(spaces.deletedName, spaces.name) END AS "from"`;
 const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
   LEFT JOIN shelves ON shelves.sourceId = s.id AND shelves.spaceId = $space`;
@@ -113,6 +120,9 @@ export function youtubeId(url: URL): string | null {
         : null;
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
+
+export const hasPicture = (source: Source, number: number) =>
+  Number.isInteger(number) && number > 0 && number <= (source.pages ?? source.pictures.length);
 
 const sourceKey = (spaceId: string, id: string, kind: string) => `sources/${spaceId}/${id}.${kind}`;
 const attachmentKey = (spaceId: string, id: string) => `attachments/${spaceId}/${id}`;
@@ -315,6 +325,16 @@ export class Store {
         ALTER TABLE roadmaps ADD COLUMN movedAt TEXT;
         UPDATE roadmaps SET movedAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
         PRAGMA user_version = 17;
+        COMMIT;
+      `);
+    }
+    if (version < 18) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN original TEXT;
+        ALTER TABLE sources ADD COLUMN pages INTEGER;
+        ALTER TABLE sources ADD COLUMN fileHash TEXT;
+        PRAGMA user_version = 18;
         COMMIT;
       `);
     }
@@ -728,7 +748,7 @@ export class Store {
     for (const { id, spaceId, pictures } of gone) {
       this.#db.query("DELETE FROM sources WHERE id = ?").run(id);
       const inside = Array.from({ length: pictures }, (_, i) => `picture-${i + 1}`);
-      for (const kind of ["md", "image", ...inside])
+      for (const kind of ["md", "image", "original", ...inside])
         this.files.remove(sourceKey(spaceId, id, kind));
     }
   }
@@ -739,6 +759,16 @@ export class Store {
       SELECT a.id FROM attachments a JOIN attachments b ON a.name = b.name AND a.size = b.size
       WHERE a.spaceId = $space AND b.id = $value)`;
     return this.#find(spaceId, same, attachmentId)[0] ?? null;
+  }
+
+  /** Adding a file again gives the one that is already there, also from another space or from Recently deleted. */
+  sourceByFile(spaceId: string, hash: string): Source | null {
+    const [found] = this.#find(spaceId, "s.fileHash = $value", hash);
+    if (found) return found;
+    const gone = this.#db
+      .query("SELECT id FROM sources WHERE spaceId = ? AND fileHash = ?")
+      .get(spaceId, hash) as { id: string } | null;
+    return gone && this.restore(spaceId, gone.id) ? this.source(spaceId, gone.id) : null;
   }
 
   /** Saving a page twice keeps the first copy. */
@@ -764,6 +794,7 @@ export class Store {
         [`# ${input.title}`, url, input.text].filter(Boolean).join("\n\n") + "\n",
       );
     if (input.image) this.files.write(sourceKey(spaceId, id, "image"), input.image.bytes);
+    if (input.original) this.files.write(sourceKey(spaceId, id, "original"), input.original.bytes);
     const pictures = (input.pictures ?? []).map(({ bytes, ...about }, i) => {
       this.files.write(sourceKey(spaceId, id, `picture-${i + 1}`), bytes);
       return about;
@@ -771,7 +802,8 @@ export class Store {
     this.#db
       .query(
         `INSERT INTO sources (id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId,
-           cardId, card, savedAt, body, pictures) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cardId, card, savedAt, body, pictures, original, pages, fileHash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -790,6 +822,9 @@ export class Store {
         new Date().toISOString(),
         input.text ?? "",
         JSON.stringify(pictures),
+        input.original?.name ?? null,
+        input.pages ?? null,
+        input.fileHash ?? null,
       );
     return this.source(spaceId, id)!;
   }
@@ -915,8 +950,22 @@ export class Store {
     return bytes ? { bytes, type: imageType } : null;
   }
 
-  /** One of the pictures inside a page. The first is 1. */
+  /** The file a source was made from. */
+  async original(source: Source): Promise<Original | null> {
+    const kept = source.attachmentId && this.attachment(source.spaceId, source.attachmentId);
+    const [name, key] = kept
+      ? [kept.name, kept.key]
+      : [source.original, sourceKey(source.spaceId, source.id, "original")];
+    const bytes = name && (await this.files.read(key));
+    return bytes ? { name, bytes } : null;
+  }
+
+  /** One of the pictures inside a page, or one page of a PDF. The first is 1. */
   async picture(source: Source, number: number): Promise<Image | null> {
+    if (source.pages !== null) {
+      const pdf = hasPicture(source, number) && (await this.original(source));
+      return pdf ? drawPage(pdf.bytes, number) : null;
+    }
     const about = source.pictures[number - 1];
     const key = sourceKey(source.spaceId, source.id, `picture-${number}`);
     const bytes = about && (await this.files.read(key));
