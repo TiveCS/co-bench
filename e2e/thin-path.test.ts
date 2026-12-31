@@ -70,6 +70,14 @@ test.each([
     await ask(tab, "I can't draw hands");
     await tab.getByText("A hand is one flat box").waitFor();
     await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+    // Kanji must come from the Japanese font, so they never show in their Chinese shape.
+    const font = await tab.evaluate(async () => {
+      await document.fonts.ready;
+      return [...document.fonts].filter(
+        (f) => f.family.includes("Noto Sans JP") && f.status === "loaded",
+      ).length;
+    });
+    expect(font).toBeGreaterThan(0);
     await shot("3-found");
 
     await ask(tab, "where is the one where the thumb starts low?");

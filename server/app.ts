@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
 import type { Space } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
@@ -13,6 +14,10 @@ type Config = {
   port: number;
   development?: boolean;
 };
+
+const JAPANESE_FONT = dirname(
+  Bun.resolveSync("@fontsource-variable/noto-sans-jp/index.css", import.meta.dir),
+);
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 
@@ -56,6 +61,16 @@ export function serve({ store, agent, reader, page, port, development = false }:
     development,
     routes: {
       "/": page,
+      "/fonts/noto-sans-jp/*": {
+        GET: local(async (req) => {
+          const name = new URL(req.url).pathname.replace("/fonts/noto-sans-jp/", "");
+          const known = name === "index.css" || /^files\/[\w-]+\.woff2$/.test(name);
+          const file = Bun.file(join(JAPANESE_FONT, name));
+          return known && (await file.exists())
+            ? new Response(file, { headers: { "cache-control": "max-age=604800" } })
+            : notFound();
+        }),
+      },
       "/api/login": { GET: local(async () => Response.json(await agent.login())) },
       "/api/spaces": {
         GET: local(() => Response.json(store.spaces())),

@@ -411,4 +411,15 @@ function Reply({
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+// Bun would pack the whole Japanese font (7 MB) into the page's styles. Linked like this, the browser
+// fetches only the pieces that hold the characters on screen.
+const japanese = (
+  <link rel="stylesheet" href="/fonts/noto-sans-jp/index.css" precedence="default" />
+);
+
+createRoot(document.getElementById("root")!).render(
+  <>
+    {japanese}
+    <App />
+  </>,
+);

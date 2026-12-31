@@ -3,7 +3,9 @@
 @import "@fontsource-variable/geist";
 
 :root {
-  --font-geist-sans: "Geist Variable";
+  /* Geist has no Japanese. Without a Japanese font, some kanji can show in their Chinese shape.
+     main.tsx loads that font from the server, piece by piece. */
+  --font-geist-sans: "Geist Variable", "Noto Sans JP Variable";
 }
 
 body {
