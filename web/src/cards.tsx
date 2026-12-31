@@ -17,6 +17,7 @@ import { Fragment, useState, useSyncExternalStore } from "react";
 import type { CardOf, KeptCard } from "../../shared/cards.ts";
 import type { Turn } from "../../shared/types.ts";
 import { Badge } from "@/components/ui/badge";
+import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
 import { Button } from "@/components/ui/button";
 import { type SortableColumn, SortableTable } from "@/components/ui/sortable-table";
 import { Stepper, StepperStep } from "@/components/ui/stepper";
@@ -159,6 +160,21 @@ function Steps({
   const last = card.steps.length - 1;
   return (
     <Panel title={card.title} action={action}>
+      {card.purpose && (
+        <KeyValueList divided={false} labelWidth={150} className="text-[15px]!">
+          <KeyValue label="Trains" truncate="none">
+            {card.purpose.trains}
+          </KeyValue>
+          <KeyValue label="You need it for" truncate="none">
+            {card.purpose.usedFor}
+          </KeyValue>
+          {card.purpose.ignore && (
+            <KeyValue label="Don't worry about" truncate="none">
+              {card.purpose.ignore}
+            </KeyValue>
+          )}
+        </KeyValueList>
+      )}
       <Stepper
         orientation="vertical"
         linear={false}

@@ -1,6 +1,7 @@
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { useState } from "react";
 import { currentStage, type Roadmap, type Stage, tasksOf } from "../../shared/roadmap.ts";
+import { purposeText } from "../../shared/purpose.ts";
 import type { Source } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { OnboardingChecklist } from "@/components/ui/onboarding-checklist";
@@ -109,7 +110,16 @@ function OpenStage({
           return {
             id: task.id,
             title: task.title,
-            description: task.how,
+            description: (
+              <>
+                {task.how}
+                {task.purpose && (
+                  <span className="mt-2 block whitespace-pre-line">
+                    {purposeText(task.purpose)}
+                  </span>
+                )}
+              </>
+            ),
             minutes: task.minutes,
             action: (
               <>

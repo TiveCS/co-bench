@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PurposeInput, purposeText } from "./purpose.ts";
 
 // What the agent can put under an answer. It fills in the content, and the page decides how it looks.
 
@@ -29,6 +30,7 @@ export const ICONS = [
 
 export const StepsInput = {
   title: z.string().min(1).max(60),
+  purpose: PurposeInput.optional().describe("Always set for an exercise. Leave out for a setup"),
   steps: z
     .array(
       z.object({
@@ -125,7 +127,10 @@ export type KeptCard = Exclude<Card, { kind: "questions" | "roadmap" }>;
 export function asText(card: KeptCard): string {
   switch (card.kind) {
     case "steps":
-      return card.steps.map((s, i) => `## ${i + 1}. ${s.title}\n\n${s.text}`).join("\n\n");
+      return [
+        ...(card.purpose ? [purposeText(card.purpose)] : []),
+        ...card.steps.map((s, i) => `## ${i + 1}. ${s.title}\n\n${s.text}`),
+      ].join("\n\n");
     case "map": {
       const name = (id: string) => card.parts.find((p) => p.id === id)?.name ?? id;
       return [

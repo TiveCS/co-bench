@@ -1113,3 +1113,31 @@ test.concurrent(
   },
   60_000,
 );
+
+test.concurrent(
+  "an exercise says what it trains, on its card and in the roadmap",
+  async () => {
+    const server = start("purpose", 60, true);
+    for (const width of [1280, 390]) {
+      const { tab, errors, shot } = await open(server.url, width, 800);
+      if (width === 1280) {
+        await ask(tab, "Drawing");
+        const skip = tab.getByRole("button", { name: "Skip", exact: true });
+        await skip.click();
+        await skip.click();
+        await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+        await tab.getByText("Trains: Hand control").waitFor();
+        await shot("99-task-purpose");
+        await ask(tab, "Show me how to draw a hand");
+      }
+      const card = tab.getByRole("region", { name: "Hand from boxes" });
+      await card.getByText("Seeing big shapes first").waitFor();
+      await card.getByText("Shaky lines").waitFor();
+      await shot("99-card-purpose");
+      expect(errors).toEqual([]);
+      await tab.close();
+    }
+    await server.stop(true);
+  },
+  60_000,
+);

@@ -113,6 +113,11 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
     card: {
       kind: "steps",
       title: "Hand from boxes",
+      purpose: {
+        trains: "Seeing big shapes first",
+        usedFor: "Hands that keep the right size when your character holds something",
+        ignore: "Shaky lines",
+      },
       steps: [
         { title: "Draw one flat box", text: "This is the palm.", drawing: box("") },
         {
@@ -288,6 +293,10 @@ const PLAN: RoadmapPlan = {
         {
           title: "Draw 20 straight lines",
           how: "Use your whole arm, not your wrist. Good enough when half of them look straight.",
+          purpose: {
+            trains: "Hand control",
+            usedFor: "Clean outlines for hair and clothes",
+          },
           minutes: 10,
         },
         {
