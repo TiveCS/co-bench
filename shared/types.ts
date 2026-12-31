@@ -122,6 +122,14 @@ export type SpaceView = {
   facts: Fact[];
 };
 
+/** Where the files are. `waiting` counts the ones still on this computer that belong in the bucket. */
+export type StorageStatus = {
+  folder: string;
+  bucket: string | null;
+  waiting: number;
+  error: string | null;
+};
+
 export type PlanLimit = { label: string; usedPercent: number; resetsAt: string | null };
 
 /** Whose Claude plan is in use and how much of it is left. Null means Claude did not report it. */

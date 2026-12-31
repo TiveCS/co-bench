@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import type { Account, AnswerUsage, ModelTotal, PlanLimit, Turn } from "../../shared/types.ts";
+import type {
+  StorageStatus,
+  Account,
+  AnswerUsage,
+  ModelTotal,
+  PlanLimit,
+  Turn,
+} from "../../shared/types.ts";
 import { Callout } from "@/components/ui/callout";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -108,9 +115,11 @@ export function UsagePanel({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const [storage, setStorage] = useState<StorageStatus | null>(null);
   const [totals, setTotals] = useState<ModelTotal[] | "failed" | null>(null);
   useEffect(() => {
     if (!open) return;
+    api.storage().then(setStorage, () => setStorage(null));
     api.usage().then(setTotals, () => setTotals("failed"));
   }, [open]);
   return (
@@ -139,6 +148,25 @@ export function UsagePanel({
                 </KeyValueList>
               )}
             </Section>
+            {storage && (
+              <Section title="Where your files are">
+                <KeyValueList className="text-[14px]">
+                  <KeyValue label="Pages and pictures">
+                    {storage.bucket ? `S3, ${storage.bucket}` : "This computer"}
+                  </KeyValue>
+                  {storage.bucket && (
+                    <KeyValue label="Waiting to move">
+                      {storage.waiting
+                        ? `${storage.waiting} ${storage.waiting === 1 ? "file" : "files"}`
+                        : "Nothing"}
+                    </KeyValue>
+                  )}
+                  <KeyValue label="Folder" truncate="none">
+                    {storage.folder}
+                  </KeyValue>
+                </KeyValueList>
+              </Section>
+            )}
             <Section title="Account">
               <KeyValueList className="text-[14px]">
                 <KeyValue label="Provider">{account.provider}</KeyValue>

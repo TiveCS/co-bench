@@ -206,7 +206,7 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
         { id: z.string(), start: z.number().int().min(0).optional() },
         async (a) => {
           const read = text(library.read(a.id, a.start));
-          const picture = library.picture(a.id);
+          const picture = await library.picture(a.id);
           return picture
             ? {
                 content: [

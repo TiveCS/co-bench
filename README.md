@@ -19,6 +19,20 @@ bun start
 
 Open http://localhost:4747. Your library is in the `Co-Bench` folder in your home folder.
 
+## Where your files are
+
+Copy `.env.example` to `.env` to change it, then start Co-Bench again.
+
+- **Another folder:** stop Co-Bench, move the folder, and set `CO_BENCH_DATA`. Do not use a folder that OneDrive or Google
+  Drive syncs, because that can break the database.
+- **S3:** fill in the four `CO_BENCH_S3_` settings. Pages, pictures and uploads then move to your bucket and leave this
+  computer, the ones you already have too. When S3 is away, new files wait here and move later.
+- **The database stays on this computer,** because it cannot run from S3. It holds your chats and the text of your sources.
+  A copy goes to S3 at the start, every 15 minutes when something changed, and when you stop Co-Bench. The last seven days
+  are kept.
+- **Another computer:** set up the same `.env` there and run `bun start --restore`. Use one computer at a time, because
+  two do not see each other's changes.
+
 To look around without Claude, run `bun stand-in`. It gives sample answers and keeps its own library.
 
 ## Skills

@@ -13,6 +13,7 @@ import type {
   Source,
   Space,
   SpaceView,
+  StorageStatus,
   Turn,
 } from "../../shared/types.ts";
 import type { SpacePurpose } from "../../shared/space-purpose.ts";
@@ -47,6 +48,7 @@ const sourcePath = (s: Source) => `/spaces/${s.spaceId}/sources/${s.id}`;
 export const api = {
   login: () => call<LoginStatus>("/login"),
   usage: () => call<ModelTotal[]>("/usage"),
+  storage: () => call<StorageStatus>("/storage"),
   spaces: () => call<Space[]>("/spaces"),
   createSpace: (name: string, purpose: SpacePurpose) => call<Space>("/spaces", { name, purpose }),
   setPurpose: (id: string, purpose: SpacePurpose) =>

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, chromium, type Page } from "playwright";
 import { serve } from "../server/app.ts";
+import { StorageError } from "../server/bucket.ts";
 import { Skills } from "../server/skills.ts";
 import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
@@ -1313,6 +1314,52 @@ test.concurrent.each([
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "the user sees when files cannot reach S3, and that nothing is lost",
+  async () => {
+    const gone = () => Promise.reject(new StorageError("S3 cannot be reached (Timeout)."));
+    const store = new Store(join(dir, "s3"), {
+      name: "my-bucket",
+      write: gone,
+      read: gone,
+      size: gone,
+      savedAt: gone,
+      remove: gone,
+    });
+    const skills = new Skills(join(dir, "s3", "skills"), standInFetcher);
+    skills.enable("interview", false);
+    const server = serve({
+      store,
+      skills,
+      agent: standIn(60),
+      reader: standInReader,
+      page,
+      port: 0,
+    });
+    const { tab, shot } = await open(server.url, 1280, 800);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "I can't draw hands");
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+    await store.files.sync();
+    await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await tab.getByText("Your files are not in S3 yet").waitFor();
+    // The picture is still here, so it still shows.
+    const picture = tab.locator("section img").first();
+    await picture.waitFor();
+    expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await shot("99-s3-away");
+    await tab.getByRole("button", { name: /^Usage/ }).click();
+    await tab.getByRole("dialog").getByText("S3, my-bucket").waitFor();
+    await tab.getByRole("dialog").getByText("4 files").waitFor();
+    await shot("99-storage");
+    await tab.close();
+    await server.stop(true);
+    await store.files.stop();
   },
   60_000,
 );

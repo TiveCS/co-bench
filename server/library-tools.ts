@@ -172,8 +172,11 @@ export class LibraryTools {
       return `Already in the library with id ${existing.id}.`;
     }
     this.#onStep({ kind: "save", detail: input.title });
-    const bytes = await Bun.file(attachment.path).bytes();
-    const upload = attachment.isImage ? null : await readUpload(new File([bytes], attachment.name));
+    const bytes = await this.#store.files.read(attachment.key);
+    if (!bytes) throw new Error(`The file "${attachment.name}" is no longer there.`);
+    const upload = attachment.isImage
+      ? null
+      : await readUpload(new File([bytes as BlobPart], attachment.name));
     const source = this.#store.saveSource(this.#spaceId, {
       ...input,
       url: null,
@@ -187,7 +190,7 @@ export class LibraryTools {
   }
 
   /** A saved picture of the user's own, so the agent can look at it again. */
-  picture(id: string): Image | null {
+  async picture(id: string): Promise<Image | null> {
     const source = this.#require(id);
     return source.kind === "image" ? this.#store.image(source) : null;
   }

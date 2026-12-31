@@ -345,7 +345,7 @@ test("keeps attached files once, with a picture to look at and a document to sea
   expect(store.search(space, "short hair")[0]?.source.kind).toBe("image");
   expect(store.search(space, "boxes")[0]?.source.kind).toBe("file");
   const picture = store.search(space, "short hair")[0]!.source.id;
-  expect(tools.picture(picture)?.type).toBe("image/webp");
+  expect((await tools.picture(picture))?.type).toBe("image/webp");
 
   const other = store.createSpace("Japanese", "learn").id;
   const elsewhere = new LibraryTools(
@@ -576,7 +576,9 @@ test("a space made before purposes existed is for learning", () => {
   const old = mkdtempSync(join(tmpdir(), "co-bench-old-"));
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
-  db.exec("ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; PRAGMA user_version = 10;");
+  db.exec(
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; PRAGMA user_version = 10;",
+  );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();
   const now = new Store(old);

@@ -22,6 +22,7 @@ import {
   type SpaceView,
   type Step,
   type StepKind,
+  type StorageStatus,
   type Turn,
 } from "../../shared/types.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../../shared/space-purpose.ts";
@@ -61,6 +62,7 @@ function App() {
   const [login, setLogin] = useState<LoginStatus | null>(null);
   const [spaces, setSpaces] = useState<Space[] | null>(null);
   const [current, setCurrent] = useState<string | null>(() => localStorage.getItem(LAST_SPACE));
+  const [storage, setStorage] = useState<StorageStatus | null>(null);
   const [skills, setSkills] = useState<SkillList>({ skills: [], markets: [] });
   const [error, setError] = useState<string | null>(null);
   const models = login?.ok ? login.models : NO_MODELS;
@@ -73,15 +75,24 @@ function App() {
   const checkLogin = useCallback(() => {
     api.login().then(setLogin, (e) => setLogin({ ok: false, reason: message(e) }));
   }, []);
-  useEffect(() => {
+  const checkStorage = useCallback(() => void api.storage().then(setStorage, () => {}), []);
+  /** Runs after each answer, when both may have changed. */
+  const checkUsage = useCallback(() => {
     checkLogin();
+    checkStorage();
+  }, [checkLogin, checkStorage]);
+  useEffect(() => {
+    checkUsage();
     api.spaces().then(setSpaces, (e) => setError(message(e)));
     api.skills().then(setSkills, (e) => setError(message(e)));
     // Another tab may have added or deleted a space.
-    const refresh = () => void api.spaces().then(setSpaces, () => {});
+    const refresh = () => {
+      void api.spaces().then(setSpaces, () => {});
+      checkStorage();
+    };
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [checkLogin]);
+  }, [checkUsage, checkStorage]);
 
   const select = (id: string) => {
     localStorage.setItem(LAST_SPACE, id);
@@ -134,6 +145,7 @@ function App() {
   const notices = (
     <Notices
       login={login}
+      storage={storage}
       error={error}
       onRetry={() => {
         setLogin(null);
@@ -166,7 +178,7 @@ function App() {
       onPick={pick}
       skills={skills}
       onSkillsChange={setSkills}
-      onUsageChange={checkLogin}
+      onUsageChange={checkUsage}
       onSelect={select}
       onCreate={(name) => setNaming(name.trim())}
       onDelete={() => remove(space)}
@@ -176,10 +188,12 @@ function App() {
 
 function Notices({
   login,
+  storage,
   error,
   onRetry,
 }: {
   login: LoginStatus | null;
+  storage: StorageStatus | null;
   error: string | null;
   onRetry: () => void;
 }) {
@@ -197,6 +211,12 @@ function Notices({
           }
         >
           {login.reason}
+        </Callout>
+      )}
+      {storage?.error && (
+        <Callout tone="warning" title="Your files are not in S3 yet">
+          {storage.error} {storage.waiting > 0 && `${storage.waiting} waiting on this computer.`}{" "}
+          Co-Bench keeps trying, and nothing is lost.
         </Callout>
       )}
       {login?.ok && login.account.extraUsage && (

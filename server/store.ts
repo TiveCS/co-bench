@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { KEEP_DELETED_DAYS, KEEP_FINDS_DAYS } from "../shared/types.ts";
 import type {
@@ -22,6 +22,8 @@ import type { Teaching } from "../shared/teaching.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
 import { asText, type Card, type KeptCard } from "../shared/cards.ts";
+import type { Bucket } from "./bucket.ts";
+import { Files } from "./files.ts";
 import type { Upload } from "./uploads.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
@@ -95,13 +97,17 @@ export function youtubeId(url: URL): string | null {
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
 
+const sourceKey = (spaceId: string, id: string, kind: string) => `sources/${spaceId}/${id}.${kind}`;
+const attachmentKey = (spaceId: string, id: string) => `attachments/${spaceId}/${id}`;
+
 /** Spaces, sources and conversations. Facts live in SQLite; the readable copies are plain files the user can open. */
 export class Store {
   #db: Database;
-  #dir: string;
 
-  constructor(dir: string) {
-    this.#dir = dir;
+  readonly files: Files;
+
+  /** With a bucket, files move there. The database always stays in `dir`. */
+  constructor(dir: string, bucket: Bucket | null = null) {
     mkdirSync(dir, { recursive: true });
     this.#db = new Database(join(dir, "library.db"));
     this.#db.exec(`
@@ -249,6 +255,17 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 13) {
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE library (id TEXT NOT NULL);
+        INSERT INTO library VALUES (lower(hex(randomblob(16))));
+        PRAGMA user_version = 13;
+        COMMIT;
+      `);
+    }
+    const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
+    this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
     this.#eraseSources("deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
     // A dismissed find keeps its row, so the agent never offers it again.
@@ -257,6 +274,16 @@ export class Store {
       .run(daysAgo(KEEP_FINDS_DAYS));
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
+  }
+
+  /** Grows with every change since the program started. */
+  changes(): number {
+    return (this.#db.query("SELECT total_changes() AS n").get() as { n: number }).n;
+  }
+
+  /** The whole database as it is now. */
+  copy(): Uint8Array {
+    return this.#db.serialize();
   }
 
   close() {
@@ -324,7 +351,7 @@ export class Store {
         .all(id) as { id: string }[];
       for (const file of files) {
         this.#db.query("DELETE FROM attachments WHERE id = ?").run(file.id);
-        rmSync(join(this.#dir, "attachments", id, file.id), { force: true });
+        this.files.remove(attachmentKey(id, file.id));
       }
       this.#db
         .query("DELETE FROM turns WHERE spaceId = ? AND id NOT IN (SELECT turnId FROM attachments)")
@@ -587,7 +614,7 @@ export class Store {
       .all(...values) as { id: string; spaceId: string }[];
     for (const { id, spaceId } of gone) {
       this.#db.query("DELETE FROM sources WHERE id = ?").run(id);
-      for (const kind of ["md", "image"]) rmSync(this.#path(spaceId, id, kind), { force: true });
+      for (const kind of ["md", "image"]) this.files.remove(sourceKey(spaceId, id, kind));
     }
   }
 
@@ -616,13 +643,12 @@ export class Store {
       return this.source(spaceId, held.id)!;
     }
     this.#pickFind(spaceId, url);
-    mkdirSync(join(this.#dir, "sources", spaceId), { recursive: true });
     if (input.text !== null)
-      writeFileSync(
-        this.#path(spaceId, id, "md"),
+      this.files.write(
+        sourceKey(spaceId, id, "md"),
         [`# ${input.title}`, url, input.text].filter(Boolean).join("\n\n") + "\n",
       );
-    if (input.image) writeFileSync(this.#path(spaceId, id, "image"), input.image.bytes);
+    if (input.image) this.files.write(sourceKey(spaceId, id, "image"), input.image.bytes);
     this.#db
       .query(
         `INSERT INTO sources (id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId,
@@ -692,7 +718,7 @@ export class Store {
     { id, spaceId: home, kind }: Source,
     input: About & { title: string; text: string; cardId?: string; card?: KeptCard },
   ): Source {
-    writeFileSync(this.#path(home, id, "md"), `# ${input.title}\n\n${input.text}\n`);
+    this.files.write(sourceKey(home, id, "md"), `# ${input.title}\n\n${input.text}\n`);
     this.#db
       .query(
         "UPDATE sources SET title = ?, reason = ?, labels = ?, body = ?, cardId = ?, card = ?, kind = ? WHERE id = ?",
@@ -755,13 +781,13 @@ export class Store {
     ).body;
   }
 
-  image(source: Source): Image | null {
+  async image(source: Source): Promise<Image | null> {
     const { imageType } = this.#db
       .query("SELECT imageType FROM sources WHERE id = ?")
       .get(source.id) as { imageType: string | null };
-    return imageType
-      ? { bytes: readFileSync(this.#path(source.spaceId, source.id, "image")), type: imageType }
-      : null;
+    const bytes =
+      imageType && (await this.files.read(sourceKey(source.spaceId, source.id, "image")));
+    return bytes ? { bytes, type: imageType } : null;
   }
 
   /** Matches in this library first, then what only other spaces have. */
@@ -817,7 +843,7 @@ export class Store {
     }));
   }
 
-  attachment(spaceId: string, id: string): { name: string; isImage: boolean; path: string } | null {
+  attachment(spaceId: string, id: string): { name: string; isImage: boolean; key: string } | null {
     const row = this.#db
       .query("SELECT name, width FROM attachments WHERE id = ? AND spaceId = ?")
       .get(id, spaceId) as { name: string; width: number | null } | null;
@@ -825,16 +851,14 @@ export class Store {
       row && {
         name: row.name,
         isImage: row.width !== null,
-        path: join(this.#dir, "attachments", spaceId, id),
+        key: attachmentKey(spaceId, id),
       }
     );
   }
 
   #saveAttachment(turnId: string, spaceId: string, upload: Upload) {
     const id = randomUUID();
-    const folder = join(this.#dir, "attachments", spaceId);
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, id), upload.bytes);
+    this.files.write(attachmentKey(spaceId, id), upload.bytes);
     const [width, height] = upload.kind === "image" ? [upload.width, upload.height] : [null, null];
     this.#db
       .query(
@@ -909,9 +933,5 @@ export class Store {
       totals.set(key, total);
     }
     return [...totals.values()].toSorted((a, b) => b.answers - a.answers);
-  }
-
-  #path(spaceId: string, id: string, extension: string) {
-    return join(this.#dir, "sources", spaceId, `${id}.${extension}`);
   }
 }
