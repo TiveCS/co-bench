@@ -15,6 +15,7 @@ import type {
   SkillText,
   Session,
   Source,
+  Subject,
   Space,
   SpaceEvent,
   SpaceSummary,
@@ -90,11 +91,13 @@ export const api = {
     id: string,
     question: string,
     files: File[],
+    about: Subject[],
     { model, effort }: Choice,
     skill: string | null,
   ) => {
     const form = new FormData();
     form.set("question", question);
+    form.set("about", JSON.stringify(about));
     if (model) form.set("model", model);
     if (effort) form.set("effort", effort);
     if (skill) form.set("skill", skill);
@@ -102,11 +105,18 @@ export const api = {
     return call<Turn | null>(`/spaces/${id}/ask`, form);
   },
   /** Attachments without a file are the ones that were there before. */
-  editWaiting: (id: string, prompt: string, question: string, attachments: PromptAttachment[]) => {
+  editWaiting: (
+    id: string,
+    prompt: string,
+    question: string,
+    files: PromptAttachment[],
+    about: Subject[],
+  ) => {
     const form = new FormData();
     form.set("id", prompt);
     form.set("question", question);
-    for (const { id: file, file: added } of attachments)
+    form.set("about", JSON.stringify(about));
+    for (const { id: file, file: added } of files)
       if (added) form.append("files", added);
       else form.append("keep", file);
     return call<void>(`/spaces/${id}/queue/edit`, form);

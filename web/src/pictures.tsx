@@ -1,4 +1,6 @@
 import { useState } from "react";
+import type { Subject } from "../../shared/types.ts";
+import { AskAboutButton, AskAboutFrom } from "./subjects.tsx";
 import { Lightbox, LightboxTrigger } from "@/components/ui/lightbox";
 import {
   SnapCarousel,
@@ -17,6 +19,8 @@ export type Shown = {
   /** Left out when it is only known once the picture has loaded. */
   width?: number;
   height?: number;
+  /** What the user asks about from the large view. */
+  about?: Subject;
 };
 
 /** Dots are only useful while they can be counted at a glance. */
@@ -31,7 +35,7 @@ export function PictureViewer({
   pictures,
   index,
   onIndexChange,
-  open,
+  open: openFrom,
   onOpenChange,
   children,
 }: {
@@ -43,6 +47,9 @@ export function PictureViewer({
   children: React.ReactNode;
 }) {
   const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
+  const [own, setOwn] = useState(false);
+  const open = openFrom ?? own;
+  const setOpen = onOpenChange ?? setOwn;
   // Pages of one PDF nearly always share a shape.
   const known = Object.values(sizes)[0] ?? UNKNOWN;
   return (
@@ -50,7 +57,17 @@ export function PictureViewer({
       index={index}
       onIndexChange={onIndexChange}
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={setOpen}
+      renderAction={(at) => {
+        const about = pictures[at]?.about;
+        return (
+          about && (
+            <AskAboutFrom onLeave={() => setOpen(false)}>
+              <AskAboutButton subjects={[about]} />
+            </AskAboutFrom>
+          )
+        );
+      }}
       images={pictures.map(({ src, alt, caption, width, height }) => ({
         src,
         alt,

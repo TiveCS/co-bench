@@ -8,6 +8,6 @@ export function startTurn(
   attachments: Upload[] = [],
 ) {
   const choice = { model: null, effort: null };
-  const id = store.addWaiting(space, { question, attachments, skill: null, choice });
+  const id = store.addWaiting(space, { question, attachments, about: [], skill: null, choice });
   return store.startWaiting(space, id).turn;
 }

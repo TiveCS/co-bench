@@ -3,10 +3,11 @@ import { type Card, type CardOf, problem } from "../shared/cards.ts";
 import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
 import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
-import type { Find, Source, Step } from "../shared/types.ts";
+import type { Find, Source, Step, Subject } from "../shared/types.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import { pdfPage, type Reader } from "./reader.ts";
 import { passages } from "./search.ts";
+import type { Pointed } from "./agent.ts";
 import { hashOf } from "./adding.ts";
 import { pageAt, startOfPage } from "../shared/pdf-pages.ts";
 import { hasPicture, type Image, type Store } from "./store.ts";
@@ -273,6 +274,37 @@ export class LibraryTools {
       return image;
     }
     return source.kind === "image" ? this.#store.image(source) : null;
+  }
+
+  /** What the user points at. A whole source is only named, because the agent opens just the parts it needs. */
+  async point({ kind, title, sourceId, picture, text }: Subject): Promise<Pointed> {
+    const source = sourceId === null ? null : this.#store.source(this.#spaceId, sourceId);
+    const number = picture ?? 0;
+    const seen = kind === "step" || kind === "picture" || source?.kind === "image";
+    const image =
+      source && seen && picture !== null
+        ? await (number ? this.#store.picture(source, number) : this.#store.image(source))
+        : null;
+    const named = source ? `"${source.title}", id ${source.id}` : null;
+    const place = source?.pages && number ? `page ${number} of ` : "";
+    const shows = image ? " It follows as a picture." : "";
+    const gone = sourceId !== null && !source ? " Its source is no longer in the library." : "";
+    if (kind === "step") return { title, image, text: `${title}\n${text}${gone}${shows}` };
+    if (kind === "text")
+      return {
+        title,
+        image,
+        text: `A passage from ${named ? place + named : "this conversation"}:${gone}\n"""\n${text}\n"""`,
+      };
+    if (!named) return { title, image, text: `"${title}".${gone}` };
+    if (kind === "source")
+      return { title, image, text: `The source ${named}.${shows || " Open it with read_source."}` };
+    const what = place || (number ? `picture:${number} of ` : "the cover of ");
+    return {
+      title,
+      image,
+      text: `Exactly ${what}${named}.${shows || " It could not be opened."}`,
+    };
   }
 
   caption(id: string, number: number): string {

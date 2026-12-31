@@ -50,6 +50,7 @@ test("a lost conversation is replaced by the recent answers", () => {
     planLimit: null,
     usage: null,
     attachments: [],
+    about: [],
     workers: [],
     startedAt: null,
     finishedAt: null,
@@ -85,7 +86,7 @@ test("the real program ignores an API key and reports the missing login", async 
 
 test("a question never runs one of Claude Code's own commands", () => {
   const last = (question: string, skill: string | null) =>
-    content({ question, skill, attachments: [] }, ["Before"]).at(-1);
+    content({ question, skill, attachments: [], about: [] }, ["Before"]).at(-1);
   expect(last("/clear", null)).toEqual({ type: "text", text: "The user wrote: /clear" });
   expect(last("hands", "deep-research")).toEqual({
     type: "text",

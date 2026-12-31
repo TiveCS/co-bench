@@ -45,7 +45,10 @@ const isQuestions = (card: Card): card is CardOf<"questions"> => card.kind === "
  * The newest questions that still wait for an answer. They outlive a reload, another space and
  * other messages, and every answer is collected first, so they cost one message to the agent.
  */
-export function useQuestions(turns: Turn[], send: (text: string, files: File[]) => Promise<void>) {
+export function useQuestions(
+  turns: Turn[],
+  send: (text: string, attachments: PromptAttachment[]) => Promise<void>,
+) {
   const at = turns.findLastIndex((t) => t.cards.some(isQuestions));
   const turn = turns[at];
   const newest = turns.at(-1);
@@ -97,10 +100,7 @@ export function useQuestions(turns: Turn[], send: (text: string, files: File[]) 
         return change({ answers, picked: [], fileNames: all.map((f) => f.name) });
       setSending(true);
       try {
-        await send(
-          card.questions.map((q, i) => `${q.text} ${words(answers[i]!)}`).join("\n"),
-          all.flatMap((f) => f.file ?? []),
-        );
+        await send(card.questions.map((q, i) => `${q.text} ${words(answers[i]!)}`).join("\n"), all);
         localStorage.removeItem(key(turn.id));
         heldFiles.delete(turn.id);
       } finally {

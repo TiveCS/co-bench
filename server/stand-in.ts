@@ -456,6 +456,7 @@ export const standIn = (pause = 700): Agent => ({
     skill,
     space,
     attachments,
+    about,
     choice,
     history,
     tools,
@@ -520,6 +521,16 @@ export const standIn = (pause = 700): Agent => ({
       for (const part of title.split(" and "))
         desk.start({ title: part, brief: `Find out about ${part}.`, skill: null });
       return write(`I am having ${title} looked up. Keep going meanwhile.`);
+    }
+    if (about.length && !question.startsWith("I'm stuck")) {
+      await step();
+      return write(
+        `You asked about ${about.length}:\n\n${about
+          .map(
+            (a) => `- ${a.text.replaceAll(/\s+/g, " ").slice(0, 160)}${a.image ? " [seen]" : ""}`,
+          )
+          .join("\n")}`,
+      );
     }
     if (
       /^(I'm stuck|This task is|I had no time|Help me with|Tell me more|How much time)/.test(

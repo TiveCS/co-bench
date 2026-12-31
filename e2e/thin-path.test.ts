@@ -1972,6 +1972,238 @@ test.concurrent.each([
   60_000,
 );
 
+test.concurrent.each([
+  [1280, 800],
+  [360, 780],
+])(
+  "anything Co-Bench shows can be asked about without a screenshot (%i wide)",
+  async (width, height) => {
+    const server = start(`about-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    const box = tab.getByRole("textbox", { name: /message/i });
+    const tags = tab.getByRole("list", { name: "Attachments" }).getByRole("listitem");
+    const library = tab.getByRole("dialog", { name: "Library" });
+    const tagged = async (...names: (string | RegExp)[]) => {
+      for (const name of names) await tags.filter({ hasText: name }).waitFor();
+      await tab.waitForFunction((n) => {
+        const list = document.querySelector('ul[aria-label="Attachments"]');
+        return (list?.children.length ?? 0) === n;
+      }, names.length);
+      // The panel that was open is gone, and the user can type.
+      await tab.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+      expect(await library.count()).toBe(0);
+    };
+
+    await ask(tab, "I can't draw hands");
+    await tab.getByRole("button", { name: "Library, 2" }).click();
+    await library.getByRole("button", { name: "Add", exact: true }).click();
+    const [chooser] = await Promise.all([
+      tab.waitForEvent("filechooser"),
+      library.getByRole("button", { name: "Choose files" }).click(),
+    ]);
+    await chooser.setFiles(join(import.meta.dir, "../test/fixtures/hands.pdf"));
+    await library.getByRole("button", { name: "Back to the library" }).click();
+
+    // 1. An opened source.
+    await library.getByRole("button", { name: /^hands/ }).click();
+    await shot("about-1-source");
+    await tab.getByRole("button", { name: "Ask about this" }).click();
+    await tagged(/^hands/);
+    // The same thing twice stays one tag. It also outlives a reload.
+    await tab.getByRole("button", { name: "Library, 3" }).click();
+    await library.getByRole("button", { name: /^hands/ }).click();
+    await tab.getByRole("button", { name: "Ask about this" }).click();
+    await tagged(/^hands/);
+
+    // 4. One page, from the text and from the large view.
+    await tab.getByRole("button", { name: "Library, 3" }).click();
+    await library.getByRole("button", { name: /^hands/ }).click();
+    await tab.getByRole("button", { name: "Read the text" }).click();
+    const second = tab.getByRole("region", { name: "Page 2" });
+    await second.getByRole("button", { name: "Ask about it" }).click();
+    await tagged(/^hands/, "Page 2, hands");
+    await tab.getByRole("button", { name: "Library, 3" }).click();
+    await library.getByRole("button", { name: /^hands/ }).click();
+    await tab.getByRole("button", { name: "View Page 1 of hands" }).last().click();
+    const viewer = tab.getByRole("dialog", { name: /Photo 1 of/ });
+    await viewer.getByRole("button", { name: "Ask about this" }).waitFor();
+    await shot("about-2-page");
+    await viewer.getByRole("button", { name: "Ask about this" }).click();
+    await tagged(/^hands/, "Page 2, hands", "Page 1, hands");
+
+    // 5. Highlighted text in a source.
+    await tab.getByRole("button", { name: "Library, 3" }).click();
+    await library.getByRole("button", { name: /^hands/ }).click();
+    await tab.getByRole("button", { name: "Read the text" }).click();
+    const passage = second.getByText("Knuckles sit on a curve");
+    await passage.scrollIntoViewIfNeeded();
+    await passage.selectText();
+    await tab.getByRole("toolbar", { name: "Highlighted text" }).waitFor();
+    await shot("about-3-highlight");
+    await tab
+      .getByRole("toolbar", { name: "Highlighted text" })
+      .getByRole("button", { name: "Ask about this" })
+      .click();
+    await tagged(/^hands/, "Page 2, hands", "Page 1, hands", /Knuckles sit on a curve/);
+    await tab.reload();
+    await tags.nth(3).waitFor();
+    await box.fill("Why a curve?");
+    await shot("about-4-tags");
+    await tab.keyboard.press("Enter");
+    await tab.getByText("You asked about 4:").waitFor();
+    await tab.getByText(/The source "hands".*Open it with read_source/).waitFor();
+    await tab.getByText(/Exactly page 2 of "hands".*\[seen\]/).waitFor();
+    await tab.getByText(/A passage from page 2 of "hands".*Knuckles/).waitFor();
+    expect(await tags.count()).toBe(0);
+    await shot("about-5-answer");
+    const sent = tab.getByRole("list", { name: "Asked about" });
+    await sent.getByRole("button", { name: "Page 2, hands" }).click();
+    await tab.getByRole("region", { name: "Page 2" }).waitFor();
+    await tab.keyboard.press("Escape");
+
+    // 3. A step, also with "I'm stuck here", and highlighted text in an answer.
+    await ask(tab, "Show me how to draw a hand");
+    const steps = tab.getByRole("region", { name: "Hand from boxes" });
+    await steps.getByRole("button", { name: "Ask about this" }).first().click();
+    await tagged(/^Step 1/);
+    await shot("about-6-step");
+    const said = tab.getByText("Draw each step before you open the next.");
+    await said.scrollIntoViewIfNeeded();
+    await said.selectText();
+    await tab
+      .getByRole("toolbar", { name: "Highlighted text" })
+      .getByRole("button", { name: "Ask about this" })
+      .click();
+    await tagged(/^Step 1/, /^A hand is one flat box/);
+    // Only the tags are enough. What waits in line can lose one.
+    await tab.getByRole("button", { name: /^Send/ }).click();
+    await tab.getByText("You asked about 2:").waitFor();
+    await tab.getByText(/A passage from this conversation/).waitFor();
+    await steps.getByRole("button", { name: "I'm stuck here" }).first().click();
+    await sent
+      .last()
+      .getByText(/^Step 1/)
+      .waitFor();
+
+    // 2. Several from the library.
+    await tab.getByRole("button", { name: "Library, 3" }).click();
+    await library.getByRole("button", { name: "Select to ask about" }).click();
+    await shot("about-7-start");
+    expect(await library.getByRole("button", { name: "Ask about these" }).isDisabled()).toBe(true);
+    await library.getByRole("checkbox", { name: "hands", exact: true }).click();
+    await library
+      .getByRole("button", { name: /^Hands/ })
+      .first()
+      .click();
+    // A press anywhere on the card ticks it.
+    await library.getByText("Hands built from boxes").last().click({ force: true });
+    await library.getByText("2 selected").waitFor();
+    await shot("about-7-select");
+    await library.getByRole("button", { name: "Ask about these" }).click();
+    await tagged(/^hands/, /boxes/);
+    for (const _ of [1, 2])
+      await tags
+        .first()
+        .getByRole("button", { name: /^Remove/ })
+        .click();
+
+    // 6. With @, which stays an @ when nothing is picked.
+    await box.pressSequentially("Mail a@b or ");
+    await tab.keyboard.press("@");
+    const picker = tab.getByRole("dialog", { name: "Sources" });
+    await picker.getByRole("option", { name: /^hands/ }).waitFor();
+    await shot("about-8-at");
+    await tab.keyboard.press("Escape");
+    await picker.waitFor({ state: "detached" });
+    await tab.waitForFunction(() => document.querySelector("textarea")?.value === "Mail a@b or @");
+    await tab.keyboard.press("Backspace");
+    await tab.keyboard.press("@");
+    await picker.getByRole("option", { name: /^hands/ }).click();
+    await tagged(/^hands/);
+    expect(await box.inputValue()).toBe("Mail a@b or ");
+
+    // A waiting question keeps its tags, and they can be taken off.
+    await box.fill("Why this one?");
+    await tab.route("**/ask", (route) => route.abort(), { times: 1 });
+    await tab.keyboard.press("Enter");
+    // A question that did not get through comes back with its tags.
+    await tab.waitForFunction(() => document.querySelector("textarea")?.value === "Why this one?");
+    await tagged(/^hands/);
+    expect(errors.filter((e) => !e.includes("ERR_FAILED"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "what a waiting question is about can be changed, and stays with a question that is asked again",
+  async () => {
+    const server = start("about-queue", 600);
+    const { tab, errors, shot } = await open(server.url, 360, 780);
+    await create(tab, "Drawing");
+    await ask(tab, "I can't draw hands");
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+    const tags = tab.getByRole("list", { name: "Attachments" }).getByRole("listitem");
+    const list = tab.getByRole("region", { name: "Waiting prompts" });
+    const pick = async (nth: number, tagged: number) => {
+      await tab.getByRole("button", { name: "Sources" }).click();
+      await tab.getByRole("dialog", { name: "Sources" }).getByRole("option").nth(nth).click();
+      await tags.nth(tagged - 1).waitFor();
+    };
+    await tab.getByRole("button", { name: "Stop generating" }).waitFor({ state: "detached" });
+    await ask(tab, `Help me with ${"hands and ".repeat(150)}feet`);
+    await pick(0, 1);
+    await pick(1, 2);
+    await tab.getByRole("button", { name: "Add to the queue" }).click();
+    await tab.getByRole("button", { name: "Stop generating" }).click();
+    await list.getByText("Paused, because you stopped the answer.").waitFor();
+    await shot("about-9-queue");
+    await list.getByRole("button", { name: /^Edit: / }).click();
+    await list
+      .getByRole("button", { name: /^Remove/ })
+      .first()
+      .click();
+    await tab.getByRole("textbox", { name: "Edit the waiting prompt" }).fill("The plan is used up");
+    await shot("about-10-edit");
+    await tab.getByRole("button", { name: "Save" }).click();
+    await list.getByText("The plan is used up").waitFor();
+    await list.getByRole("button", { name: "Continue" }).click();
+    await list.waitFor({ state: "detached" });
+    const sent = tab.getByRole("list", { name: "Asked about" });
+    await sent.waitFor();
+    expect(await sent.getByRole("listitem").count()).toBe(1);
+    await tab.getByRole("button", { name: "Ask again" }).click();
+    await sent.nth(1).waitFor();
+    expect(await sent.nth(1).innerText()).toBe(await sent.nth(0).innerText());
+
+    // Ten is the most, and the page says so.
+    await tab.evaluate(() => {
+      const id = localStorage.getItem("co-bench:space");
+      const ten = Array.from({ length: 10 }, (_, i) => ({
+        kind: "text",
+        title: `Line ${i}`,
+        sourceId: null,
+        picture: null,
+        text: `Line ${i}`,
+      }));
+      localStorage.setItem(`co-bench:about:${id}`, JSON.stringify(ten));
+    });
+    await tab.reload();
+    await tags.nth(9).waitFor();
+    await tab.getByRole("button", { name: "Sources" }).click();
+    await tab.getByRole("dialog", { name: "Sources" }).getByRole("option").first().click();
+    await tab.getByText("You can ask about 10 things at once").waitFor();
+    expect(await tags.count()).toBe(10);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
 test.concurrent(
   "an upload goes on in another space, and one that lost its connection can be tried again",
   async () => {

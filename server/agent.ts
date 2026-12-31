@@ -11,6 +11,7 @@ import type {
 } from "../shared/types.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
+import type { Image } from "./store.ts";
 import type { Skills } from "./skills.ts";
 import type { Upload } from "./uploads.ts";
 import type { WorkerDesk } from "./workers.ts";
@@ -22,6 +23,8 @@ export type Ask = {
   question: string;
   /** Each with the id it is kept under. */
   attachments: (Upload & { id: string })[];
+  /** What the user points at, in words, with the picture when it is one. */
+  about: Pointed[];
   /** The skill the user picked for this question. */
   skill: string | null;
   skills: Skills;
@@ -45,6 +48,8 @@ export type Ask = {
   onSession: (id: string | null) => void;
   onTold: (told: Told) => void;
 };
+
+export type Pointed = { title: string; text: string; image: Image | null };
 
 /** What changes while a space is used, one text for each part. */
 export type Told = Partial<Record<"today" | "user" | "roadmap" | "library" | "workers", string>>;

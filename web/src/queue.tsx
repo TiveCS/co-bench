@@ -8,6 +8,7 @@ import { FlipItem, FlipList } from "@/components/ui/flip-list";
 import { IconButton } from "@/components/ui/icon-button";
 import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
 import { api } from "./api.ts";
+import { subjectsOf, tagOf } from "./subjects.tsx";
 import { SkillIcon, skillTitle } from "./skills.tsx";
 
 const WHY: Record<Pause, string> = {
@@ -76,7 +77,7 @@ export function Queue({
 
 function Row({
   spaceId,
-  prompt: { question, attachments, skill },
+  prompt: { question, attachments, about, skill },
   onEdit,
   onCancel,
 }: {
@@ -85,8 +86,20 @@ function Row({
   onEdit: () => void;
   onCancel: () => void;
 }) {
-  const name = question || attachments[0]?.name || (skill ? skillTitle(skill) : "");
+  const name =
+    question ||
+    attachments[0]?.name ||
+    about.map((a) => a.title).join(", ") ||
+    (skill ? skillTitle(skill) : "");
   const files = attachments.filter((a) => !a.image);
+  const others = [
+    ...(files.length
+      ? files.map((a) => a.name)
+      : attachments.length > 3
+        ? [`${attachments.length} pictures`]
+        : []),
+    ...about.map((a) => `About ${a.title}`),
+  ];
   return (
     <div className="flex items-center gap-2 rounded-xl border border-line-2 bg-raised py-1.5 ps-3 pe-1.5">
       {skill && (
@@ -107,10 +120,8 @@ function Row({
         ))}
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 text-[15px] leading-5 break-words">{name}</span>
-        {question && !!(files.length || attachments.length - files.length > 3) && (
-          <span className="block truncate text-[13px] text-fg-2">
-            {files.length ? files.map((a) => a.name).join(", ") : `${attachments.length} pictures`}
-          </span>
+        {question && !!others.length && (
+          <span className="block truncate text-[13px] text-fg-2">{others.join(", ")}</span>
         )}
       </span>
       <IconButton label={`Edit: ${name.slice(0, 60)}`} onClick={onEdit}>
@@ -137,15 +148,16 @@ function Editor({
   const key = editKey(prompt.id);
   // What was typed outlives a reload.
   const [text, setText] = useState(() => localStorage.getItem(key) ?? prompt.question);
-  const [files, setFiles] = useState<PromptAttachment[]>(() =>
-    prompt.attachments.map((a) => ({
+  const [files, setFiles] = useState<PromptAttachment[]>(() => [
+    ...prompt.attachments.map((a) => ({
       id: a.id,
       name: a.name,
       size: a.size,
       type: a.image ? "image/webp" : "",
       preview: a.image ? api.file(spaceId, a.id) : undefined,
     })),
-  );
+    ...prompt.about.map((about) => tagOf(spaceId, about)),
+  ]);
   const [saving, setSaving] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => box.current?.focus(), []);
@@ -169,7 +181,13 @@ function Editor({
   const save = async (question: string, attachments: PromptAttachment[]) => {
     setSaving(true);
     try {
-      await api.editWaiting(spaceId, prompt.id, question, attachments);
+      await api.editWaiting(
+        spaceId,
+        prompt.id,
+        question,
+        attachments.filter((a) => !a.detail),
+        subjectsOf(attachments),
+      );
       close();
     } catch (e) {
       onError(e);

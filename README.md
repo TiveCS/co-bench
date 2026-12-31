@@ -72,6 +72,18 @@ has no text to search, but the agent can still look at its pages. A PDF with a p
 Folders can hold folders, one level deep. Type "Lessons/Hands" as the folder of a source to make one. "All spaces", in the
 three dots menu, shows what every space holds and searches all their libraries at once.
 
+## Asking about what you see
+
+You need no screenshot. "Ask about this" puts a tag in the prompt box, and then you write your question. It is on:
+
+- an opened source, and "Select to ask about" in the library takes several
+- a step of a tutorial
+- a picture or a PDF page
+- text you highlight, in a source or in the chat
+
+Typing `@` in the prompt box picks a source too. A question can have 10 tags. The agent gets the exact step, page, picture or
+passage. Of a whole source it gets the name, and opens the parts it needs. It cannot see a moment in a video.
+
 ## Reviews of your work
 
 Press "Review my work" on a roadmap task and add a photo, text or code. The review says what is good, what is missing and

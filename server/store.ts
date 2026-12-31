@@ -10,6 +10,7 @@ import type {
   Find,
   AnswerUsage,
   Choice,
+  Subject,
   ModelTotal,
   Pause,
   Queue,
@@ -62,7 +63,9 @@ export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labe
   fileHash?: string;
 };
 
-export type NewPrompt = Pick<Waiting, "question" | "skill" | "choice"> & { attachments: Upload[] };
+export type NewPrompt = Pick<Waiting, "question" | "about" | "skill" | "choice"> & {
+  attachments: Upload[];
+};
 
 type About = Pick<Source, "reason" | "labels" | "folder">;
 
@@ -94,10 +97,11 @@ const RECENT_WORKERS = 20;
 
 type TurnRow = Omit<
   Turn,
-  "steps" | "cards" | "sources" | "usage" | "planLimit" | "attachments" | "workers"
+  "steps" | "cards" | "sources" | "usage" | "planLimit" | "attachments" | "workers" | "about"
 > & {
   planLimit: string | null;
   workers: string;
+  about: string;
   steps: string;
   cards: string;
   sourceIds: string;
@@ -115,7 +119,7 @@ const DELETED_SPACES = "(SELECT id FROM spaces WHERE deletedAt IS NOT NULL)";
 const ALIVE = `((s.deletedAt IS NULL AND s.spaceId NOT IN ${DELETED_SPACES})
   OR s.id IN (SELECT sourceId FROM shared WHERE spaceId NOT IN ${DELETED_SPACES}))`;
 const TURN =
-  "id, spaceId, question, status, steps, answer, cards, sourceIds, error, planLimit, usage, workers, startedAt, finishedAt";
+  "id, spaceId, question, about, status, steps, answer, cards, sourceIds, error, planLimit, usage, workers, startedAt, finishedAt";
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
@@ -405,6 +409,14 @@ export class Store {
         BEGIN;
         ALTER TABLE spaces ADD COLUMN told TEXT NOT NULL DEFAULT '{}';
         PRAGMA user_version = 22;
+        COMMIT;
+      `);
+    }
+    if (version < 23) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE turns ADD COLUMN about TEXT NOT NULL DEFAULT '[]';
+        PRAGMA user_version = 23;
         COMMIT;
       `);
     }
@@ -1190,10 +1202,11 @@ export class Store {
         `SELECT ${TURN} FROM turns WHERE spaceId = ? AND status NOT IN ('waiting', 'canceled') ORDER BY rowid`,
       )
       .all(spaceId) as TurnRow[];
-    return rows.map(({ steps, cards, sourceIds, usage, planLimit, workers, ...row }) => ({
+    return rows.map(({ steps, cards, sourceIds, usage, planLimit, workers, about, ...row }) => ({
       ...row,
       planLimit: planLimit === null ? null : (JSON.parse(planLimit) as Turn["planLimit"]),
       workers: JSON.parse(workers) as Turn["workers"],
+      about: JSON.parse(about) as Subject[],
       attachments: this.#attachments(row.id),
       steps: JSON.parse(steps) as Step[],
       cards: JSON.parse(cards) as Card[],
@@ -1242,15 +1255,19 @@ export class Store {
   queue(spaceId: string): Queue {
     const rows = this.#db
       .query(
-        "SELECT id, question, skill, choice FROM turns WHERE spaceId = ? AND status = 'waiting' ORDER BY rowid",
+        "SELECT id, question, about, skill, choice FROM turns WHERE spaceId = ? AND status = 'waiting' ORDER BY rowid",
       )
-      .all(spaceId) as (Pick<Waiting, "id" | "question" | "skill"> & { choice: string })[];
+      .all(spaceId) as (Pick<Waiting, "id" | "question" | "skill"> & {
+      about: string;
+      choice: string;
+    })[];
     const { paused } = this.#db
       .query("SELECT queuePause AS paused FROM spaces WHERE id = ?")
       .get(spaceId) as { paused: Pause | null };
     return {
       waiting: rows.map((row) => ({
         ...row,
+        about: JSON.parse(row.about) as Subject[],
         choice: JSON.parse(row.choice) as Choice,
         attachments: this.#attachments(row.id),
       })),
@@ -1377,7 +1394,13 @@ export class Store {
   /** The turn that tells the user what these workers found. */
   addReport(spaceId: string, jobs: Worker[]): string {
     const choice = this.workerJob(jobs.at(-1)!.id).main;
-    const id = this.addWaiting(spaceId, { question: "", attachments: [], skill: null, choice });
+    const id = this.addWaiting(spaceId, {
+      question: "",
+      attachments: [],
+      about: [],
+      skill: null,
+      choice,
+    });
     this.#db
       .query("UPDATE turns SET workers = ? WHERE id = ?")
       .run(JSON.stringify(jobs.map((j) => ({ id: j.id, title: j.title }))), id);
@@ -1388,9 +1411,16 @@ export class Store {
     const id = randomUUID();
     this.#db
       .query(
-        "INSERT INTO turns (id, spaceId, question, status, skill, choice) VALUES (?, ?, ?, 'waiting', ?, ?)",
+        "INSERT INTO turns (id, spaceId, question, about, status, skill, choice) VALUES (?, ?, ?, ?, 'waiting', ?, ?)",
       )
-      .run(id, spaceId, asked.question, asked.skill, JSON.stringify(asked.choice));
+      .run(
+        id,
+        spaceId,
+        asked.question,
+        JSON.stringify(asked.about),
+        asked.skill,
+        JSON.stringify(asked.choice),
+      );
     for (const upload of asked.attachments) this.#saveAttachment(id, spaceId, upload);
     return id;
   }
@@ -1419,8 +1449,17 @@ export class Store {
   }
 
   /** `keep` names the files that stay. */
-  editWaiting(spaceId: string, id: string, question: string, keep: string[], more: Upload[]) {
-    this.#db.query("UPDATE turns SET question = ? WHERE id = ?").run(question, id);
+  editWaiting(
+    spaceId: string,
+    id: string,
+    question: string,
+    about: Subject[],
+    keep: string[],
+    more: Upload[],
+  ) {
+    this.#db
+      .query("UPDATE turns SET question = ?, about = ? WHERE id = ?")
+      .run(question, JSON.stringify(about), id);
     this.#dropAttachments(id, spaceId, keep);
     for (const upload of more) this.#saveAttachment(id, spaceId, upload);
   }
@@ -1437,7 +1476,7 @@ export class Store {
 
   /** It moves behind every earlier turn, so the conversation reads in the order it happened. */
   startWaiting(spaceId: string, id: string): { turn: Turn; skill: string | null; choice: Choice } {
-    const { question, attachments, skill, choice } = this.queue(spaceId).waiting.find(
+    const { question, attachments, about, skill, choice } = this.queue(spaceId).waiting.find(
       (w) => w.id === id,
     )!;
     const { workers } = this.#db.query("SELECT workers FROM turns WHERE id = ?").get(id) as {
@@ -1454,6 +1493,7 @@ export class Store {
       spaceId,
       question,
       attachments,
+      about,
       status: "running",
       steps: [],
       answer: "",

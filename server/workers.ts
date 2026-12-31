@@ -121,6 +121,7 @@ export class Workers {
         space: this.#store.space(spaceId) as Space,
         question: brief,
         attachments: [],
+        about: [],
         skill: skill && this.#skills.enabled().includes(skill) ? skill : null,
         skills: this.#skills,
         choice,
