@@ -21,7 +21,7 @@ import { Combobox } from "@/components/ui/combobox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { HighlightMatch } from "@/components/ui/highlight-match";
 import { IconButton } from "@/components/ui/icon-button";
-import { Lightbox, LightboxTrigger } from "@/components/ui/lightbox";
+import { LightboxTrigger } from "@/components/ui/lightbox";
 import {
   MorphDialog,
   MorphDialogContent,
@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/morph-dialog";
 import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { folderName, isInFolder, tidyFolder, topFolder } from "../../shared/folders.ts";
 import { splitPages } from "../../shared/pdf-pages.ts";
 import { type Adding, AddSources } from "./adding.tsx";
 import { api } from "./api.ts";
@@ -41,6 +42,7 @@ import { Inbox } from "./inbox.tsx";
 import { hasLabels, LabelFilter } from "./label-filter.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Masonry } from "./masonry.tsx";
+import { PictureCarousel, PictureViewer, type Shown } from "./pictures.tsx";
 
 const KINDS = {
   page: { Icon: ArticleIcon, name: "Web page", open: "Open page", read: "Read saved copy" },
@@ -97,13 +99,14 @@ export function SourceCard({
 }: {
   source: Source;
   onRead: (source: Source) => void;
-  /** Puts it in this library, or takes it out again. */
-  onShelve: (source: Source, on: boolean) => void;
+  /** Puts it in this library, or takes it out again. Left out where no library is open. */
+  onShelve?: (source: Source, on: boolean) => void;
   /** The control that moves it to another folder, where moving makes sense. */
   mover?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const link = opens(source);
+  const pictures = picturesOf(source);
   const image = source.hasImage && (
     <MorphDialogImage aspect="8 / 5">
       <img
@@ -127,7 +130,15 @@ export function SourceCard({
         </span>
       </MorphDialogTrigger>
       <MorphDialogContent width={520}>
-        {image}
+        {!!pictures.length && (
+          <MorphDialogImage aspect="8 / 5">
+            <PictureCarousel
+              label={`Pictures of ${source.title}`}
+              pictures={pictures}
+              cover={source.hasImage && !source.pages ? "object-cover" : undefined}
+            />
+          </MorphDialogImage>
+        )}
         <div className="flex flex-col gap-3 p-4">
           <div>
             <MorphDialogTitle className="text-[22px] leading-7 font-medium">
@@ -142,7 +153,6 @@ export function SourceCard({
             {!source.hasCopy && NO_COPY[source.kind] && (
               <Callout tone="note">{NO_COPY[source.kind]}</Callout>
             )}
-            {!!source.pictures.length && <Pictures source={source} />}
             <div className="flex flex-wrap gap-2">
               {link && (
                 <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
@@ -160,7 +170,7 @@ export function SourceCard({
                   {KINDS[source.kind].read}
                 </Button>
               )}
-              {
+              {onShelve && (
                 <Button
                   variant={source.here ? "ghost" : "secondary"}
                   leadingIcon={source.here && !source.from && <TrashIcon size={16} />}
@@ -175,7 +185,7 @@ export function SourceCard({
                       ? "Take out of this library"
                       : "Delete"}
                 </Button>
-              }
+              )}
             </div>
             {source.here && mover}
           </MorphDialogFade>
@@ -185,29 +195,23 @@ export function SourceCard({
   );
 }
 
-/** What is inside a saved page. Each opens large. */
-function Pictures({ source }: { source: Source }) {
-  return (
-    <Lightbox
-      images={source.pictures.map(({ caption, width, height }, i) => ({
-        src: api.picture(source.spaceId, source.id, i + 1),
-        alt: caption || `Picture ${i + 1}`,
-        width,
-        height,
-      }))}
-    >
-      <div className="grid w-full grid-cols-4 gap-2">
-        {source.pictures.map((_, i) => (
-          <LightboxTrigger
-            key={i}
-            index={i}
-            className="aspect-square overflow-hidden rounded-lg bg-white"
-            imgClassName="size-full object-contain"
-          />
-        ))}
-      </div>
-    </Lightbox>
-  );
+/** Everything there is to see of a source: its cover and the pictures inside, or the pages of a PDF. */
+function picturesOf(source: Source): Shown[] {
+  if (source.pages)
+    return Array.from({ length: source.pages }, (_, i) => ({
+      src: api.picture(source.spaceId, source.id, i + 1),
+      alt: `Page ${i + 1} of ${source.title}`,
+    }));
+  return [
+    ...(source.hasImage ? [{ src: api.image(source), alt: source.title }] : []),
+    ...source.pictures.map(({ caption, width, height }, i) => ({
+      src: api.picture(source.spaceId, source.id, i + 1),
+      alt: caption || `Picture ${i + 1}`,
+      caption,
+      width,
+      height,
+    })),
+  ];
 }
 
 function FolderCard({
@@ -304,28 +308,35 @@ export function Library({
 
   const [opened, setOpened] = useState<string | null>(null);
   const [bin, setBin] = useState(false);
-  const folders = [...Map.groupBy(sources, (s) => s.folder)].flatMap(([name, inside]) =>
-    name === null ? [] : { id: name, inside },
-  );
-  // The agent can empty the open folder at any time.
-  const folder = folders.find((f) => f.id === opened);
+  const names = [...new Set(sources.flatMap((s) => s.folder ?? []))];
+  // The agent can empty the open folder at any time. Then the one around it opens, if that is still there.
+  const folder = opened
+    ? [opened, topFolder(opened)].find((f) => names.some((name) => isInFolder(name, f)))
+    : undefined;
+  const inside = folder ? sources.filter((s) => isInFolder(s.folder, folder)) : sources;
+  /** The folders to open from here, each with everything in it. */
+  const folders = [
+    ...Map.groupBy(
+      inside.filter((s) => s.folder !== null && s.folder !== folder),
+      (s) => (folder ? s.folder! : topFolder(s.folder!)),
+    ),
+  ].map(([id, held]) => ({ id, inside: held }));
   const [picked, setPicked] = useState<string[]>([]);
   // A search always looks through every folder.
   const searching = !!wanted && !!hits;
-  const scope = searching
-    ? hits
-    : (folder?.inside ?? sources).map((source) => ({ source, excerpt: "" }));
+  const scope = searching ? hits : inside.map((source) => ({ source, excerpt: "" }));
   // A label can disappear when the agent changes it.
   const labels = picked.filter((l) =>
     [...sources, ...scope.map((hit) => hit.source)].some((s) => s.labels.includes(l)),
   );
-  // Without a search or a label, sources in folders stay in their folders.
+  // Without a search or a label, sources in other folders stay in their folders.
   const browsing = !searching && !labels.length;
   const shown = scope
     .filter(({ source }) =>
-      browsing && !folder ? source.folder === null : hasLabels(source, labels),
+      browsing ? source.folder === (folder ?? null) : hasLabels(source, labels),
     )
     .map((hit) => ({ id: hit.source.id, ...hit }));
+  const places = [...new Set(names.flatMap((name) => [topFolder(name), name]))].toSorted();
   const results = (found: typeof shown) => (
     <Masonry items={found} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
       {({ source, excerpt }) => (
@@ -335,21 +346,32 @@ export function Library({
             onRead={onRead}
             onShelve={onShelve}
             mover={
-              <Combobox
-                label="Folder"
-                noun="folders"
-                placeholder="Pick or name a folder"
-                className="w-full"
-                options={folders.map((f) => ({ value: f.id, label: f.id }))}
-                value={source.folder}
-                onValueChange={(to) => onMove(source, to)}
-                onCreate={(name) => ({
-                  value: name.slice(0, 30),
-                  label: name.slice(0, 30),
-                })}
-              />
+              <>
+                <Combobox
+                  label="Folder"
+                  noun="folders"
+                  placeholder="Pick or name a folder"
+                  className="w-full"
+                  options={places.map((name) => ({ value: name, label: name }))}
+                  value={source.folder}
+                  onValueChange={(to) => onMove(source, to)}
+                  onCreate={(written) => {
+                    const name = tidyFolder(written) ?? written;
+                    return { value: name, label: name };
+                  }}
+                />
+                <p className="-mt-2 text-[14px] text-fg-2">
+                  For a folder inside another, type “Lessons/Hands”.
+                </p>
+              </>
             }
           />
+          {!browsing && source.folder && (
+            <p className="flex items-center gap-1.5 px-3 text-[14px] leading-5 text-fg-2">
+              <FolderIcon size={16} className="shrink-0" aria-hidden />
+              <span className="min-w-0 truncate">{source.folder}</span>
+            </p>
+          )}
           {excerpt && (
             <p className="px-3 pb-2 text-[14px] leading-5 text-fg-2">
               <HighlightMatch text={excerpt} query={wanted} />
@@ -413,16 +435,27 @@ export function Library({
               )}
               {!searching && folder && (
                 <div className="flex items-center gap-1">
-                  <IconButton label="All folders" onClick={() => setOpened(null)}>
+                  <IconButton
+                    label={
+                      folder === topFolder(folder) ? "All folders" : `Back to ${topFolder(folder)}`
+                    }
+                    onClick={() =>
+                      setOpened(folder === topFolder(folder) ? null : topFolder(folder))
+                    }
+                  >
                     <ArrowLeftIcon size={18} />
                   </IconButton>
-                  <h3 className="text-[17px] font-medium">{folder.id}</h3>
+                  <h3 className="text-[17px] font-medium">{folder}</h3>
                 </div>
               )}
-              {browsing && !folder && !!folders.length && (
+              {browsing && !!folders.length && (
                 <Masonry items={folders} height={(f) => (f.inside.some((s) => s.hasImage) ? 3 : 1)}>
                   {(f) => (
-                    <FolderCard name={f.id} sources={f.inside} onOpen={() => setOpened(f.id)} />
+                    <FolderCard
+                      name={folderName(f.id)}
+                      sources={f.inside}
+                      onOpen={() => setOpened(f.id)}
+                    />
                   )}
                 </Masonry>
               )}
@@ -526,7 +559,7 @@ export function SavedCopy({ source, onClose }: { source: Source | null; onClose:
 }
 
 /** The words of one page, with the page itself a tap away. */
-function PdfPage({ source, page, text }: { source: Source; page: number; text: string }) {
+function PdfPage({ page, text }: { page: number; text: string }) {
   const [seen, setSeen] = useState(false);
   return (
     <section
@@ -540,10 +573,10 @@ function PdfPage({ source, page, text }: { source: Source; page: number; text: s
         </Button>
       </div>
       {seen && (
-        <img
-          src={api.picture(source.spaceId, source.id, page)}
-          alt={`Page ${page} of ${source.title}`}
-          className="min-h-40 w-full rounded-lg border border-line-2 bg-white"
+        <LightboxTrigger
+          index={page - 1}
+          className="min-h-40 w-full border border-line-2 bg-white"
+          imgClassName="h-auto"
         />
       )}
       <p className="text-[16px] leading-7 whitespace-pre-line">
@@ -568,16 +601,24 @@ function SavedText({ source }: { source: Source }) {
   }, [source]);
   if (failed) return <Callout tone="danger">The saved copy could not be opened.</Callout>;
   if (saved === null) return null;
+  const inside = picturesOf(source).slice(source.hasImage && !source.pages ? 1 : 0);
   const pages = source.kind === "pdf" && typeof saved === "string" ? splitPages(saved) : [];
   return (
     <div className="pb-8">
+      {inside.length > 1 && (
+        <div className="mb-6 aspect-[8/5] overflow-hidden rounded-xl border border-line-2">
+          <PictureCarousel label={`Pictures of ${source.title}`} pictures={inside} />
+        </div>
+      )}
       {typeof saved === "string" && pages.length ? (
-        pages.map(({ page, text }) => (
-          <PdfPage key={page} source={source} page={page} text={text} />
-        ))
+        <PictureViewer pictures={inside}>
+          {pages.map(({ page, text }) => (
+            <PdfPage key={page} page={page} text={text} />
+          ))}
+        </PictureViewer>
       ) : typeof saved === "string" ? (
-        <Markdown
-          plain
+        <PageText
+          pictures={inside}
           // The text names its pictures by number. They come from the library, also when the page is gone.
           text={saved.replaceAll(
             /\]\(picture:(\d+)\)/g,
@@ -588,5 +629,35 @@ function SavedText({ source }: { source: Source }) {
         <CardView id={source.cardId!} card={saved} spaceId={source.spaceId} />
       )}
     </div>
+  );
+}
+
+/** The text of a saved page. A tap on a picture in it opens that one large. */
+function PageText({ text, pictures }: { text: string; pictures: Shown[] }) {
+  const [at, setAt] = useState(0);
+  const [open, setOpen] = useState(false);
+  return (
+    <PictureViewer
+      pictures={pictures}
+      index={at}
+      onIndexChange={setAt}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <div
+        role="presentation"
+        className={pictures.length ? "[&_img]:cursor-zoom-in" : undefined}
+        // Only a shortcut. The same pictures are buttons where the source opens.
+        onClick={({ target }) => {
+          if (!(target instanceof HTMLImageElement)) return;
+          const found = pictures.findIndex((p) => p.src === target.getAttribute("src"));
+          if (found < 0) return;
+          setAt(found);
+          setOpen(true);
+        }}
+      >
+        <Markdown plain text={text} />
+      </div>
+    </PictureViewer>
   );
 }

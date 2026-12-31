@@ -15,6 +15,7 @@ import type {
   SearchHit,
   Source,
   Space,
+  SpaceSummary,
   SpaceView,
   Step,
   Turn,
@@ -42,6 +43,7 @@ import { readUpload, type Upload } from "./uploads.ts";
 import type { NewPicture } from "./reader.ts";
 import type { Job } from "./workers.ts";
 import { excerpt, normalize, rank } from "./search.ts";
+import { tidyFolder, topFolder } from "../shared/folders.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
 /** A file as the user or the web gave it, with its name. */
@@ -519,6 +521,43 @@ export class Store {
     this.#db.query("UPDATE spaces SET purpose = ? WHERE id = ?").run(purpose, id);
   }
 
+  /** Every space at a glance, the one used last first. */
+  overview(): SpaceSummary[] {
+    const active = this.#db.query(
+      `SELECT MAX(startedAt) AS usedAt, COALESCE(MAX(status = 'running'), 0) AS answering
+       FROM turns WHERE spaceId = ?`,
+    );
+    return this.spaces()
+      .map((space) => {
+        const sources = this.sources(space.id);
+        const { usedAt, answering } = active.get(space.id) as {
+          usedAt: string | null;
+          answering: number;
+        };
+        const folders = Map.groupBy(
+          sources.filter((s) => s.folder !== null),
+          (s) => topFolder(s.folder!),
+        );
+        return {
+          space,
+          sources: sources.length,
+          folders: [...folders]
+            .map(([name, inside]) => ({ name, sources: inside.length }))
+            .toSorted((a, b) => b.sources - a.sources),
+          covers: sources
+            .filter((s) => s.hasImage)
+            .slice(0, 4)
+            .map(({ id, spaceId }) => ({ id, spaceId })),
+          inbox: this.inbox(space.id).length,
+          roadmap: this.roadmap(space.id),
+          usedAt,
+          answering: !!answering,
+          workers: this.workers(space.id).filter((w) => w.status === "running").length,
+        };
+      })
+      .toSorted((a, b) => (b.usedAt ?? "").localeCompare(a.usedAt ?? ""));
+  }
+
   view(space: Space): SpaceView {
     return {
       space,
@@ -908,12 +947,23 @@ export class Store {
 
   /** "hands" goes into an existing "Hands", so letter case never makes a second folder. */
   #folderName(spaceId: string, wanted: string | null): string | null {
-    const name = wanted?.trim();
+    const name = wanted && tidyFolder(wanted);
     if (!name) return null;
-    const known = this.#db
-      .query("SELECT folder FROM shelves WHERE spaceId = ? AND folder = ? COLLATE NOCASE LIMIT 1")
-      .get(spaceId, name) as { folder: string } | null;
-    return known?.folder ?? name;
+    const folders = this.#db
+      .query("SELECT DISTINCT folder FROM shelves WHERE spaceId = ? AND folder IS NOT NULL")
+      .all(spaceId) as { folder: string }[];
+    const known = new Map(
+      folders.flatMap(({ folder }) =>
+        [topFolder(folder), folder].map((f) => [f.toLowerCase(), f] as const),
+      ),
+    );
+    const top = topFolder(name);
+    return (
+      // A folder from before folders could hold folders can have a slash in its own name.
+      known.get(wanted.trim().toLowerCase()) ??
+      known.get(name.toLowerCase()) ??
+      (known.get(top.toLowerCase()) ?? top) + name.slice(top.length)
+    );
   }
 
   /** Changes a note or a kept card everywhere it is shown. Only its folder belongs to this space alone. */
@@ -1017,17 +1067,19 @@ export class Store {
     return bytes ? { bytes, type: about.type } : null;
   }
 
-  /** Matches in this library first, then what only other spaces have. */
-  search(spaceId: string, query: string, limit = 10): SearchHit[] {
+  /** Matches in this library first, then what only other spaces have. With no space, it looks through all of them. */
+  search(spaceId: string | null, query: string, limit = 10): SearchHit[] {
     const rows = this.#db
       .query(`SELECT ${SOURCE}, s.body FROM ${SOURCES} WHERE ${ALIVE}`)
-      .all({ $space: spaceId }) as (SourceRow & { body: string })[];
+      .all({ $space: spaceId ?? "" }) as (SourceRow & { body: string })[];
     const docs = rows.map(({ body: text, ...row }) => {
       const source = toSource(row as SourceRow);
       return {
         source,
         text,
-        heading: normalize([source.title, source.reason, ...source.labels].join(" ")),
+        heading: normalize(
+          [source.title, source.reason, ...source.labels, source.folder ?? ""].join(" "),
+        ),
         body: normalize(text),
       };
     });

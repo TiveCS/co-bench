@@ -6,7 +6,7 @@ import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { useReducedMotion } from "motion/react";
@@ -32,9 +32,8 @@ import {
 } from "../../shared/types.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../../shared/space-purpose.ts";
 import { Button } from "@/components/ui/button";
-import { Callout } from "@/components/ui/callout";
 import { IconButton } from "@/components/ui/icon-button";
-import { Popconfirm } from "@/components/ui/popconfirm";
+import { Callout } from "@/components/ui/callout";
 import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
@@ -44,8 +43,9 @@ import { api } from "./api.ts";
 import { Arrive } from "./arrive.tsx";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
-import { Cards } from "./cards.tsx";
-import { PurposeChoice, PurposeList } from "./space-purpose.tsx";
+import { Cards, type OpenSource } from "./cards.tsx";
+import { SpaceMenu } from "./space-menu.tsx";
+import { PurposeList } from "./space-purpose.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
 import { useDraft } from "./draft.ts";
 import { Questions, useQuestions } from "./questions.tsx";
@@ -57,6 +57,7 @@ import { tasksOf } from "../../shared/roadmap.ts";
 import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
 import { reviewsByTask } from "./review.tsx";
 import { StuckQuestion } from "./stuck.tsx";
+import { AllSpaces } from "./all-spaces.tsx";
 import { STEP } from "./steps.ts";
 import { WorkerDock, WorkerReport, WorkersPanel } from "./workers.tsx";
 import { type Adding, useAdding } from "./adding.tsx";
@@ -98,6 +99,10 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
   /** The name so far of the space being made, or null when none is. */
   const [naming, setNaming] = useState<string | null>(null);
 
+  const [overview, setOverview] = useState(false);
+  /** Whether the next space to open shows its library at once. */
+  const [openLibrary, setOpenLibrary] = useState(false);
+
   const checkLogin = useCallback(() => {
     api.login().then(setLogin, (e) => setLogin({ ok: false, reason: message(e) }));
   }, []);
@@ -124,6 +129,13 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
     localStorage.setItem(LAST_SPACE, id);
     setCurrent(id);
   };
+  /** From the page with all spaces, which can know a space that this tab has not loaded yet. */
+  const visit = async (picked: Space, withLibrary = false) => {
+    if (!spaces?.some((s) => s.id === picked.id)) setSpaces(await api.spaces());
+    select(picked.id);
+    setOpenLibrary(withLibrary);
+    setOverview(false);
+  };
   const create = async (name: string, purpose: SpacePurpose) => {
     setError(null);
     try {
@@ -141,6 +153,7 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       setSpaces(await api.spaces());
       select(space.id);
       setNaming(null);
+      setOverview(false);
     } catch (e) {
       setError(message(e));
     }
@@ -153,6 +166,7 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       setSpaces(await api.spaces());
       select(space.id);
       setNaming(null);
+      setOverview(false);
     } catch (e) {
       setError(message(e));
     }
@@ -180,6 +194,15 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
     />
   );
   if (!spaces) return <div className="mx-auto max-w-[680px] p-4">{notices}</div>;
+  if (space && naming === null && overview)
+    return (
+      <AllSpaces
+        onOpen={(picked) => void visit(picked)}
+        onLibrary={(picked) => void visit(picked, true)}
+        onCreate={() => setNaming("")}
+        onBack={() => setOverview(false)}
+      />
+    );
   if (!space || naming !== null)
     return (
       <div className="flex h-dvh flex-col bg-page">
@@ -213,7 +236,15 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
         if (!added.already && !added.missing)
           toast.add({ title: "Saved", description: added.source.title });
       }}
-      onSelect={select}
+      onSelect={(id) => {
+        setOpenLibrary(false);
+        select(id);
+      }}
+      onOverview={() => {
+        setOpenLibrary(false);
+        setOverview(true);
+      }}
+      startInLibrary={openLibrary}
       onCreate={(name) => setNaming(name.trim())}
       onDelete={() => remove(space)}
       onSignOut={onSignOut}
@@ -379,6 +410,8 @@ function SpaceScreen({
   onLink,
   onSelect,
   onCreate,
+  onOverview,
+  startInLibrary,
   onDelete,
   onSignOut,
 }: {
@@ -397,6 +430,8 @@ function SpaceScreen({
   onLink: (link: string) => Promise<void>;
   onSelect: (id: string) => void;
   onCreate: (name: string) => void;
+  onOverview: () => void;
+  startInLibrary: boolean;
   onDelete: () => Promise<void>;
   /** Only when Co-Bench has a password. */
   onSignOut?: () => void;
@@ -408,7 +443,7 @@ function SpaceScreen({
   const [picked, setPicked] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
   const [managing, setManaging] = useState(false);
-  const [library, setLibrary] = useState<LibraryView | null>(null);
+  const [library, setLibrary] = useState<LibraryView | null>(startInLibrary ? "library" : null);
   const [planning, setPlanning] = useState(false);
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
@@ -712,6 +747,13 @@ function SpaceScreen({
     onDismiss: (w: Worker) => change(api.worker(space.id, w.id, "dismiss")),
     onReport: setReport,
   };
+  const openSource: OpenSource = (id) => {
+    const source = view?.sources.find((s) => s.id === id);
+    if (source?.hasCopy) return () => setReading(source);
+    const link = source && opens(source);
+    return link ? () => window.open(link, "_blank", "noopener") : undefined;
+  };
+
   const prompt = (
     <div className="flex w-full flex-col gap-3">
       {problem}
@@ -799,7 +841,7 @@ function SpaceScreen({
           leadingIcon={<LightningIcon size={16} />}
           onClick={() => setPalette(true)}
         >
-          Skills
+          <span className="max-sm:sr-only">Skills</span>
         </Button>
         <Button
           variant="ghost"
@@ -808,7 +850,7 @@ function SpaceScreen({
           leadingIcon={<UsersThreeIcon size={16} />}
           onClick={() => setManagingWorkers(true)}
         >
-          Workers
+          <span className="max-sm:sr-only">Workers</span>
         </Button>
       </ModelChoice>
       <SkillPalette
@@ -838,53 +880,28 @@ function SpaceScreen({
   return (
     <div className="flex h-dvh flex-col bg-page text-fg">
       <header className="flex items-center justify-between gap-3 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-1">
-          <div className="w-44 min-w-0 lg:w-64">
-            <WorkspaceSwitcher
-              compact
-              shortcut={false}
-              aria-label="Space"
-              workspaces={spaces}
-              value={space.id}
-              onValueChange={onSelect}
-              onCreate={onCreate}
-            />
-          </div>
-          <PurposeChoice
-            value={purpose}
-            onPick={(next) => {
-              const move = async () => {
-                await api.setPurpose(space.id, next);
-                toast.add({
-                  title: `This space is now for: ${PURPOSE_TEXT[next].name}`,
-                  description: "It counts from your next question.",
-                });
-              };
-              change(move());
-            }}
-          />
-          <Popconfirm
-            title={`Delete ${space.name}?`}
-            description={`Its chat, library and roadmap go too. You can restore it for ${KEEP_DELETED_DAYS} days.`}
-            confirmLabel="Delete"
-            tone="danger"
-            align="start"
-            onConfirm={onDelete}
-            errorMessage={message}
+        <div className="flex min-w-0 max-w-72 flex-1 items-center gap-1">
+          <IconButton
+            label="All spaces"
+            tooltipSide="bottom"
+            className="max-sm:hidden"
+            onClick={onOverview}
           >
-            <Button
-              variant="ghost"
-              className="text-fg-2 max-sm:hidden"
-              leadingIcon={<TrashIcon size={16} />}
-            >
-              Delete space
-            </Button>
-          </Popconfirm>
-        </div>
-        <div className="flex shrink-0 gap-2">
-          <IconButton label="About you" tooltipSide="bottom" onClick={() => setProfile(true)}>
-            <UserCircleIcon size={18} />
+            <SquaresFourIcon size={18} />
           </IconButton>
+          <WorkspaceSwitcher
+            compact
+            shortcut={false}
+            aria-label="Space"
+            // A phone needs the room for the name itself.
+            className="max-sm:[&>span:first-child]:hidden"
+            workspaces={spaces}
+            value={space.id}
+            onValueChange={onSelect}
+            onCreate={onCreate}
+          />
+        </div>
+        <div className="flex shrink-0 gap-1 sm:gap-2">
           {view?.roadmap && (
             <Button
               variant="ghost"
@@ -904,7 +921,8 @@ function SpaceScreen({
                 "Usage",
                 ...(account.limits ?? []).map((l) => `${l.label} ${l.usedPercent}%`),
               ].join(", ")}
-              leadingIcon={<GaugeIcon size={16} />}
+              className="max-sm:px-1"
+              leadingIcon={account.limits?.length ? undefined : <GaugeIcon size={16} />}
               onClick={() => {
                 onUsageChange();
                 setUsage(true);
@@ -923,6 +941,24 @@ function SpaceScreen({
               {view?.sources.length ?? 0}
             </span>
           </Button>
+          <SpaceMenu
+            space={space}
+            purpose={purpose}
+            onPurpose={(next) => {
+              const move = async () => {
+                await api.setPurpose(space.id, next);
+                toast.add({
+                  title: `This space is now for: ${PURPOSE_TEXT[next].name}`,
+                  description: "It counts from your next question.",
+                });
+              };
+              change(move());
+            }}
+            onProfile={() => setProfile(true)}
+            onOverview={onOverview}
+            onDelete={onDelete}
+            describe={message}
+          />
         </div>
       </header>
       {!view && <div className="mx-auto w-full max-w-[680px] p-4">{problem}</div>}
@@ -995,6 +1031,7 @@ function SpaceScreen({
                     onInbox={() => setLibrary("inbox")}
                     tick={tickReviewed}
                     onAsk={(question) => void ask(question)}
+                    openSource={openSource}
                     onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
                   />
                   {i === turns.length - 1 && questions && (
@@ -1110,6 +1147,7 @@ function Reply({
   tick,
   onRetry,
   onAsk,
+  openSource,
 }: {
   turn: Turn;
   /** It came in while the page was open. */
@@ -1125,6 +1163,7 @@ function Reply({
   tick: (card: CardOf<"review">) => React.ReactNode;
   onRetry?: () => void;
   onAsk: (question: string) => void;
+  openSource: OpenSource;
 }) {
   const cards = (
     <Cards
@@ -1134,6 +1173,7 @@ function Reply({
       kept={kept}
       roadmap={roadmap}
       tick={tick}
+      openSource={openSource}
       onKeep={turn.status === "running" ? undefined : onKeep}
     />
   );

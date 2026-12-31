@@ -51,10 +51,15 @@ async function open(url: URL, width: number, height: number) {
   const shot = async (name: string) => {
     await tab.waitForTimeout(500);
     // Only the parts inside the page scroll, never the page itself.
-    const { over, below } = await tab.evaluate(() => ({
+    const { over, below, sideways } = await tab.evaluate(() => ({
       over: document.documentElement.scrollWidth - innerWidth,
       below: document.documentElement.scrollHeight - innerHeight,
+      // The conversation scrolls by itself, so something too wide in it never shows in the page's own width.
+      sideways: [...document.querySelectorAll("main, [data-conversation]")].map(
+        (e) => e.scrollWidth - e.clientWidth,
+      ),
     }));
+    expect(Math.max(0, ...sideways)).toBe(0);
     expect(over).toBeLessThanOrEqual(0);
     expect(below).toBeLessThanOrEqual(0);
     if (shots) await tab.screenshot({ path: join(shots, `${name}-${width}.png`) });
@@ -65,6 +70,17 @@ async function open(url: URL, width: number, height: number) {
 const ask = async (tab: Page, text: string) => {
   await tab.getByRole("textbox").fill(text);
   await tab.keyboard.press("Enter");
+};
+
+const fromMenu = async (tab: Page, name: string) => {
+  await tab.getByRole("button", { name: "More", exact: true }).click();
+  await tab.getByRole("menuitem", { name }).click();
+};
+
+const isFor = async (tab: Page, purpose: string) => {
+  await tab.getByRole("button", { name: "More", exact: true }).click();
+  await tab.getByRole("menuitem", { name: `Purpose: ${purpose}` }).waitFor();
+  await tab.keyboard.press("Escape");
 };
 
 const create = async (tab: Page, name: string, purpose = "Learn") => {
@@ -127,9 +143,9 @@ test.concurrent.each([
     await tab.getByRole("button", { name: /^Hands\s*2$/ }).click();
     // A page keeps its own pictures. Each opens large, and Escape steps back one level at a time.
     await tab.getByRole("button", { name: /^漫画の手の描き方/ }).click();
-    await tab.getByRole("button", { name: /指/ }).waitFor();
+    await tab.getByRole("button", { name: "Page 3 of 3" }).click();
     await shot("7-page-pictures");
-    await tab.getByRole("button", { name: /指/ }).click();
+    await tab.getByRole("button", { name: "View 指" }).click();
     const large = tab.getByRole("button", { name: "Zoom in" });
     await large.waitFor();
     await shot("7-picture-large");
@@ -235,7 +251,7 @@ test.concurrent.each([
       localStorage.setItem("co-bench:space", spaces.find((s) => s.name === "Drawing")!.id);
     });
     await tab.reload();
-    await tab.getByRole("button", { name: "About you" }).click();
+    await fromMenu(tab, "About you");
     await panel.getByText("Backend developer").waitFor();
     expect(await panel.getByText("Beginner").count()).toBe(0);
     await panel.getByText("Backend developer").hover();
@@ -627,7 +643,7 @@ test.concurrent.each([
       .waitFor();
     await roadmap.getByText("0 of 2 done").waitFor();
     await shot("41-interview-done");
-    await tab.getByRole("button", { name: "About you", exact: true }).click();
+    await fromMenu(tab, "About you");
     const about = tab.getByRole("dialog", { name: "About you" });
     await about.getByText("Only Drawing knows").waitFor();
     await about.getByText("Draw my own anime character").waitFor();
@@ -663,7 +679,7 @@ test.concurrent.each([
     await level.waitFor();
     await skip.click();
     await roadmap.getByText("0 of 2 done").waitFor();
-    await tab.getByRole("button", { name: "About you", exact: true }).click();
+    await fromMenu(tab, "About you");
     await about.getByText("Nothing here yet").waitFor();
     expect(errors).toEqual([]);
     await tab.close();
@@ -916,7 +932,7 @@ test("a deleted space can come back, and its name is free for a fresh start", as
   await ask(tab, "I can't draw hands");
   await tab.getByRole("button", { name: "Library, 2" }).waitFor();
   const remove = async () => {
-    await tab.getByRole("button", { name: "Delete space" }).click();
+    await fromMenu(tab, "Delete space");
     const sure = tab.getByRole("alertdialog", { name: "Delete Drawing?" });
     await sure.waitFor();
     await shot("91-delete-space");
@@ -1070,7 +1086,7 @@ test.concurrent(
   async () => {
     const { tab, server } = await withQuestions("tabs");
     const other = await open(server.url, 1280, 800);
-    await other.tab.getByRole("button", { name: "Delete space" }).click();
+    await fromMenu(other.tab, "Delete space");
     await other.tab.getByRole("button", { name: "Delete", exact: true }).click();
     await other.tab.getByRole("button", { name: "Restore Drawing" }).waitFor();
     await tab.getByRole("button", { name: "Ask something else" }).click();
@@ -1292,19 +1308,18 @@ test.concurrent(
   async () => {
     const server = start("purpose-change");
     const { tab, errors, shot } = await open(server.url, 1280, 800);
-    const purpose = tab.getByRole("combobox", { name: "Purpose" });
     await create(tab, "Laptop", "Decide");
     await tab.getByRole("heading", { name: "What are you choosing?" }).waitFor();
-    await purpose.click();
+    await fromMenu(tab, "Purpose: Decide");
     await shot("97-purpose-change");
-    await tab.getByRole("option", { name: /^Research/ }).click();
+    await tab.getByRole("menuitemradio", { name: /^Research/ }).click();
     await tab.getByText("This space is now for: Research").waitFor();
     await tab.getByRole("heading", { name: "What do you want to find out?" }).waitFor();
     await ask(tab, "Make this a Build space");
     await tab.getByText("From now on we work toward something finished.").waitFor();
-    await purpose.getByText("Build").waitFor();
+    await isFor(tab, "Build");
     await tab.reload();
-    await purpose.getByText("Build").waitFor();
+    await isFor(tab, "Build");
 
     // A name typed in the switcher still asks what the space is for. Cancel goes back.
     await tab.getByRole("combobox", { name: "Space" }).click();
@@ -1316,7 +1331,7 @@ test.concurrent(
     // A name that exists opens that space, which keeps its own purpose.
     await create(tab, "laptop", "Learn");
     await tab.getByText("You already have Laptop").waitFor();
-    await purpose.getByText("Build").waitFor();
+    await isFor(tab, "Build");
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -1357,7 +1372,7 @@ test.concurrent.each([
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "How will you teach me?");
     await tab.getByText("By rules for drawing.").waitFor();
-    await tab.getByRole("button", { name: "About you" }).click();
+    await fromMenu(tab, "About you");
     const panel = tab.getByRole("dialog");
     await panel.getByRole("heading", { name: /How Drawing is taught here/ }).waitFor();
     await panel.getByText("Ready made").waitFor();
@@ -1448,11 +1463,13 @@ test.concurrent(
     await password.waitFor();
     await password.fill("a-long-password-1");
     await signIn.click();
+    // The password box counts as a text box too, until it is gone.
+    await password.waitFor({ state: "detached" });
     await tab.getByRole("textbox").waitFor();
     expect(await tab.getByRole("textbox").inputValue()).toBe("half a question");
     expect(cookies).toHaveLength(1);
 
-    await tab.getByRole("button", { name: "About you" }).click();
+    await fromMenu(tab, "About you");
     await shot("lock-3-sign-out");
     await tab.getByRole("button", { name: "Sign out on this device" }).click();
     await password.waitFor();
@@ -1873,9 +1890,11 @@ test.concurrent.each([
     const second = tab.getByRole("region", { name: "Page 2" });
     await second.getByText("Knuckles sit on a curve").waitFor();
     await second.getByRole("button", { name: "See the page" }).click();
-    const picture = second.getByRole("img", { name: "Page 2 of hands" });
+    const picture = second.getByRole("button", { name: "View Page 2 of hands" });
     await tab.waitForFunction(() =>
-      [...document.images].some((i) => i.alt === "Page 2 of hands" && i.naturalWidth > 500),
+      [...document.querySelectorAll<HTMLImageElement>('[aria-label="Page 2"] img')].some(
+        (i) => i.naturalWidth > 500,
+      ),
     );
     await picture.scrollIntoViewIfNeeded();
     await shot("add-5-read");
@@ -2011,6 +2030,231 @@ test.concurrent.each([
     await tab.reload();
     await ask(tab, "Look into eyes");
     await tab.getByText("because workers are off").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    void server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([320, 360])(
+  "a narrow phone never moves sideways, with everything in the bars (%i wide)",
+  async (width) => {
+    const server = start(`narrow-${width}`, 60, true);
+    const { tab, errors, shot } = await open(server.url, width, 740);
+    await create(tab, "Drawing manga characters from my own stories");
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    await skip.click();
+    await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
+    await skip.click();
+    await tab.getByRole("button", { name: "Use this roadmap" }).click();
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await tab.getByRole("combobox", { name: "Model" }).click();
+    await tab.getByRole("option", { name: /Opus/ }).click();
+    await tab.getByRole("combobox", { name: "Effort" }).click();
+    await tab.getByRole("option", { name: "Extra high effort" }).click();
+    await ask(tab, `Look at https://example.com/${"a-very-long-address-".repeat(8)}`);
+    await tab.getByText(/Opus 5\.6, xhigh effort/).waitFor();
+    await shot("narrow-1-chat");
+    // Every control is still inside the screen.
+    for (const name of ["More", "Skills", "Workers"]) {
+      const box = (await tab.getByRole("button", { name, exact: true }).boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    await tab.getByRole("button", { name: "More", exact: true }).click();
+    await tab.getByRole("menuitem", { name: "Delete space" }).waitFor();
+    await shot("narrow-2-menu");
+    await tab.getByRole("menuitem", { name: /^Purpose/ }).click();
+    await tab.getByRole("menuitemradio", { name: /^Research/ }).waitFor();
+    await shot("narrow-3-purpose");
+    await tab.keyboard.press("Escape");
+    await tab.keyboard.press("Escape");
+    await fromMenu(tab, "Delete space");
+    await tab.getByRole("alertdialog").waitFor();
+    await shot("narrow-4-delete");
+    await tab.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(errors).toEqual([]);
+    await tab.close();
+    void server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "all spaces show what they hold, and folders can hold folders (%i wide)",
+  async (width, height) => {
+    const server = start(`overview-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    const openAll = () =>
+      width > 640
+        ? tab.getByRole("button", { name: "All spaces" }).click()
+        : fromMenu(tab, "All spaces");
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "I can't draw hands");
+    await tab.getByRole("button", { name: "Library, 2" }).click();
+    await tab.getByRole("button", { name: /^Hands\s*2$/ }).click();
+    await tab.getByRole("button", { name: /^Hands built from boxes/ }).click();
+    await tab.getByRole("combobox", { name: "Folder" }).fill("hands/Boxes");
+    await tab.getByRole("option", { name: /Create/ }).click();
+    await shot("all-1-move");
+    // The open folder now shows the inner one, and going back leads up one level at a time.
+    await tab.getByRole("button", { name: /^Boxes\s*1$/ }).click();
+    await tab.getByRole("heading", { name: "Hands / Boxes" }).waitFor();
+    await tab.getByRole("button", { name: /^Hands built from boxes/ }).waitFor();
+    await tab.getByRole("button", { name: "Back to Hands" }).click();
+    await tab.getByRole("button", { name: /^漫画の手の描き方/ }).waitFor();
+    await shot("all-2-inner");
+    await tab.getByRole("button", { name: "All folders" }).click();
+    await tab.getByRole("button", { name: /^Hands\s*2$/ }).waitFor();
+    // A label and a search also find what is in an inner folder, and say where it is.
+    const found = tab.getByRole("button", { name: /^Hands built from boxes/ });
+    await tab.getByRole("button", { name: /^Beginner/ }).click();
+    await found.waitFor();
+    await tab.getByText("Hands / Boxes").waitFor();
+    await shot("all-2-label");
+    await tab.getByRole("button", { name: /^Beginner/ }).click();
+    await found.waitFor({ state: "detached" });
+    await tab.getByLabel("Search the library").fill("Hands Boxes");
+    await found.waitFor();
+    await tab.getByText("Hands / Boxes").waitFor();
+    // The first Escape empties the search, and the second closes the library.
+    await tab.keyboard.press("Escape");
+    await found.waitFor({ state: "detached" });
+    await tab.keyboard.press("Escape");
+
+    await openAll();
+    await tab.getByText("1 space, 2 sources").waitFor();
+    await tab.getByRole("button", { name: "New space" }).click();
+    await tab.getByRole("button", { name: "Cancel" }).click();
+    await tab.getByText("1 space, 2 sources").waitFor();
+    await tab.getByRole("button", { name: "New space" }).click();
+    await create(tab, "The bones and muscles of the whole human body", "Research");
+    await tab.getByRole("heading", { name: "What do you want to find out?" }).waitFor();
+
+    await openAll();
+    await tab.getByText("2 spaces, 2 sources").waitFor();
+    await tab.getByText("Not used yet").waitFor();
+    await shot("all-3-spaces");
+    await tab.getByLabel("Search every library").fill("thumb starts low");
+    await tab.getByRole("button", { name: /^Hands built from boxes/ }).click();
+    await tab.getByRole("button", { name: "Read transcript" }).waitFor();
+    expect(await tab.getByRole("button", { name: "Add to this library" }).count()).toBe(0);
+    await tab.getByRole("button", { name: "Read transcript" }).click();
+    await tab.getByRole("dialog").getByText("The thumb starts low").waitFor();
+    await tab.keyboard.press("Escape");
+    await shot("all-4-search");
+    await tab.getByLabel("Search every library").fill("zebra");
+    await tab.getByText("Nothing saved about “zebra”").waitFor();
+    await tab.getByLabel("Search every library").fill("");
+
+    // The button opens that space with its library, once.
+    await tab.getByRole("button", { name: "Library of Drawing, 2" }).click();
+    await tab.getByRole("dialog", { name: "Library" }).waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.getByRole("dialog", { name: "Library" }).waitFor({ state: "detached" });
+    await openAll();
+    await tab.getByRole("button", { name: "Back", exact: true }).click();
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+    expect(await tab.getByRole("dialog").count()).toBe(0);
+    await openAll();
+    await tab.getByRole("button", { name: /^The bones/ }).click();
+    await tab.getByRole("button", { name: "Library, 0" }).waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    void server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "pictures can be swiped through and opened large wherever they are (%i wide)",
+  async (width, height) => {
+    const server = start(`pictures-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    const large = tab.getByRole("button", { name: "Zoom in" });
+    const isLarge = async () => {
+      await large.waitFor();
+      // The picture first flies to the middle, and takes no keys until it is there.
+      await tab.waitForTimeout(600);
+    };
+    const close = async () => {
+      await tab.keyboard.press("Escape");
+      await large.waitFor({ state: "detached" });
+    };
+    const inView = (name: string) =>
+      tab.waitForFunction(
+        (label) =>
+          [...document.querySelectorAll(`[aria-label="${label}"]`)].some((el) => {
+            const at = el.getBoundingClientRect();
+            const box = el.closest("section")!.getBoundingClientRect();
+            return at.width > 0 && Math.abs(at.left - box.left) < 2;
+          }),
+        name,
+      );
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "I can't draw hands");
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+
+    // In a source: the cover first, then every picture inside.
+    await tab.getByRole("button", { name: /^漫画の手の描き方/ }).click();
+    const carousel = tab.getByRole("region", { name: "Pictures of 漫画の手の描き方" });
+    await inView("View 漫画の手の描き方");
+    await shot("pic-1-source");
+    await carousel.getByRole("group", { name: /slides$/ }).focus();
+    await tab.keyboard.press("ArrowRight");
+    await inView("View 手のひら");
+    await tab.waitForTimeout(700);
+    // Every picture is as wide as the box, and the one asked for is the one in it.
+    const [box, picture] = await Promise.all([
+      carousel.boundingBox(),
+      carousel.getByRole("button", { name: "View 手のひら" }).boundingBox(),
+    ]);
+    expect(Math.abs(picture!.width - box!.width)).toBeLessThan(2);
+    expect(Math.abs(picture!.x - box!.x)).toBeLessThan(2);
+    await shot("pic-2-next");
+    await carousel.getByRole("button", { name: "View 手のひら" }).click();
+    await isLarge();
+    // Going on in the large view takes the carousel along.
+    await tab.keyboard.press("ArrowRight");
+    await tab.getByText("Photo 3 of 3: 指").waitFor({ state: "attached" });
+    // Fast presses all count.
+    for (const key of ["ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight"])
+      await tab.keyboard.press(key);
+    await tab.waitForTimeout(900);
+    await tab.getByText("Photo 3 of 3: 指").waitFor({ state: "attached" });
+    await shot("pic-3-large");
+    await close();
+    await inView("View 指");
+
+    // In the saved page, a tap on a picture in the text.
+    await tab.getByRole("button", { name: "Read saved copy" }).click();
+    const copy = tab.getByRole("dialog", { name: "漫画の手の描き方" });
+    await copy.getByRole("img", { name: "指" }).last().click();
+    await tab.getByText(/^Photo 2 of 2/).waitFor({ state: "attached" });
+    await close();
+    await shot("pic-4-copy");
+    await tab.keyboard.press("Escape");
+    await copy.waitFor({ state: "detached" });
+
+    // In the steps of an answer, with the way to the source.
+    await ask(tab, "Show me the steps from my source");
+    await tab.getByRole("button", { name: "View Copy picture 1" }).click();
+    await isLarge();
+    await tab.keyboard.press("ArrowRight");
+    await tab.getByText(/^Photo 2 of 2/).waitFor({ state: "attached" });
+    await close();
+    await shot("pic-5-steps");
+    await tab.getByRole("button", { name: "Open the source" }).first().click();
+    await copy.waitFor();
+    await tab.keyboard.press("Escape");
     expect(errors).toEqual([]);
     await tab.close();
     void server.stop(true);

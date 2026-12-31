@@ -1,5 +1,6 @@
 import { BookOpenIcon } from "@phosphor-icons/react/dist/csr/BookOpen";
 import { BookmarkSimpleIcon } from "@phosphor-icons/react/dist/csr/BookmarkSimple";
+import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { BrowserIcon } from "@phosphor-icons/react/dist/csr/Browser";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { CodeIcon } from "@phosphor-icons/react/dist/csr/Code";
@@ -22,12 +23,16 @@ import { Arrive } from "./arrive.tsx";
 import { Button } from "@/components/ui/button";
 import { type SortableColumn, SortableTable } from "@/components/ui/sortable-table";
 import { Stepper, StepperStep } from "@/components/ui/stepper";
+import { LightboxTrigger } from "@/components/ui/lightbox";
 import { api } from "./api.ts";
+import { PictureViewer } from "./pictures.tsx";
 import { depths } from "./depths.ts";
 import { Markdown } from "./markdown.tsx";
 import { ResultBadge, ReviewPoints } from "./review.tsx";
 
 type Ask = ((question: string) => void) | undefined;
+/** Gives the way to open a source, or nothing when it is not in this library anymore. */
+export type OpenSource = (id: string) => (() => void) | undefined;
 
 export function Cards({
   turn,
@@ -37,6 +42,7 @@ export function Cards({
   onKeep,
   roadmap,
   tick,
+  openSource,
 }: {
   turn: Turn;
   /** The cards came in while the page was open. */
@@ -49,6 +55,7 @@ export function Cards({
   roadmap: React.ReactNode;
   /** What a review offers to do with its task. */
   tick: (card: CardOf<"review">) => React.ReactNode;
+  openSource: OpenSource;
 }) {
   return turn.cards.map((card, i) => {
     const id = `${turn.id}:${i}`;
@@ -86,7 +93,14 @@ export function Cards({
     );
     return (
       <Arrive key={id} fresh={fresh}>
-        <CardView id={id} card={card} spaceId={turn.spaceId} onAsk={onAsk} action={keep} />
+        <CardView
+          id={id}
+          card={card}
+          spaceId={turn.spaceId}
+          onAsk={onAsk}
+          action={keep}
+          openSource={openSource}
+        />
       </Arrive>
     );
   });
@@ -99,16 +113,27 @@ export function CardView({
   spaceId,
   onAsk,
   action,
+  openSource,
 }: {
   id: string;
   card: KeptCard;
   spaceId: string;
   onAsk?: Ask;
+  openSource?: OpenSource;
   action?: React.ReactNode;
 }) {
   switch (card.kind) {
     case "steps":
-      return <Steps id={id} card={card} spaceId={spaceId} onAsk={onAsk} action={action} />;
+      return (
+        <Steps
+          id={id}
+          card={card}
+          spaceId={spaceId}
+          onAsk={onAsk}
+          action={action}
+          openSource={openSource}
+        />
+      );
     case "map":
       return <PartsMap card={card} spaceId={spaceId} onAsk={onAsk} action={action} />;
     case "comparison":
@@ -143,25 +168,25 @@ function Panel({
 }
 
 /** A picture drawn by the agent runs as an image, so nothing inside it can act on the page. */
-function Picture({
-  drawing,
-  sourceId,
-  number,
-  spaceId,
-  className,
-}: {
-  drawing?: string;
-  sourceId?: string;
-  number?: number;
-  spaceId: string;
-  className: string;
-}) {
-  const [broken, setBroken] = useState(false);
-  const src = drawing
+const pictureOf = (
+  spaceId: string,
+  { drawing, sourceId, picture }: { drawing?: string; sourceId?: string; picture?: number },
+) =>
+  drawing
     ? `data:image/svg+xml,${encodeURIComponent(drawing)}`
-    : sourceId && api.picture(spaceId, sourceId, number);
-  if (!src || broken) return null;
-  return <img src={src} alt="" onError={() => setBroken(true)} className={className} />;
+    : sourceId && api.picture(spaceId, sourceId, picture);
+
+function Cover({ sourceId, spaceId }: { sourceId?: string; spaceId: string }) {
+  const [broken, setBroken] = useState(false);
+  if (!sourceId || broken) return null;
+  return (
+    <img
+      src={api.picture(spaceId, sourceId)}
+      alt=""
+      onError={() => setBroken(true)}
+      className="h-[68px] w-full object-cover"
+    />
+  );
 }
 
 function Steps({
@@ -170,12 +195,14 @@ function Steps({
   spaceId,
   onAsk,
   action,
+  openSource,
 }: {
   id: string;
   card: CardOf<"steps">;
   spaceId: string;
   onAsk: Ask;
   action: React.ReactNode;
+  openSource?: OpenSource;
 }) {
   const key = `co-bench:step:${id}`;
   const [at, setAt] = useState(() => Number(localStorage.getItem(key)) || 0);
@@ -184,6 +211,13 @@ function Steps({
     setAt(step);
   };
   const last = card.steps.length - 1;
+  const [broken, setBroken] = useState<ReadonlySet<number>>(new Set());
+  const pictures = card.steps.flatMap((step, i) => {
+    const src = pictureOf(spaceId, step);
+    return src && !broken.has(i) ? { i, src, alt: step.title, caption: step.title } : [];
+  });
+  /** Where each step's picture is among all of them. */
+  const shown = new Map(pictures.map(({ i }, place) => [i, place]));
   return (
     <Panel title={card.title} action={action}>
       {card.purpose && (
@@ -201,46 +235,57 @@ function Steps({
           )}
         </KeyValueList>
       )}
-      <Stepper
-        orientation="vertical"
-        linear={false}
-        value={at}
-        onValueChange={go}
-        aria-label={card.title}
-      >
-        {card.steps.map((step, i) => (
-          <StepperStep
-            key={i}
-            title={<span className="text-[16px] whitespace-normal">{step.title}</span>}
-          >
-            <div className="flex flex-col gap-3 pb-3">
-              <Picture
-                drawing={step.drawing}
-                sourceId={step.sourceId}
-                number={step.picture}
-                spaceId={spaceId}
-                className="h-52 w-full rounded-xl bg-white object-contain p-2"
-              />
-              <Markdown text={step.text} />
-              <div className="flex flex-wrap gap-2">
-                <Button variant="primary" onClick={() => go(i + 1)}>
-                  {i === last ? "Done" : "Done, next"}
-                </Button>
-                {onAsk && (
-                  <Button
-                    variant="ghost"
-                    onClick={() =>
-                      onAsk(`I'm stuck on step ${i + 1} of "${card.title}": ${step.title}.`)
-                    }
-                  >
-                    I'm stuck here
-                  </Button>
-                )}
-              </div>
-            </div>
-          </StepperStep>
-        ))}
-      </Stepper>
+      <PictureViewer pictures={pictures}>
+        <Stepper
+          orientation="vertical"
+          linear={false}
+          value={at}
+          onValueChange={go}
+          aria-label={card.title}
+        >
+          {card.steps.map((step, i) => {
+            const source = step.sourceId && openSource?.(step.sourceId);
+            return (
+              <StepperStep
+                key={i}
+                title={<span className="text-[16px] whitespace-normal">{step.title}</span>}
+              >
+                <div className="flex flex-col gap-3 pb-3">
+                  {shown.has(i) && (
+                    <LightboxTrigger
+                      index={shown.get(i)!}
+                      className="h-52 w-full rounded-xl bg-white p-2"
+                      imgClassName="object-contain"
+                      onErrorCapture={() => setBroken((before) => new Set(before).add(i))}
+                    />
+                  )}
+                  <Markdown text={step.text} />
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="primary" onClick={() => go(i + 1)}>
+                      {i === last ? "Done" : "Done, next"}
+                    </Button>
+                    {source && (
+                      <Button leadingIcon={<BooksIcon size={16} />} onClick={source}>
+                        Open the source
+                      </Button>
+                    )}
+                    {onAsk && (
+                      <Button
+                        variant="ghost"
+                        onClick={() =>
+                          onAsk(`I'm stuck on step ${i + 1} of "${card.title}": ${step.title}.`)
+                        }
+                      >
+                        I'm stuck here
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </StepperStep>
+            );
+          })}
+        </Stepper>
+      </PictureViewer>
       {at > last && (
         <output className="text-[16px]">
           All {card.steps.length} done. Open any step to see it again.
@@ -285,11 +330,7 @@ function PartBox({ data: { part, spaceId, picked, down, onPick } }: { data: Part
         onClick={onPick}
         className={`nodrag nopan pointer-events-auto w-[138px] cursor-pointer overflow-hidden rounded-xl border bg-raised text-left text-fg outline-none transition-colors hover:bg-hover focus-visible:border-fg ${picked ? "border-fg" : "border-line-2"}`}
       >
-        <Picture
-          sourceId={part.sourceId}
-          spaceId={spaceId}
-          className="h-[68px] w-full object-cover"
-        />
+        <Cover sourceId={part.sourceId} spaceId={spaceId} />
         <span className="block px-2.5 py-2">
           {Icon && !part.sourceId && <Icon size={20} className="mb-1.5" aria-hidden />}
           <span className="block truncate text-[15px] leading-5 font-medium">{part.name}</span>

@@ -1,6 +1,5 @@
 import { PURPOSE_TEXT, SPACE_PURPOSES, type SpacePurpose } from "../../shared/space-purpose.ts";
 import { RadioCard, RadioCardGroup } from "@/components/ui/radio-card";
-import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
 
 const known = (value: string | null) => SPACE_PURPOSES.find((p) => p === value);
 
@@ -34,38 +33,5 @@ export function PurposeList({
         />
       ))}
     </RadioCardGroup>
-  );
-}
-
-/** Shows what the open space is for, and changes it. */
-export function PurposeChoice({
-  value,
-  onPick,
-}: {
-  value: SpacePurpose;
-  onPick: (purpose: SpacePurpose) => void;
-}) {
-  return (
-    <Select
-      items={SPACE_PURPOSES.map((p) => ({ value: p, label: PURPOSE_TEXT[p].name }))}
-      value={value}
-      onValueChange={(next) => {
-        const purpose = known(next);
-        if (purpose && purpose !== value) onPick(purpose);
-      }}
-    >
-      <SelectTrigger
-        size="sm"
-        aria-label="Purpose"
-        className="h-9 w-auto! flex-none! text-[13px] max-md:hidden"
-      />
-      <SelectPopup alignItemWithTrigger={false} className="min-w-72">
-        {SPACE_PURPOSES.map((p) => (
-          <SelectItem key={p} value={p} description={PURPOSE_TEXT[p].what}>
-            {PURPOSE_TEXT[p].name}
-          </SelectItem>
-        ))}
-      </SelectPopup>
-    </Select>
   );
 }

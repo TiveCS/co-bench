@@ -1,3 +1,4 @@
+import { isInFolder, tidyFolder, topFolder } from "../shared/folders.ts";
 import { type Card, type CardOf, problem } from "../shared/cards.ts";
 import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
@@ -89,7 +90,10 @@ export class LibraryTools {
   list(folder?: string, start = 0): string {
     const all = this.#store
       .sources(this.#spaceId)
-      .filter((s) => folder === undefined || s.folder?.toLowerCase() === folder.toLowerCase());
+      .filter(
+        (s) =>
+          folder === undefined || isInFolder(s.folder?.toLowerCase() ?? null, this.#folder(folder)),
+      );
     const end = start + LIST_PAGE;
     return JSON.stringify({
       total: all.length,
@@ -98,7 +102,7 @@ export class LibraryTools {
         title: s.title,
         kind: s.kind,
         labels: s.labels,
-        ...(folder === undefined && { folder: s.folder }),
+        folder: s.folder,
       })),
       ...(end < all.length && { more: `Continue with start=${end}.` }),
     });
@@ -405,6 +409,36 @@ export class LibraryTools {
     return this.outline();
   }
 
+  /** The folder that is meant, in lower case. An old one can have a slash in its own name. */
+  #folder(written: string): string {
+    const name = written.trim().toLowerCase();
+    return this.#store.sources(this.#spaceId).some((s) => s.folder?.toLowerCase() === name)
+      ? name
+      : (tidyFolder(name) ?? "");
+  }
+
+  /** What is in an inner folder keeps it, unless the new place is an inner folder itself. */
+  moveFolders(moves: { from: string; to: string }[]): string {
+    for (const { from, to } of moves) {
+      const start = this.#folder(from);
+      const goal = tidyFolder(to);
+      const inside = this.#store
+        .sources(this.#spaceId)
+        .filter((s) => isInFolder(s.folder?.toLowerCase() ?? null, start));
+      if (!goal || !inside.length) throw new Error(`There is no folder "${from}".`);
+      this.#onStep({ kind: "organize", detail: goal });
+      for (const [folder, held] of Map.groupBy(inside, (s) => s.folder!)) {
+        const keepsInner = goal === topFolder(goal) && start === topFolder(start);
+        this.#store.moveSources(
+          this.#spaceId,
+          held.map((s) => s.id),
+          keepsInner ? goal + folder.slice(start.length) : goal,
+        );
+      }
+    }
+    return this.outline();
+  }
+
   /** A source keeps one name in every space that uses it. */
   rename(names: { id: string; title: string }[]): string {
     for (const { id } of names) this.#requireHere(id);
@@ -431,6 +465,10 @@ export class LibraryTools {
     const folders = Map.groupBy(sources, (s) => s.folder);
     const loose = folders.get(null) ?? [];
     folders.delete(null);
+    const tops = Map.groupBy(
+      [...folders].flatMap(([, inside]) => inside),
+      (s) => topFolder(s.folder!),
+    );
     const waiting = this.#store.inbox(this.#spaceId).length;
     const labels = [
       ...Map.groupBy(
@@ -443,7 +481,14 @@ export class LibraryTools {
         ? [`- Labels: ${labels.map(([name, all]) => `${name} ${all.length}`).join(", ")}`]
         : []),
       ...(waiting ? [`- Waiting in the inbox: ${waiting}`] : []),
-      ...[...folders].map(([name, inside]) => `- ${name}: ${inside.length}`),
+      ...[...tops].flatMap(([top, inside]) => {
+        const inner = [...folders].filter(([name]) => name !== top && isInFolder(name, top));
+        const direct = folders.get(top)?.length ?? 0;
+        return [
+          `- ${top}: ${inside.length}${inner.length ? `, ${direct} of them not in an inner folder` : ""}`,
+          ...inner.map(([name, all]) => `  - ${name}: ${all.length}`),
+        ];
+      }),
       ...loose.map((s) => `- Not in a folder: "${s.title}", id ${s.id}`),
     ].join("\n");
   }
