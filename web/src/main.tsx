@@ -6,7 +6,6 @@ import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { useReducedMotion } from "motion/react";
@@ -33,8 +32,6 @@ import {
 import { PURPOSE_TEXT, type SpacePurpose } from "../../shared/space-purpose.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
-import { IconButton } from "@/components/ui/icon-button";
-import { Popconfirm } from "@/components/ui/popconfirm";
 import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
@@ -45,7 +42,8 @@ import { Arrive } from "./arrive.tsx";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
 import { Cards } from "./cards.tsx";
-import { PurposeChoice, PurposeList } from "./space-purpose.tsx";
+import { SpaceMenu } from "./space-menu.tsx";
+import { PurposeList } from "./space-purpose.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
 import { useDraft } from "./draft.ts";
 import { Questions, useQuestions } from "./questions.tsx";
@@ -799,7 +797,7 @@ function SpaceScreen({
           leadingIcon={<LightningIcon size={16} />}
           onClick={() => setPalette(true)}
         >
-          Skills
+          <span className="max-sm:sr-only">Skills</span>
         </Button>
         <Button
           variant="ghost"
@@ -808,7 +806,7 @@ function SpaceScreen({
           leadingIcon={<UsersThreeIcon size={16} />}
           onClick={() => setManagingWorkers(true)}
         >
-          Workers
+          <span className="max-sm:sr-only">Workers</span>
         </Button>
       </ModelChoice>
       <SkillPalette
@@ -838,53 +836,20 @@ function SpaceScreen({
   return (
     <div className="flex h-dvh flex-col bg-page text-fg">
       <header className="flex items-center justify-between gap-3 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-1">
-          <div className="w-44 min-w-0 lg:w-64">
-            <WorkspaceSwitcher
-              compact
-              shortcut={false}
-              aria-label="Space"
-              workspaces={spaces}
-              value={space.id}
-              onValueChange={onSelect}
-              onCreate={onCreate}
-            />
-          </div>
-          <PurposeChoice
-            value={purpose}
-            onPick={(next) => {
-              const move = async () => {
-                await api.setPurpose(space.id, next);
-                toast.add({
-                  title: `This space is now for: ${PURPOSE_TEXT[next].name}`,
-                  description: "It counts from your next question.",
-                });
-              };
-              change(move());
-            }}
+        <div className="min-w-0 max-w-64 flex-1">
+          <WorkspaceSwitcher
+            compact
+            shortcut={false}
+            aria-label="Space"
+            // A phone needs the room for the name itself.
+            className="max-sm:[&>span:first-child]:hidden"
+            workspaces={spaces}
+            value={space.id}
+            onValueChange={onSelect}
+            onCreate={onCreate}
           />
-          <Popconfirm
-            title={`Delete ${space.name}?`}
-            description={`Its chat, library and roadmap go too. You can restore it for ${KEEP_DELETED_DAYS} days.`}
-            confirmLabel="Delete"
-            tone="danger"
-            align="start"
-            onConfirm={onDelete}
-            errorMessage={message}
-          >
-            <Button
-              variant="ghost"
-              className="text-fg-2 max-sm:hidden"
-              leadingIcon={<TrashIcon size={16} />}
-            >
-              Delete space
-            </Button>
-          </Popconfirm>
         </div>
-        <div className="flex shrink-0 gap-2">
-          <IconButton label="About you" tooltipSide="bottom" onClick={() => setProfile(true)}>
-            <UserCircleIcon size={18} />
-          </IconButton>
+        <div className="flex shrink-0 gap-1 sm:gap-2">
           {view?.roadmap && (
             <Button
               variant="ghost"
@@ -904,7 +869,8 @@ function SpaceScreen({
                 "Usage",
                 ...(account.limits ?? []).map((l) => `${l.label} ${l.usedPercent}%`),
               ].join(", ")}
-              leadingIcon={<GaugeIcon size={16} />}
+              className="max-sm:px-1"
+              leadingIcon={account.limits?.length ? undefined : <GaugeIcon size={16} />}
               onClick={() => {
                 onUsageChange();
                 setUsage(true);
@@ -923,6 +889,23 @@ function SpaceScreen({
               {view?.sources.length ?? 0}
             </span>
           </Button>
+          <SpaceMenu
+            space={space}
+            purpose={purpose}
+            onPurpose={(next) => {
+              const move = async () => {
+                await api.setPurpose(space.id, next);
+                toast.add({
+                  title: `This space is now for: ${PURPOSE_TEXT[next].name}`,
+                  description: "It counts from your next question.",
+                });
+              };
+              change(move());
+            }}
+            onProfile={() => setProfile(true)}
+            onDelete={onDelete}
+            describe={message}
+          />
         </div>
       </header>
       {!view && <div className="mx-auto w-full max-w-[680px] p-4">{problem}</div>}

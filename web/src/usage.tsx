@@ -10,6 +10,7 @@ import type {
 import { Callout } from "@/components/ui/callout";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { ProgressRing } from "@/components/ui/progress-ring";
 import { UsageMeter } from "@/components/ui/usage-meter";
 import { api } from "./api.ts";
 import { cn } from "@/lib/cn";
@@ -37,6 +38,23 @@ const CLOSE = 80;
 const heat = (percent: number) =>
   percent >= CLOSE ? "text-danger" : percent >= NEAR ? "text-warning" : undefined;
 
+/** Fills up as the plan is used: green, orange from 60%, red from 80%. The button around it says the numbers. */
+function UsedRing({ percent, size }: { percent: number; size: "sm" | "md" }) {
+  const color = percent >= NEAR ? "var(--warning)" : "var(--success)";
+  return (
+    <ProgressRing
+      aria-hidden
+      value={percent}
+      size={size}
+      // Buttons shrink every icon in them, and this drawing is the size of its ring.
+      className="[&>svg]:size-full!"
+      // Without this, a full ring turns green with a tick, as if using everything up were a goal.
+      error={percent >= CLOSE}
+      style={{ "--fg": color } as React.CSSProperties}
+    />
+  );
+}
+
 /** The two limits everyone has. One for a single model joins them once it is close. */
 export function LimitsNow({ limits }: { limits: PlanLimit[] }) {
   const shown = limits.filter(
@@ -47,14 +65,15 @@ export function LimitsNow({ limits }: { limits: PlanLimit[] }) {
     <>
       <span className="flex gap-3 max-sm:hidden">
         {shown.map(({ label, usedPercent }) => (
-          <span key={label}>
+          <span key={label} className="flex items-center gap-1.5">
+            <UsedRing percent={usedPercent} size="sm" />
             {label} <span className={cn("tabular", heat(usedPercent))}>{usedPercent}%</span>
           </span>
         ))}
       </span>
       {fullest && (
-        <span className={cn("tabular sm:hidden", heat(fullest.usedPercent))}>
-          {fullest.usedPercent}%
+        <span className="sm:hidden">
+          <UsedRing percent={fullest.usedPercent} size="md" />
         </span>
       )}
     </>

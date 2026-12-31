@@ -38,7 +38,7 @@ export function useChoice(models: ModelOption[]) {
 }
 
 const look =
-  "h-8 w-auto! flex-none! border-transparent bg-transparent text-[13px] text-fg-2 shadow-none";
+  "h-8 w-auto! min-w-0 border-transparent bg-transparent text-[13px] text-fg-2 shadow-none";
 
 export function ModelChoice({
   models,

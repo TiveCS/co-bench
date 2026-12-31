@@ -1,0 +1,101 @@
+import { useState } from "react";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { TargetIcon } from "@phosphor-icons/react/dist/csr/Target";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
+import { PURPOSE_TEXT, SPACE_PURPOSES, type SpacePurpose } from "../../shared/space-purpose.ts";
+import { KEEP_DELETED_DAYS, type Space } from "../../shared/types.ts";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+
+/** What is needed less often than the roadmap, the usage and the library. */
+export function SpaceMenu({
+  space,
+  purpose,
+  onPurpose,
+  onProfile,
+  onDelete,
+  describe,
+}: {
+  space: Space;
+  purpose: SpacePurpose;
+  onPurpose: (purpose: SpacePurpose) => void;
+  onProfile: () => void;
+  onDelete: () => Promise<void>;
+  describe: (error: unknown) => string;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger iconOnly aria-label="More">
+          <DotsThreeIcon weight="bold" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem icon={<UserCircleIcon />} onClick={onProfile}>
+            About you
+          </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger icon={<TargetIcon />} label="Purpose">
+              {`Purpose: ${PURPOSE_TEXT[purpose].name}`}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuRadioGroup
+                value={purpose}
+                onValueChange={(next: SpacePurpose) => next !== purpose && onPurpose(next)}
+              >
+                {SPACE_PURPOSES.map((p) => (
+                  <DropdownMenuRadioItem
+                    key={p}
+                    value={p}
+                    closeOnClick
+                    description={PURPOSE_TEXT[p].what}
+                  >
+                    {PURPOSE_TEXT[p].name}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem icon={<TrashIcon />} variant="danger" onClick={() => setDeleting(true)}>
+            Delete space
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AlertDialog open={deleting} onOpenChange={setDeleting}>
+        <AlertDialogContent tone="danger" icon={<TrashIcon />}>
+          <AlertDialogTitle>{`Delete ${space.name}?`}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {`Its chat, library and roadmap go too. You can restore it for ${KEEP_DELETED_DAYS} days.`}
+          </AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onAction={onDelete} errorMessage={describe}>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
