@@ -49,7 +49,12 @@ export const RoadmapInput = {
 };
 
 export type RoadmapPlan = z.infer<z.ZodObject<typeof RoadmapInput>>;
-export type Task = Omit<z.infer<typeof TaskInput>, "id"> & { id: string; done: boolean };
+export type Task = Omit<z.infer<typeof TaskInput>, "id"> & {
+  id: string;
+  done: boolean;
+  /** Co-Bench asks only once whether the user is stuck here. */
+  asked?: boolean;
+};
 export type Stage = Omit<RoadmapPlan["stages"][number], "tasks"> & { tasks: Task[] };
 export type Roadmap = {
   goal: string;
@@ -57,6 +62,10 @@ export type Roadmap = {
   /** Set until the user accepts it. `old` is the accepted roadmap it would replace. */
   draft?: { old: Roadmap | null };
 };
+
+/** The next task, when nothing was ticked for a while. */
+export type Stuck = { task: Task; days: number };
+export const STUCK_DAYS = 7;
 
 /** Every source the stages build on, once. */
 export const basisOf = (roadmap: { stages: { sourceIds?: string[] }[] }) => [
@@ -80,7 +89,12 @@ export function applyPlan(old: Roadmap | null, plan: RoadmapPlan, newId: () => s
         const known = before.get(task.id ?? "");
         // The same id twice would tick two tasks at once.
         if (known) before.delete(known.id);
-        return { ...task, id: known?.id ?? newId(), done: known?.done ?? false };
+        return {
+          ...task,
+          id: known?.id ?? newId(),
+          done: known?.done ?? false,
+          asked: known?.asked,
+        };
       }),
     })),
   };

@@ -204,9 +204,14 @@ function StageCard({
                   <>
                     {source && <Button onClick={() => onSource(source)}>Open source</Button>}
                     {onAsk && (
-                      <Button onClick={() => onAsk(`Help me with this task: ${task.title}`)}>
-                        Help me with this
-                      </Button>
+                      <>
+                        <Button onClick={() => onAsk(`Help me with this task: ${task.title}`)}>
+                          Help me with this
+                        </Button>
+                        <Button onClick={() => onAsk(`I'm stuck on this task: ${task.title}`)}>
+                          I'm stuck
+                        </Button>
+                      </>
                     )}
                   </>
                 ),

@@ -51,6 +51,7 @@ import { Queue } from "./queue.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
 import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
+import { StuckQuestion } from "./stuck.tsx";
 import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
 import { Gate } from "./gate.tsx";
 import { AnswerFacts, LimitsNow, UsagePanel } from "./usage.tsx";
@@ -622,6 +623,9 @@ function SpaceScreen({
     };
     change(move());
   };
+  // Asked when the space opens. After the first new prompt, it waits for the next visit.
+  const stuck =
+    !fresh && !busy && !questions && !view?.queue.waiting.length ? view?.stuck : undefined;
   const prompt = (
     <div className="flex w-full flex-col gap-3">
       {problem}
@@ -633,6 +637,17 @@ function SpaceScreen({
         >
           See the next answer
         </Button>
+      )}
+      {stuck && (
+        <StuckQuestion
+          stuck={stuck}
+          onAsk={(question) => {
+            change(api.stopAsking(space.id, stuck.task.id));
+            void ask(question);
+          }}
+          onDone={() => change(api.tick(space.id, stuck.task.id, true))}
+          onClose={() => change(api.stopAsking(space.id, stuck.task.id))}
+        />
       )}
       {view && (
         <Queue

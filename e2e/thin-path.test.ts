@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1650,4 +1651,78 @@ test.concurrent(
     await server.stop(true);
   },
   60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "a task that stays open is asked about when the space opens (%i wide)",
+  async (width, height) => {
+    const name = `stuck-${width}`;
+    const server = start(name, 60, true);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    await skip.click();
+    await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
+    await skip.click();
+    await tab.getByRole("button", { name: "Use this roadmap" }).click();
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    const question = tab.getByRole("region", { name: "Are you stuck?" });
+    const comeBack = async (days: number) => {
+      const db = new Database(join(dir, name, "library.db"));
+      db.run("UPDATE roadmaps SET movedAt = ?", [
+        new Date(Date.now() - days * 86_400_000).toISOString(),
+      ]);
+      db.close();
+      await tab.reload();
+      await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).waitFor();
+    };
+    await comeBack(6);
+    expect(await question.count()).toBe(0);
+    await comeBack(8);
+    await question.getByText("You ticked nothing for 8 days.").waitFor();
+    await shot("120-stuck");
+
+    // Asking something else first puts it off until the next visit. It is not lost.
+    await ask(tab, "Tell me more about pens");
+    await tab.getByText("You said: Tell me more about pens").waitFor();
+    expect(await question.count()).toBe(0);
+    await tab.reload();
+    await question.waitFor();
+
+    // A second window that answered already takes the question away here too.
+    const second = await browser.newPage();
+    await second.goto(server.url.href);
+    await second.getByRole("region", { name: "Are you stuck?" }).waitFor();
+    await question.getByRole("button", { name: "Too hard" }).click();
+    await tab.getByText(/You said: This task is too hard for me: Draw 20/).waitFor();
+    await second.getByText(/You said: This task is too hard for me: Draw 20/).waitFor();
+    expect(await second.getByRole("region", { name: "Are you stuck?" }).count()).toBe(0);
+    await second.close();
+    await comeBack(20);
+    expect(await question.count()).toBe(0);
+
+    await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).click();
+    const panel = tab.getByRole("dialog", { name: "Roadmap" });
+    await shot("121-stuck-button");
+    await panel.getByRole("checkbox", { name: /Draw 20/ }).click();
+    await panel.getByRole("button", { name: "I'm stuck" }).click();
+    await tab.getByText("You said: I'm stuck on this task: Draw 10 boxes").waitFor();
+
+    await comeBack(8);
+    await question.getByText(/Draw 10 boxes/).waitFor();
+    await question.getByRole("button", { name: "I did it" }).click();
+    await question.waitFor({ state: "detached" });
+    await comeBack(8);
+    await question.getByRole("button", { name: "Do not ask about this task again" }).click();
+    await question.waitFor({ state: "detached" });
+    await comeBack(8);
+    expect(await question.count()).toBe(0);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  40_000,
 );

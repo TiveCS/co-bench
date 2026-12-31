@@ -45,6 +45,7 @@ const SpaceInput = z.object({
   purpose: z.enum(SPACE_PURPOSES),
 });
 const SettleInput = z.object({ use: z.enum(["new", "old"]) });
+const AskedInput = z.object({ id: z.string() });
 const TickInput = z.object({ id: z.string(), done: z.boolean() });
 const ShelfInput = z.object({ on: z.boolean() });
 const AskInput = z.object({
@@ -420,6 +421,14 @@ export function serve({
         POST: inSpace(async (space, req) => {
           const tick = TickInput.safeParse(await req.json().catch(() => null));
           return tick.success && store.tickTasks(space.id, [tick.data.id], tick.data.done).length
+            ? new Response(null, { status: 204 })
+            : notFound();
+        }),
+      },
+      "/api/spaces/:id/roadmap/asked": {
+        POST: inSpace(async (space, req) => {
+          const input = AskedInput.safeParse(await req.json().catch(() => null));
+          return input.success && store.stopAsking(space.id, input.data.id)
             ? new Response(null, { status: 204 })
             : notFound();
         }),

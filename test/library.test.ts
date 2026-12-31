@@ -613,12 +613,71 @@ test("a space keeps its purpose through deleting, and the agent can change it", 
   expect(store.space(id)?.purpose).toBe("research");
 });
 
+test("a task that stays open for a week is asked about once", () => {
+  const home = mkdtempSync(join(tmpdir(), "co-bench-stuck-"));
+  const own = new Store(home);
+  const { id } = own.createSpace("Drawing", "learn");
+  const tools = new LibraryTools(
+    own,
+    () => Promise.reject(new Error("no web")),
+    id,
+    () => {},
+  );
+  const db = new Database(join(home, "library.db"));
+  const wait = (days: number) =>
+    db.run("UPDATE roadmaps SET movedAt = ?", [
+      new Date(Date.now() - days * 86_400_000).toISOString(),
+    ]);
+  const task = (title: string, known?: string) => ({ title, how: "H", minutes: 10, id: known });
+  const plan = (...tasks: ReturnType<typeof task>[]) => ({
+    goal: "Draw",
+    stages: [
+      { name: "Lines", result: "R", tasks },
+      { name: "Heads", result: "R", tasks: [task("Circle")] },
+    ],
+  });
+  expect(own.stuck(id)).toBeNull();
+  tools.setRoadmap(plan(task("Line"), task("Box")), { withoutResearch: true });
+  wait(9);
+  // A draft is not a plan the user follows yet.
+  expect(own.stuck(id)).toBeNull();
+  own.settleRoadmap(id, "new");
+  const [line, box] = own.roadmap(id)!.stages[0]!.tasks;
+  wait(6.9);
+  expect(own.stuck(id)).toBeNull();
+  wait(8.5);
+  expect(own.stuck(id)).toMatchObject({ task: { title: "Line" }, days: 8 });
+  // An id that does not exist is no progress. A tick on any task is.
+  own.tickTasks(id, ["nope"], true);
+  expect(own.stuck(id)).not.toBeNull();
+  own.tickTasks(id, [box!.id], true);
+  expect(own.stuck(id)).toBeNull();
+  wait(8);
+  expect(own.stopAsking(id, "nope")).toBe(false);
+  expect(own.stopAsking(id, line!.id)).toBe(true);
+  wait(30);
+  expect(own.stuck(id)).toBeNull();
+  // The agent changing the roadmap does not bring the question back.
+  tools.setRoadmap(plan(task("Short line", line!.id), task("Box", box!.id)));
+  wait(30);
+  expect(own.stuck(id)).toBeNull();
+  own.tickTasks(id, [line!.id], true);
+  wait(7);
+  expect(own.stuck(id)).toMatchObject({ task: { title: "Circle" }, days: 7 });
+  own.tickTasks(id, [own.stuck(id)!.task.id], true);
+  wait(30);
+  expect(own.stuck(id)).toBeNull();
+  db.close();
+  own.close();
+  rmSync(home, { recursive: true, force: true });
+});
+
 test("a space made before purposes existed is for learning", () => {
   const old = mkdtempSync(join(tmpdir(), "co-bench-old-"));
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();

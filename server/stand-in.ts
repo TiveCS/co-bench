@@ -412,7 +412,7 @@ export const standIn = (pause = 700): Agent => ({
       }
       return answer;
     };
-    if (/^(I'm stuck|Help me with|Tell me more|How much time)/.test(question)) {
+    if (/^(I'm stuck|This task is|I had no time|Help me with|Tell me more|How much time)/.test(question)) {
       await step();
       return write(`You said: ${question.replaceAll("\n", " / ")}`);
     }

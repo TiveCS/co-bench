@@ -61,6 +61,11 @@ Copy `.env.example` to `.env` to change it, then start Co-Bench again.
 
 To look around without Claude, run `bun stand-in`. It gives sample answers and keeps its own library.
 
+## When you are stuck
+
+Every open task on the roadmap has an "I'm stuck" button. When you tick nothing for seven days, Co-Bench also asks once
+about the next task when you open the space. That uses none of your Claude limit until you pick an answer.
+
 ## While it answers
 
 Keep writing. What you send while an answer runs waits in a list above the prompt box, with its files, and is sent when its

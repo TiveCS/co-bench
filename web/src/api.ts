@@ -137,6 +137,8 @@ export const api = {
     call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),
   tick: (id: string, task: string, done: boolean) =>
     call<void>(`/spaces/${id}/roadmap/tick`, { id: task, done }),
+  /** Co-Bench does not ask again whether the user is stuck on this task. */
+  stopAsking: (id: string, task: string) => call<void>(`/spaces/${id}/roadmap/asked`, { id: task }),
   settleRoadmap: (id: string, use: "new" | "old") =>
     call<void>(`/spaces/${id}/roadmap/settle`, { use }),
   saveFind: (id: string, find: Find) => call<void>(`/spaces/${id}/inbox/${find.id}/save`, {}),

@@ -21,7 +21,14 @@ import type {
   TurnStatus,
   Waiting,
 } from "../shared/types.ts";
-import { type Roadmap, type Task, tasksOf } from "../shared/roadmap.ts";
+import {
+  currentStage,
+  type Roadmap,
+  STUCK_DAYS,
+  type Stuck,
+  type Task,
+  tasksOf,
+} from "../shared/roadmap.ts";
 import type { Teaching } from "../shared/teaching.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
@@ -301,6 +308,16 @@ export class Store {
         COMMIT;
       `);
     }
+    // When a roadmap last moved. For older ones nobody knows, so they count from this update.
+    if (version < 17) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE roadmaps ADD COLUMN movedAt TEXT;
+        UPDATE roadmaps SET movedAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
+        PRAGMA user_version = 17;
+        COMMIT;
+      `);
+    }
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -446,6 +463,7 @@ export class Store {
       deleted: this.deleted(space.id),
       inbox: this.inbox(space.id),
       roadmap: this.roadmap(space.id),
+      stuck: this.stuck(space.id),
       teaching: this.teaching(space.id),
       turns: this.turns(space.id),
       queue: this.queue(space.id),
@@ -551,10 +569,32 @@ export class Store {
     return true;
   }
 
+  /** Every change counts as movement, so the days until Co-Bench asks start again. */
   saveRoadmap(spaceId: string, roadmap: Roadmap) {
     this.#db
-      .query("INSERT OR REPLACE INTO roadmaps (spaceId, roadmap) VALUES (?, ?)")
-      .run(spaceId, JSON.stringify(roadmap));
+      .query("INSERT OR REPLACE INTO roadmaps (spaceId, roadmap, movedAt) VALUES (?, ?, ?)")
+      .run(spaceId, JSON.stringify(roadmap), new Date().toISOString());
+  }
+
+  stuck(spaceId: string): Stuck | null {
+    const roadmap = this.roadmap(spaceId);
+    const task = roadmap && !roadmap.draft && currentStage(roadmap)?.tasks.find((t) => !t.done);
+    if (!task || task.asked) return null;
+    const { movedAt } = this.#db
+      .query("SELECT movedAt FROM roadmaps WHERE spaceId = ?")
+      .get(spaceId) as { movedAt: string };
+    const days = Math.floor((Date.now() - Date.parse(movedAt)) / 86_400_000);
+    return days >= STUCK_DAYS ? { task, days } : null;
+  }
+
+  /** The user answered or closed the question about this task. */
+  stopAsking(spaceId: string, id: string): boolean {
+    const roadmap = this.roadmap(spaceId);
+    const task = roadmap && tasksOf(roadmap).find((t) => t.id === id);
+    if (!task) return false;
+    task.asked = true;
+    this.saveRoadmap(spaceId, roadmap);
+    return true;
   }
 
   /** Returns the tasks it found. */
@@ -562,6 +602,7 @@ export class Store {
     const roadmap = this.roadmap(spaceId);
     if (!roadmap) return [];
     const found = tasksOf(roadmap).filter((t) => ids.includes(t.id));
+    if (!found.length) return [];
     for (const task of found) task.done = done;
     this.saveRoadmap(spaceId, roadmap);
     return found;
