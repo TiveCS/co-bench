@@ -92,10 +92,16 @@ export const QuestionsInput = {
           .describe("True when more than one option can be right, so the user can pick several"),
         options: z
           .array(
-            z.object({ name: z.string().min(1).max(40), hint: z.string().max(80).default("") }),
+            z.object({ name: z.string().min(1).max(40), hint: z.string().max(120).default("") }),
           )
           .min(2)
           .max(5),
+        pick: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "The names of the options you advise, with the reason in their hint. Leave it out when only the user can know the answer",
+          ),
       }),
     )
     .min(1)
@@ -158,6 +164,14 @@ export function problem(card: Card, hasPicture: (sourceId: string) => boolean): 
     if (uneven) return `"${uneven.name}" needs exactly ${card.options.length} values.`;
     if (card.pick && !card.options.includes(card.pick))
       return "pick must be one of the options, word for word.";
+  }
+  if (card.kind === "questions") {
+    const lost = card.questions.find((q) =>
+      q.pick?.some((p) => !q.options.some((o) => o.name === p)),
+    );
+    if (lost) return `pick in "${lost.text}" must name its options, word for word.`;
+    const many = card.questions.find((q) => !q.several && (q.pick?.length ?? 0) > 1);
+    if (many) return `"${many.text}" takes one answer, so pick only one.`;
   }
   if (card.kind === "map") {
     const ids = new Set(card.parts.map((p) => p.id));

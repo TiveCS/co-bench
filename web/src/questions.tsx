@@ -169,6 +169,7 @@ export function Questions({
               key={name}
               value={name}
               title={<span className="text-[16px] whitespace-normal">{name}</span>}
+              badge={question.pick?.includes(name) ? "My pick" : undefined}
               description={hint ? <span className="text-[14px]">{hint}</span> : undefined}
             />
           ))}
@@ -185,6 +186,7 @@ export function Questions({
               key={name}
               value={name}
               title={<span className="text-[16px]">{name}</span>}
+              badge={question.pick?.includes(name) ? "My pick" : undefined}
               description={hint && <span className="text-[14px]">{hint}</span>}
             />
           ))}

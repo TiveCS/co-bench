@@ -289,7 +289,7 @@ export class LibraryTools {
     if (wrong) throw new Error(wrong);
     const id = this.#onCard(card);
     return card.kind === "questions"
-      ? "The user sees the questions under your answer and replies in the next message. Write one short sentence and stop."
+      ? "The user sees the questions under your answer and replies in the next message. Write one short sentence, or what a skill asks for, and stop."
       : `The user will see this under your answer. Do not repeat what is in it. Card id: ${id}`;
   }
 
