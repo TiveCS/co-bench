@@ -30,13 +30,13 @@ To look around without Claude, run `bun stand-in`. It gives sample answers and k
 
 ## Work on it
 
-| Command        | What it does                                                                  |
-| -------------- | ----------------------------------------------------------------------------- |
-| `bun dev`      | Runs with live reload                                                         |
-| `bun check`    | Checks types, lint rules and formatting                                       |
-| `bun format`   | Formats the code                                                              |
-| `bun run test` | Tests the server and library                                                  |
-| `bun run e2e`  | Tests the screens in a browser. Needs `bunx playwright install chromium` once |
+| Command          | What it does                                                                  |
+| ---------------- | ----------------------------------------------------------------------------- |
+| `bun dev`        | Runs with live reload                                                         |
+| `bun run verify` | Checks types, lint rules and formatting                                       |
+| `bun fmt`        | Formats the code                                                              |
+| `bun run test`   | Tests the server and library                                                  |
+| `bun run e2e`    | Tests the screens in a browser. Needs `bunx playwright install chromium` once |
 
 `server/` holds the engine, `web/` the page and `shared/` the types both use. The screen uses
 [stealth.pm](https://www.stealth.pm) components, copied unmodified into `web/src/components/ui`.
