@@ -1289,3 +1289,30 @@ test.concurrent(
   },
   60_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "the user can read how a subject is taught, and where that comes from (%i wide)",
+  async (width, height) => {
+    const server = start(`teaching-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "How will you teach me?");
+    await tab.getByText("By rules for drawing.").waitFor();
+    await tab.getByRole("button", { name: "About you" }).click();
+    const panel = tab.getByRole("dialog");
+    await panel.getByRole("heading", { name: /How Drawing is taught here/ }).waitFor();
+    await panel.getByText("Ready made").waitFor();
+    await panel.getByText("No source").first().waitFor();
+    const link = panel.getByRole("link", { name: "Study: Tracing or copying" });
+    expect(await link.getAttribute("href")).toStartWith("https://");
+    await shot("98-teaching");
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);

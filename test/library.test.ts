@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Card, KeptCard } from "../shared/cards.ts";
 import { tasksOf } from "../shared/roadmap.ts";
+import { z } from "zod";
+import { TeachingInput } from "../shared/teaching.ts";
+import { purposeRules } from "../server/purpose-rules.ts";
+import { READY_SUBJECTS, readyTeaching } from "../server/ready-teaching.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { type NewSource, Store } from "../server/store.ts";
 import { readUpload } from "../server/uploads.ts";
@@ -572,11 +576,67 @@ test("a space made before purposes existed is for learning", () => {
   const old = mkdtempSync(join(tmpdir(), "co-bench-old-"));
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
-  db.exec("ALTER TABLE spaces DROP COLUMN purpose; PRAGMA user_version = 10;");
+  db.exec("ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; PRAGMA user_version = 10;");
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();
   const now = new Store(old);
   expect(now.spaces()).toEqual([{ id: "a", name: "Drawing", purpose: "learn" }]);
   now.close();
   rmSync(old, { recursive: true, force: true });
+});
+
+test("a subject is taught by ready rules or by researched ones, never by made up ones", () => {
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  expect(tools.teaching()).toBeNull();
+  tools.useReadyTeaching("drawing");
+  expect(tools.teaching()).toMatchObject({ subject: "Drawing", ready: true });
+
+  const read = store.saveSource(space, source({ title: "A guitar course", text: "Chords first." }));
+  const also = store.saveSource(
+    space,
+    source({ url: "https://example.com/b", title: "A study", text: "Slow practice." }),
+  );
+  const link = store.saveSource(
+    space,
+    source({ url: "https://example.com/c", title: "Closed page", text: null }),
+  );
+  const plan = (...ids: (string | undefined)[]) => ({
+    subject: "Guitar",
+    rules: ids.map((sourceId, i) => ({ name: `Rule ${i}`, text: "Do this.", sourceId })),
+  });
+  expect(() => tools.saveTeaching(plan(read.id, read.id, undefined))).toThrow("need research");
+  expect(() => tools.saveTeaching(plan(read.id, link.id))).toThrow("could not read");
+  expect(tools.teaching()?.subject).toBe("Drawing");
+
+  tools.saveTeaching(plan(read.id, also.id, undefined));
+  // The rules keep saying where they came from after the source is gone.
+  tools.delete([read.id]);
+  expect(tools.teaching()?.rules.map((r) => r.source?.title)).toEqual([
+    "A guitar course",
+    "A study",
+    undefined,
+  ]);
+  expect(store.teaching(store.createSpace("Cloud", "learn").id)).toBeNull();
+});
+
+test("only a space for learning gets rules for teaching", () => {
+  const drawing = readyTeaching("drawing");
+  const learn = purposeRules("learn", drawing);
+  expect(learn).toContain("How to teach Drawing");
+  for (const { text } of drawing.rules) expect(learn).toContain(text);
+  expect(purposeRules("learn", null)).toContain("use_ready_teaching");
+  expect(purposeRules("research", drawing)).not.toContain("How to teach");
+});
+
+test("every ready rule fits the limits the agent has, and shows its source", () => {
+  for (const { subject, rules } of READY_SUBJECTS.map(readyTeaching)) {
+    const parsed = z.object(TeachingInput).safeParse({ subject, rules });
+    expect(parsed.error?.issues ?? []).toEqual([]);
+    for (const r of rules) if (r.source) expect(URL.canParse(r.source.url ?? "")).toBe(true);
+  }
 });

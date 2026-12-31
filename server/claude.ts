@@ -23,18 +23,21 @@ import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
 import { PLUGIN, type Skills } from "./skills.ts";
 import { answerTokens, modelOptions, readAccount } from "./usage.ts";
+import { type Teaching, TeachingInput } from "../shared/teaching.ts";
+import { READY_SUBJECTS } from "./ready-teaching.ts";
 import { purposeRules } from "./purpose-rules.ts";
 import { planOnlyEnv, requirePlan, requireWithinPlan } from "./plan-guard.ts";
 
 const instructions = (
   space: string,
   purpose: SpacePurpose,
+  teaching: Teaching | null,
   facts: Fact[],
   library: string,
   roadmap: string,
 ) => `You are the agent of one space in Co-Bench, named "${space}". The user dislikes long text. Work like someone who knows this subject deeply and knows this user.
 
-${purposeRules(purpose)}
+${purposeRules(purpose, teaching)}
 
 ## Answering
 - Start with one or two short sentences that answer the question directly. Then the reason or detail that makes it useful, and, only if it helps, one card or one thing to try now.
@@ -344,6 +347,18 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
         async (a) => text(library.tickTasks(a.ids, a.done)),
       ),
       tool(
+        "use_ready_teaching",
+        "Teach this space's subject by the rules that come with Co-Bench.",
+        { subject: z.enum(READY_SUBJECTS) },
+        async (a) => text(library.useReadyTeaching(a.subject)),
+      ),
+      tool(
+        "save_teaching",
+        "Keep the rules for how to teach this space's subject, after you researched how good teachers do it. Replaces the ones before.",
+        TeachingInput,
+        async (a) => text(library.saveTeaching(a)),
+      ),
+      tool(
         "set_purpose",
         "Change what this space is for. Only after the user asked for it or said yes.",
         { purpose: z.enum(SPACE_PURPOSES) },
@@ -490,6 +505,7 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
         prompt: instructions(
           ask.space.name,
           ask.space.purpose,
+          ask.tools.teaching(),
           ask.profile.facts(),
           ask.tools.outline(),
           ask.tools.roadmapNow(),

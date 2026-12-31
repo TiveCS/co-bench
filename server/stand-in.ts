@@ -409,6 +409,10 @@ export const standIn = (pause = 700): Agent => ({
       tools.card(GUESS);
       return write("These are my guesses. Pick the closest one, or type your own.");
     }
+    if (question === "How will you teach me?") {
+      tools.useReadyTeaching("drawing");
+      return write("By rules for drawing. You can read them under About you.");
+    }
     if (question === "Make this a Build space") {
       tools.setPurpose("build");
       return write("Done. From now on we work toward something finished.");

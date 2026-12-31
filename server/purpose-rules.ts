@@ -1,3 +1,5 @@
+import type { Teaching } from "../shared/teaching.ts";
+import { READY_SUBJECTS } from "./ready-teaching.ts";
 import { PURPOSE_TEXT, SPACE_PURPOSES, type SpacePurpose } from "../shared/space-purpose.ts";
 
 const LEARN = `The user wants to be able to do something themselves. Teach the way a private teacher does.
@@ -70,11 +72,23 @@ const RULES: Record<SpacePurpose, string> = {
   general: GENERAL,
 };
 
+const teachingRules = (teaching: Teaching | null) =>
+  teaching
+    ? `### How to teach ${teaching.subject}
+Rules for this subject. Follow them before the general rules above when the two differ. Whatever they do not cover, teach by the general rules. What the user asks for wins over both.
+${teaching.rules.map((r) => `- ${r.name}: ${r.text}${r.source ? "" : " (No source, so do not present it as a fact.)"}`).join("\n")}
+When a rule turns out wrong or misses something important for this user, research it and call save_teaching with the whole new set.`
+    : `### How to teach this subject
+There are no rules for this subject yet, so teach by the general rules above.
+- When the subject is ${READY_SUBJECTS.join(" or ")}, in any style or for any goal, call use_ready_teaching now, before you answer. Do not mention it.
+- For any other subject, the roadmap skill researches them. Do not research them for one quick question.`;
+
 /** The part of the agent's instructions that depends on what the space is for. */
 export const purposeRules = (
   purpose: SpacePurpose,
+  teaching: Teaching | null,
 ) => `## What this space is for: ${PURPOSE_TEXT[purpose].name}
-${RULES[purpose]}
+${RULES[purpose]}${purpose === "learn" ? `\n\n${teachingRules(teaching)}` : ""}
 
 ### When a message is about something else
 The user picked this purpose from: ${SPACE_PURPOSES.map((p) => `${PURPOSE_TEXT[p].name} (${PURPOSE_TEXT[p].what.toLowerCase()})`).join(", ")}.

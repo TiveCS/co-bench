@@ -1,7 +1,9 @@
 import { type Card, problem } from "../shared/cards.ts";
 import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
+import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
 import type { Find, Source, Step } from "../shared/types.ts";
+import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import type { Reader } from "./reader.ts";
 import type { Image, Store } from "./store.ts";
 import { readUpload } from "./uploads.ts";
@@ -220,6 +222,36 @@ export class LibraryTools {
     if (!this.#roadmapShown) this.#onCard({ kind: "roadmap", title: next.goal });
     this.#roadmapShown = true;
     return `Saved${next.draft ? " as a draft, until the user accepts it" : ""}. The user sees it under your answer, so do not repeat it. ${this.roadmap()}`;
+  }
+
+  teaching(): Teaching | null {
+    return this.#store.teaching(this.#spaceId);
+  }
+
+  useReadyTeaching(subject: ReadySubject): string {
+    this.#store.setTeaching(this.#spaceId, subject);
+    this.#onStep({ kind: "teaching", detail: readyTeaching(subject).subject });
+    return `Teach by these from now on, in this answer too:\n${JSON.stringify(readyTeaching(subject).rules)}`;
+  }
+
+  saveTeaching({ subject, rules }: TeachingPlan): string {
+    const teaching = {
+      subject,
+      ready: false,
+      rules: rules.map(({ name, text, sourceId }) => {
+        const source = sourceId === undefined ? null : this.#requireHere(sourceId);
+        if (source && !source.hasCopy)
+          throw new Error(`You could not read "${source.title}", so no rule can come from it.`);
+        return { name, text, source: source && { title: source.title, url: source.url } };
+      }),
+    };
+    if (new Set(rules.flatMap((r) => r.sourceId ?? [])).size < 2)
+      throw new Error(
+        "Rules for teaching need research. Read how at least two teachers or studies do it, save them with save_source, and name them in sourceId.",
+      );
+    this.#store.setTeaching(this.#spaceId, teaching);
+    this.#onStep({ kind: "teaching", detail: subject });
+    return "Saved. The user can read them under About you. Teach by them from now on.";
   }
 
   setPurpose(purpose: SpacePurpose): string {

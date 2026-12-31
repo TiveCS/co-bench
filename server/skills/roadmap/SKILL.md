@@ -18,6 +18,14 @@ If you do not know their goal and what they can do today, ask first with ask_use
 5. Search once for what goes wrong with the popular order, such as where beginners quit.
 6. Save the ones you build on with save_source, all in one folder named after the goal. Read only parts of a page you need, and never use a page you could not open.
 
+## Learn how to teach it
+
+Skip this when the space is not for learning, or when your instructions already have rules under "How to teach" this subject.
+
+- For a subject with ready rules, call use_ready_teaching.
+- For any other subject, look at how these teachers teach, not only at what: what they let beginners do first, how they correct, which mistakes they expect, and what they warn against. Add one search for studies on learning this subject. Then call save_teaching with four to ten rules, each about this subject only. A rule that would be true for any subject, such as "practice often", does not belong there.
+- Leave sourceId out of a rule that nothing you read supports. Do not tell the user about the rules unless they ask.
+
 ## Draft
 
 Call set_roadmap once, with three to six stages that fit their level and time.

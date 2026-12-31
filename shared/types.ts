@@ -1,5 +1,6 @@
 import type { Card } from "./cards.ts";
 import type { Roadmap } from "./roadmap.ts";
+import type { Teaching } from "./teaching.ts";
 import type { SpacePurpose } from "./space-purpose.ts";
 
 export type Space = { id: string; name: string; purpose: SpacePurpose };
@@ -45,6 +46,7 @@ export type StepKind =
   | "inbox"
   | "roadmap"
   | "purpose"
+  | "teaching"
   | "skill";
 export type Step = { kind: StepKind; detail: string };
 
@@ -115,6 +117,7 @@ export type SpaceView = {
   /** Extra finds that wait for the user, newest first. */
   inbox: Find[];
   roadmap: Roadmap | null;
+  teaching: Teaching | null;
   turns: Turn[];
   facts: Fact[];
 };

@@ -18,6 +18,8 @@ import type {
   TurnStatus,
 } from "../shared/types.ts";
 import { type Roadmap, type Task, tasksOf } from "../shared/roadmap.ts";
+import type { Teaching } from "../shared/teaching.ts";
+import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
 import { asText, type Card, type KeptCard } from "../shared/cards.ts";
 import type { Upload } from "./uploads.ts";
@@ -238,6 +240,15 @@ export class Store {
         COMMIT;
       `);
     }
+    // Holds the name of a ready set, or the whole set when the agent researched it.
+    if (version < 12) {
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE teaching (spaceId TEXT PRIMARY KEY REFERENCES spaces(id), rules TEXT NOT NULL);
+        PRAGMA user_version = 12;
+        COMMIT;
+      `);
+    }
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
     this.#eraseSources("deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
     // A dismissed find keeps its row, so the agent never offers it again.
@@ -318,7 +329,7 @@ export class Store {
       this.#db
         .query("DELETE FROM turns WHERE spaceId = ? AND id NOT IN (SELECT turnId FROM attachments)")
         .run(id);
-      for (const table of ["facts", "inbox", "roadmaps"])
+      for (const table of ["facts", "inbox", "roadmaps", "teaching"])
         this.#db.query(`DELETE FROM ${table} WHERE spaceId = ?`).run(id);
       this.#db
         .query("DELETE FROM spaces WHERE id = ? AND id NOT IN (SELECT spaceId FROM sources)")
@@ -345,6 +356,7 @@ export class Store {
       deleted: this.deleted(space.id),
       inbox: this.inbox(space.id),
       roadmap: this.roadmap(space.id),
+      teaching: this.teaching(space.id),
       turns: this.turns(space.id),
       facts: this.facts(space.id),
     };
@@ -413,6 +425,22 @@ export class Store {
   /** The one in this space's library, or else one that another space saved. */
   sourceByUrl(spaceId: string, url: string): Source | null {
     return this.#find(spaceId, "s.url = $value", canonicalUrl(url))[0] ?? null;
+  }
+
+  /** How this space's subject is taught. A ready set is read fresh, so it improves with the program. */
+  teaching(spaceId: string): Teaching | null {
+    const row = this.#db.query("SELECT rules FROM teaching WHERE spaceId = ?").get(spaceId) as {
+      rules: string;
+    } | null;
+    if (!row) return null;
+    const saved = JSON.parse(row.rules) as Teaching | ReadySubject;
+    return typeof saved === "string" ? readyTeaching(saved) : saved;
+  }
+
+  setTeaching(spaceId: string, teaching: Teaching | ReadySubject) {
+    this.#db
+      .query("INSERT OR REPLACE INTO teaching (spaceId, rules) VALUES (?, ?)")
+      .run(spaceId, JSON.stringify(teaching));
   }
 
   roadmap(spaceId: string): Roadmap | null {

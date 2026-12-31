@@ -776,6 +776,7 @@ function SpaceScreen({
         <ProfilePanel
           space={space}
           facts={view.facts}
+          teaching={purpose === "learn" ? view.teaching : null}
           open={profile}
           onOpenChange={setProfile}
           onChange={() => void load()}
@@ -813,6 +814,7 @@ const STEP: Record<StepKind, string> = {
   inbox: "Leaving more in your inbox",
   roadmap: "Updating your roadmap",
   purpose: "Changing what this space is for",
+  teaching: "Learning how to teach this",
   skill: "Using a skill",
 };
 
