@@ -1,5 +1,6 @@
 import { ArticleIcon } from "@phosphor-icons/react/dist/csr/Article";
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { FilePdfIcon } from "@phosphor-icons/react/dist/csr/FilePdf";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
@@ -9,6 +10,7 @@ import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { useEffect, useState } from "react";
 import type { KeptCard } from "../../shared/cards.ts";
@@ -31,6 +33,8 @@ import {
 } from "@/components/ui/morph-dialog";
 import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { splitPages } from "../../shared/pdf-pages.ts";
+import { type Adding, AddSources } from "./adding.tsx";
 import { api } from "./api.ts";
 import { CardView } from "./cards.tsx";
 import { Inbox } from "./inbox.tsx";
@@ -49,6 +53,7 @@ const KINDS = {
     read: "What the agent saw",
   },
   file: { Icon: FileTextIcon, name: "Your file", open: "Download", read: "Read saved copy" },
+  pdf: { Icon: FilePdfIcon, name: "PDF", open: "Open PDF", read: "Read the text" },
   steps: { Icon: ListNumbersIcon, name: "Steps", open: "", read: "Open steps" },
   map: { Icon: PathIcon, name: "Map", open: "", read: "Open map" },
   comparison: { Icon: ScalesIcon, name: "Comparison", open: "", read: "Open comparison" },
@@ -56,16 +61,33 @@ const KINDS = {
 
 function Subtitle({ source }: { source: Source }) {
   const { Icon, name } = KINDS[source.kind];
+  const pages = source.pages && `${source.pages} ${source.pages === 1 ? "page" : "pages"}`;
   return (
     <>
       <Icon size={16} className="me-1.5 inline-block align-[-3px]" aria-hidden />
-      {[name, ...source.labels, ...(source.from ? [`From ${source.from}`] : [])].join(" · ")}
+      {[
+        name,
+        ...(pages ? [pages] : []),
+        ...source.labels,
+        ...(source.from ? [`From ${source.from}`] : []),
+      ].join(" · ")}
     </>
   );
 }
 
-export const opens = (source: Source) =>
-  source.url ?? (source.attachmentId ? api.file(source.spaceId, source.attachmentId) : null);
+export function opens(source: Source): string | null {
+  if (source.kind === "pdf" || source.original) return api.original(source);
+  if (source.url) return source.url;
+  if (source.attachmentId) return api.file(source.spaceId, source.attachmentId);
+  return source.kind === "image" ? api.image(source) : null;
+}
+
+/** Why the agent cannot search inside. A picture needs no reason. */
+const NO_COPY: Partial<Record<Source["kind"], string>> = {
+  video: "No transcript was available, so the agent has not checked what is inside.",
+  page: "Only the link was saved, because the page could not be read.",
+  pdf: "Its pages are pictures, so a search does not find the words in it. The agent can still look at the pages.",
+};
 
 export function SourceCard({
   source,
@@ -84,7 +106,11 @@ export function SourceCard({
   const link = opens(source);
   const image = source.hasImage && (
     <MorphDialogImage aspect="8 / 5">
-      <img src={api.image(source)} alt="" className="size-full object-cover" />
+      <img
+        src={api.image(source)}
+        alt=""
+        className={`size-full object-cover ${source.pages ? "object-top" : ""}`}
+      />
     </MorphDialogImage>
   );
   return (
@@ -113,10 +139,8 @@ export function SourceCard({
           </div>
           <MorphDialogFade className="flex flex-col items-start gap-4">
             <p className="text-[17px] leading-6">{source.reason}</p>
-            {!source.hasCopy && (
-              <Callout tone="note">
-                No transcript was available, so the agent has not checked what is inside.
-              </Callout>
+            {!source.hasCopy && NO_COPY[source.kind] && (
+              <Callout tone="note">{NO_COPY[source.kind]}</Callout>
             )}
             {!!source.pictures.length && <Pictures source={source} />}
             <div className="flex flex-wrap gap-2">
@@ -220,7 +244,7 @@ function FolderCard({
   );
 }
 
-export type LibraryView = "library" | "inbox";
+export type LibraryView = "library" | "inbox" | "add";
 
 export function Library({
   spaceId,
@@ -229,6 +253,8 @@ export function Library({
   inbox,
   view,
   onView,
+  adding,
+  onLink,
   onSaveFind,
   onDismiss,
   onRead,
@@ -243,6 +269,8 @@ export function Library({
   /** What the panel shows. Null when it is closed. */
   view: LibraryView | null;
   onView: (view: LibraryView | null) => void;
+  adding: Adding;
+  onLink: (link: string) => Promise<void>;
   onSaveFind: (find: Find) => Promise<void>;
   onDismiss: (finds: Find[]) => void;
   onRead: (source: Source) => void;
@@ -265,6 +293,14 @@ export function Library({
       current = false;
     };
   }, [spaceId, wanted, sources]);
+
+  // Files dragged over the open library bring up the place to drop them.
+  useEffect(() => {
+    if (view !== "library") return;
+    const show = (e: DragEvent) => e.dataTransfer?.types.includes("Files") && onView("add");
+    window.addEventListener("dragenter", show);
+    return () => window.removeEventListener("dragenter", show);
+  }, [view, onView]);
 
   const [opened, setOpened] = useState<string | null>(null);
   const [bin, setBin] = useState(false);
@@ -337,16 +373,29 @@ export function Library({
               onSave={onSaveFind}
               onDismiss={onDismiss}
             />
+          ) : view === "add" ? (
+            <AddSources adding={adding} onLink={onLink} onBack={() => onView("library")} />
           ) : (
             <div className="flex flex-col gap-4 pb-6">
-              <SearchField
-                value={query}
-                onValueChange={setQuery}
-                shortcut={false}
-                size="lg"
-                aria-label="Search the library"
-                placeholder="Search titles and what is inside"
-              />
+              <div className="flex items-center gap-2">
+                <SearchField
+                  value={query}
+                  onValueChange={setQuery}
+                  shortcut={false}
+                  size="lg"
+                  aria-label="Search the library"
+                  placeholder="Search titles and what is inside"
+                  className="min-w-0 flex-1"
+                />
+                <Button
+                  variant="primary"
+                  size="lg"
+                  leadingIcon={<PlusIcon size={16} />}
+                  onClick={() => onView("add")}
+                >
+                  Add
+                </Button>
+              </div>
               <LabelFilter
                 sources={scope.map((hit) => hit.source)}
                 picked={labels}
@@ -415,8 +464,10 @@ export function Library({
                   <EmptyState
                     variant="first-use"
                     heading="Nothing saved yet"
-                    description="Ask for something and the best sources land here."
-                  />
+                    description="Ask for something and the best sources land here, or add your own."
+                  >
+                    <Button onClick={() => onView("add")}>Add files or a link</Button>
+                  </EmptyState>
                 ))}
               {browsing && !folder && !!deleted.length && (
                 <section className="flex flex-col gap-2 border-t border-line pt-4">
@@ -474,6 +525,34 @@ export function SavedCopy({ source, onClose }: { source: Source | null; onClose:
   );
 }
 
+/** The words of one page, with the page itself a tap away. */
+function PdfPage({ source, page, text }: { source: Source; page: number; text: string }) {
+  const [seen, setSeen] = useState(false);
+  return (
+    <section
+      aria-label={`Page ${page}`}
+      className="flex flex-col gap-3 border-b border-line py-5 [contain-intrinsic-size:auto_400px] [content-visibility:auto] first:pt-0 last:border-0"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-[15px] font-medium text-fg-2">Page {page}</h3>
+        <Button aria-expanded={seen} onClick={() => setSeen(!seen)}>
+          {seen ? "Hide the page" : "See the page"}
+        </Button>
+      </div>
+      {seen && (
+        <img
+          src={api.picture(source.spaceId, source.id, page)}
+          alt={`Page ${page} of ${source.title}`}
+          className="min-h-40 w-full rounded-lg border border-line-2 bg-white"
+        />
+      )}
+      <p className="text-[16px] leading-7 whitespace-pre-line">
+        {text || "This page has no text, only pictures."}
+      </p>
+    </section>
+  );
+}
+
 function SavedText({ source }: { source: Source }) {
   const [saved, setSaved] = useState<string | KeptCard | null>(null);
   const [failed, setFailed] = useState(false);
@@ -489,9 +568,14 @@ function SavedText({ source }: { source: Source }) {
   }, [source]);
   if (failed) return <Callout tone="danger">The saved copy could not be opened.</Callout>;
   if (saved === null) return null;
+  const pages = source.kind === "pdf" && typeof saved === "string" ? splitPages(saved) : [];
   return (
     <div className="pb-8">
-      {typeof saved === "string" ? (
+      {typeof saved === "string" && pages.length ? (
+        pages.map(({ page, text }) => (
+          <PdfPage key={page} source={source} page={page} text={text} />
+        ))
+      ) : typeof saved === "string" ? (
         <Markdown
           plain
           // The text names its pictures by number. They come from the library, also when the page is gone.

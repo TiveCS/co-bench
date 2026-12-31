@@ -1,5 +1,6 @@
 import type { KeptCard } from "../../shared/cards.ts";
 import type {
+  Added,
   Attachment,
   Choice,
   Fact,
@@ -17,6 +18,7 @@ import type {
   SpaceView,
   StorageStatus,
   Turn,
+  WorkerSettings,
 } from "../../shared/types.ts";
 import type { PromptAttachment } from "@/components/ui/prompt-input";
 import type { SpacePurpose } from "../../shared/space-purpose.ts";
@@ -105,6 +107,11 @@ export const api = {
   hold: (id: string, prompt: string, on: boolean) =>
     call<void>(`/spaces/${id}/queue/hold`, { id: prompt, on }),
   goOn: (id: string) => call<void>(`/spaces/${id}/queue/continue`, {}),
+  worker: (id: string, worker: string, action: "stop" | "retry" | "tell" | "dismiss") =>
+    call<void>(`/spaces/${id}/workers/${worker}/${action}`, {}),
+  workerReport: (id: string, worker: string) =>
+    call<{ brief: string; report: string | null }>(`/spaces/${id}/workers/${worker}/report`),
+  setWorkers: (settings: WorkerSettings) => call<void>("/workers", settings),
   skills: () => call<SkillList>("/skills"),
   skillText: (name: string) => call<SkillText>(`/skills/${name}/text`),
   writeSkill: (skill: SkillText, isNew: boolean) => call<SkillList>("/skills", { ...skill, isNew }),
@@ -130,6 +137,37 @@ export const api = {
   removeFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts/remove`, fact),
   search: (id: string, query: string) =>
     call<SearchHit[]>(`/spaces/${id}/search?q=${encodeURIComponent(query)}`),
+  /** Reports how much has left, which fetch cannot. */
+  addFile: (
+    id: string,
+    file: File,
+    ctx: { signal: AbortSignal; onProgress: (sent: number) => void; onProcessing: () => void },
+  ) =>
+    new Promise<Added>((resolve, reject) => {
+      const form = new FormData();
+      form.set("file", file);
+      const req = new XMLHttpRequest();
+      req.open("POST", `/api/spaces/${id}/add/file`);
+      req.responseType = "json";
+      req.upload.addEventListener("progress", (e) => ctx.onProgress(e.loaded));
+      req.upload.addEventListener("load", () => ctx.onProcessing());
+      req.addEventListener("load", () => {
+        if (req.status === 200) return resolve(req.response as Added);
+        if (req.status === 401) access.onSignedOut();
+        const said = (req.response as { error?: string } | null)?.error;
+        reject(
+          new Error(
+            req.status === 413
+              ? "The web server in front of Co-Bench refuses files this large. Raise its upload limit."
+              : (said ?? "Co-Bench did not answer."),
+          ),
+        );
+      });
+      req.addEventListener("error", () => reject(new Error("The connection was lost. Try again.")));
+      ctx.signal.addEventListener("abort", () => req.abort());
+      req.send(form);
+    }),
+  addLink: (id: string, url: string) => call<Added>(`/spaces/${id}/add/link`, { url }),
   move: (id: string, s: Source, folder: string | null) =>
     call<void>(`/spaces/${id}/sources/${s.id}/move`, { folder }),
   /** Puts another space's source in this space's library, or takes it out again. */
@@ -153,6 +191,7 @@ export const api = {
     return res.text();
   },
   file: (spaceId: string, attachment: string) => `/api/spaces/${spaceId}/attachments/${attachment}`,
+  original: (s: Source) => `/api${sourcePath(s)}/original`,
   image: (s: Source) => api.picture(s.spaceId, s.id),
   picture: (spaceId: string, sourceId: string, number?: number) =>
     number

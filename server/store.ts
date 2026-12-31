@@ -20,6 +20,8 @@ import type {
   Turn,
   TurnStatus,
   Waiting,
+  Worker,
+  WorkerSettings,
 } from "../shared/types.ts";
 import {
   currentStage,
@@ -35,11 +37,15 @@ import type { SpacePurpose } from "../shared/space-purpose.ts";
 import { asText, type Card, type CardOf, type KeptCard } from "../shared/cards.ts";
 import type { Bucket } from "./bucket.ts";
 import { Files } from "./files.ts";
+import { drawPage } from "./pdf.ts";
 import { readUpload, type Upload } from "./uploads.ts";
 import type { NewPicture } from "./reader.ts";
+import type { Job } from "./workers.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
+/** A file as the user or the web gave it, with its name. */
+export type Original = { name: string; bytes: Uint8Array };
 export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labels" | "folder"> & {
   attachmentId?: string;
   cardId?: string;
@@ -47,6 +53,10 @@ export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labe
   text: string | null;
   image: Image | null;
   pictures?: NewPicture[];
+  original?: Original;
+  pages?: number;
+  /** What tells one of the user's own files from another. */
+  fileHash?: string;
 };
 
 export type NewPrompt = Pick<Waiting, "question" | "skill" | "choice"> & { attachments: Upload[] };
@@ -61,7 +71,26 @@ type SourceRow = Omit<Source, "labels" | "here" | "hasCopy" | "hasImage" | "pict
   imageType: string | null;
 };
 type AttachmentRow = Omit<Attachment, "image"> & { width: number | null; height: number | null };
-type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments"> & {
+type WorkerRow = Omit<Worker, "steps" | "usage" | "dismissed" | "model"> & {
+  choice: string;
+  steps: string;
+  usage: string | null;
+  dismissed: number;
+};
+const WORKER =
+  "id, spaceId, title, status, choice, steps, error, usage, tell, dismissed, startedAt, finishedAt";
+const toWorker = ({ choice, steps, usage, dismissed, ...row }: WorkerRow): Worker => ({
+  ...row,
+  model: (JSON.parse(choice) as Choice).model,
+  steps: JSON.parse(steps),
+  usage: usage === null ? null : JSON.parse(usage),
+  dismissed: !!dismissed,
+});
+/** Older ones are only kept for the answers that tell about them. */
+const RECENT_WORKERS = 20;
+
+type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments" | "workers"> & {
+  workers: string;
   steps: string;
   cards: string;
   sourceIds: string;
@@ -70,7 +99,7 @@ type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments
 
 // `shelves` holds what is in each space's library. $space is the space that is looking.
 const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType, s.pictures,
-  s.attachmentId, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
+  s.original, s.pages, s.attachmentId, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
   CASE WHEN s.spaceId <> $space THEN COALESCE(spaces.deletedName, spaces.name) END AS "from"`;
 const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
   LEFT JOIN shelves ON shelves.sourceId = s.id AND shelves.spaceId = $space`;
@@ -79,7 +108,7 @@ const DELETED_SPACES = "(SELECT id FROM spaces WHERE deletedAt IS NOT NULL)";
 const ALIVE = `((s.deletedAt IS NULL AND s.spaceId NOT IN ${DELETED_SPACES})
   OR s.id IN (SELECT sourceId FROM shared WHERE spaceId NOT IN ${DELETED_SPACES}))`;
 const TURN =
-  "id, spaceId, question, status, steps, answer, cards, sourceIds, error, usage, startedAt, finishedAt";
+  "id, spaceId, question, status, steps, answer, cards, sourceIds, error, usage, workers, startedAt, finishedAt";
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
@@ -113,6 +142,9 @@ export function youtubeId(url: URL): string | null {
         : null;
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
+
+export const hasPicture = (source: Source, number: number) =>
+  Number.isInteger(number) && number > 0 && number <= (source.pages ?? source.pictures.length);
 
 const sourceKey = (spaceId: string, id: string, kind: string) => `sources/${spaceId}/${id}.${kind}`;
 const attachmentKey = (spaceId: string, id: string) => `attachments/${spaceId}/${id}`;
@@ -318,6 +350,31 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 18) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN original TEXT;
+        ALTER TABLE sources ADD COLUMN pages INTEGER;
+        ALTER TABLE sources ADD COLUMN fileHash TEXT;
+        PRAGMA user_version = 18;
+        COMMIT;
+      `);
+    }
+    if (version < 19) {
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE workers (
+          id TEXT PRIMARY KEY, spaceId TEXT NOT NULL, title TEXT NOT NULL, brief TEXT NOT NULL, skill TEXT,
+          choice TEXT NOT NULL, main TEXT NOT NULL, status TEXT NOT NULL, steps TEXT NOT NULL DEFAULT '[]',
+          report TEXT, error TEXT, usage TEXT, tell TEXT NOT NULL DEFAULT 'auto', dismissed INTEGER NOT NULL DEFAULT 0,
+          startedAt TEXT, finishedAt TEXT
+        );
+        ALTER TABLE library ADD COLUMN workers TEXT NOT NULL DEFAULT '{"max":2,"model":null,"effort":null}';
+        ALTER TABLE turns ADD COLUMN workers TEXT NOT NULL DEFAULT '[]';
+        PRAGMA user_version = 19;
+        COMMIT;
+      `);
+    }
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -328,6 +385,12 @@ export class Store {
       .run(daysAgo(KEEP_FINDS_DAYS));
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
+    // Nothing uses the plan before the user is back, so these wait for a tap.
+    this.#db.exec(
+      `UPDATE workers SET status = 'failed', error = 'Co-Bench was started again before this was done.'
+         WHERE status IN ('waiting', 'running');
+       UPDATE workers SET tell = 'tap' WHERE status = 'done' AND tell = 'auto';`,
+    );
     this.#db.exec(
       "UPDATE spaces SET queuePause = 'restarted' WHERE id IN (SELECT spaceId FROM turns WHERE status = 'waiting')",
     );
@@ -436,7 +499,7 @@ export class Store {
       this.#db
         .query("DELETE FROM turns WHERE spaceId = ? AND id NOT IN (SELECT turnId FROM attachments)")
         .run(id);
-      for (const table of ["facts", "inbox", "roadmaps", "teaching"])
+      for (const table of ["facts", "inbox", "roadmaps", "teaching", "workers"])
         this.#db.query(`DELETE FROM ${table} WHERE spaceId = ?`).run(id);
       this.#db
         .query("DELETE FROM spaces WHERE id = ? AND id NOT IN (SELECT spaceId FROM sources)")
@@ -467,6 +530,8 @@ export class Store {
       teaching: this.teaching(space.id),
       turns: this.turns(space.id),
       queue: this.queue(space.id),
+      workers: this.workers(space.id),
+      workerSettings: this.workerSettings(),
       facts: this.facts(space.id),
     };
   }
@@ -728,7 +793,7 @@ export class Store {
     for (const { id, spaceId, pictures } of gone) {
       this.#db.query("DELETE FROM sources WHERE id = ?").run(id);
       const inside = Array.from({ length: pictures }, (_, i) => `picture-${i + 1}`);
-      for (const kind of ["md", "image", ...inside])
+      for (const kind of ["md", "image", "original", ...inside])
         this.files.remove(sourceKey(spaceId, id, kind));
     }
   }
@@ -739,6 +804,16 @@ export class Store {
       SELECT a.id FROM attachments a JOIN attachments b ON a.name = b.name AND a.size = b.size
       WHERE a.spaceId = $space AND b.id = $value)`;
     return this.#find(spaceId, same, attachmentId)[0] ?? null;
+  }
+
+  /** Adding a file again gives the one that is already there, also from another space or from Recently deleted. */
+  sourceByFile(spaceId: string, hash: string): Source | null {
+    const [found] = this.#find(spaceId, "s.fileHash = $value", hash);
+    if (found) return found;
+    const gone = this.#db
+      .query("SELECT id FROM sources WHERE spaceId = ? AND fileHash = ?")
+      .get(spaceId, hash) as { id: string } | null;
+    return gone && this.restore(spaceId, gone.id) ? this.source(spaceId, gone.id) : null;
   }
 
   /** Saving a page twice keeps the first copy. */
@@ -764,6 +839,7 @@ export class Store {
         [`# ${input.title}`, url, input.text].filter(Boolean).join("\n\n") + "\n",
       );
     if (input.image) this.files.write(sourceKey(spaceId, id, "image"), input.image.bytes);
+    if (input.original) this.files.write(sourceKey(spaceId, id, "original"), input.original.bytes);
     const pictures = (input.pictures ?? []).map(({ bytes, ...about }, i) => {
       this.files.write(sourceKey(spaceId, id, `picture-${i + 1}`), bytes);
       return about;
@@ -771,7 +847,8 @@ export class Store {
     this.#db
       .query(
         `INSERT INTO sources (id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId,
-           cardId, card, savedAt, body, pictures) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cardId, card, savedAt, body, pictures, original, pages, fileHash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -790,6 +867,9 @@ export class Store {
         new Date().toISOString(),
         input.text ?? "",
         JSON.stringify(pictures),
+        input.original?.name ?? null,
+        input.pages ?? null,
+        input.fileHash ?? null,
       );
     return this.source(spaceId, id)!;
   }
@@ -915,8 +995,22 @@ export class Store {
     return bytes ? { bytes, type: imageType } : null;
   }
 
-  /** One of the pictures inside a page. The first is 1. */
+  /** The file a source was made from. */
+  async original(source: Source): Promise<Original | null> {
+    const kept = source.attachmentId && this.attachment(source.spaceId, source.attachmentId);
+    const [name, key] = kept
+      ? [kept.name, kept.key]
+      : [source.original, sourceKey(source.spaceId, source.id, "original")];
+    const bytes = name && (await this.files.read(key));
+    return bytes ? { name, bytes } : null;
+  }
+
+  /** One of the pictures inside a page, or one page of a PDF. The first is 1. */
   async picture(source: Source, number: number): Promise<Image | null> {
+    if (source.pages !== null) {
+      const pdf = hasPicture(source, number) && (await this.original(source));
+      return pdf ? drawPage(pdf.bytes, number) : null;
+    }
     const about = source.pictures[number - 1];
     const key = sourceKey(source.spaceId, source.id, `picture-${number}`);
     const bytes = about && (await this.files.read(key));
@@ -956,8 +1050,9 @@ export class Store {
         `SELECT ${TURN} FROM turns WHERE spaceId = ? AND status NOT IN ('waiting', 'canceled') ORDER BY rowid`,
       )
       .all(spaceId) as TurnRow[];
-    return rows.map(({ steps, cards, sourceIds, usage, ...row }) => ({
+    return rows.map(({ steps, cards, sourceIds, usage, workers, ...row }) => ({
       ...row,
+      workers: JSON.parse(workers) as Turn["workers"],
       attachments: this.#attachments(row.id),
       steps: JSON.parse(steps) as Step[],
       cards: JSON.parse(cards) as Card[],
@@ -1026,6 +1121,128 @@ export class Store {
     this.#db.query("UPDATE spaces SET queuePause = ? WHERE id = ?").run(why, spaceId);
   }
 
+  workerSettings(): WorkerSettings {
+    const { workers } = this.#db.query("SELECT workers FROM library").get() as { workers: string };
+    return JSON.parse(workers);
+  }
+
+  setWorkerSettings(settings: WorkerSettings) {
+    this.#db.query("UPDATE library SET workers = ?").run(JSON.stringify(settings));
+  }
+
+  /** Newest first. */
+  workers(spaceId: string): Worker[] {
+    const rows = this.#db
+      .query(`SELECT ${WORKER} FROM workers WHERE spaceId = ? ORDER BY rowid DESC LIMIT ?`)
+      .all(spaceId, RECENT_WORKERS) as WorkerRow[];
+    return rows.map(toWorker);
+  }
+
+  worker(spaceId: string, id: string): Worker | null {
+    const row = this.#db
+      .query(`SELECT ${WORKER} FROM workers WHERE spaceId = ? AND id = ?`)
+      .get(spaceId, id) as WorkerRow | null;
+    return row && toWorker(row);
+  }
+
+  addWorker(spaceId: string, job: Job, choice: Choice, main: Choice): Worker {
+    const id = randomUUID();
+    this.#db
+      .query(
+        "INSERT INTO workers (id, spaceId, title, brief, skill, choice, main, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting')",
+      )
+      .run(
+        id,
+        spaceId,
+        job.title,
+        job.brief,
+        job.skill,
+        JSON.stringify(choice),
+        JSON.stringify(main),
+      );
+    return this.worker(spaceId, id)!;
+  }
+
+  /** The one that waits the longest, in any space that is not deleted. */
+  nextWorker(): Worker | null {
+    const row = this.#db
+      .query(
+        `SELECT ${WORKER} FROM workers WHERE status = 'waiting' AND spaceId NOT IN ${DELETED_SPACES}
+         ORDER BY rowid LIMIT 1`,
+      )
+      .get() as WorkerRow | null;
+    return row && toWorker(row);
+  }
+
+  workerJob(id: string): Job & { choice: Choice; main: Choice; report: string | null } {
+    const { choice, main, ...job } = this.#db
+      .query("SELECT title, brief, skill, choice, main, report FROM workers WHERE id = ?")
+      .get(id) as Job & { choice: string; main: string; report: string | null };
+    return { ...job, choice: JSON.parse(choice), main: JSON.parse(main) };
+  }
+
+  beginWorker(worker: Worker) {
+    worker.status = "running";
+    worker.startedAt = new Date().toISOString();
+    this.#db
+      .query("UPDATE workers SET status = 'running', startedAt = ? WHERE id = ?")
+      .run(worker.startedAt, worker.id);
+  }
+
+  saveWorkerSteps({ id, steps }: Worker) {
+    this.#db.query("UPDATE workers SET steps = ? WHERE id = ?").run(JSON.stringify(steps), id);
+  }
+
+  finishWorker({ id, status, steps, error, usage, finishedAt }: Worker, report: string | null) {
+    this.#db
+      .query(
+        "UPDATE workers SET status = ?, steps = ?, error = ?, usage = ?, finishedAt = ?, report = ? WHERE id = ?",
+      )
+      .run(
+        status,
+        JSON.stringify(steps),
+        error,
+        usage && JSON.stringify(usage),
+        finishedAt,
+        report,
+        id,
+      );
+  }
+
+  /** Returns false when it is still at work, or was finished. */
+  restartWorker(spaceId: string, id: string): boolean {
+    return (
+      this.#db
+        .query(
+          `UPDATE workers SET status = 'waiting', steps = '[]', error = NULL, usage = NULL, startedAt = NULL,
+             finishedAt = NULL, dismissed = 0, tell = 'auto'
+           WHERE id = ? AND spaceId = ? AND status IN ('failed', 'stopped')`,
+        )
+        .run(id, spaceId).changes > 0
+    );
+  }
+
+  dismissWorker(spaceId: string, id: string) {
+    this.#db
+      .query("UPDATE workers SET dismissed = 1 WHERE id = ? AND spaceId = ?")
+      .run(id, spaceId);
+  }
+
+  setTell(ids: string[], tell: Worker["tell"]) {
+    const change = this.#db.query("UPDATE workers SET tell = ? WHERE id = ? AND status = 'done'");
+    for (const id of ids) change.run(tell, id);
+  }
+
+  /** The turn that tells the user what these workers found. */
+  addReport(spaceId: string, jobs: Worker[]): string {
+    const choice = this.workerJob(jobs.at(-1)!.id).main;
+    const id = this.addWaiting(spaceId, { question: "", attachments: [], skill: null, choice });
+    this.#db
+      .query("UPDATE turns SET workers = ? WHERE id = ?")
+      .run(JSON.stringify(jobs.map((j) => ({ id: j.id, title: j.title }))), id);
+    return id;
+  }
+
   addWaiting(spaceId: string, asked: NewPrompt): string {
     const id = randomUUID();
     this.#db
@@ -1065,6 +1282,9 @@ export class Store {
     const { question, attachments, skill, choice } = this.queue(spaceId).waiting.find(
       (w) => w.id === id,
     )!;
+    const { workers } = this.#db.query("SELECT workers FROM turns WHERE id = ?").get(id) as {
+      workers: string;
+    };
     const startedAt = new Date().toISOString();
     this.#db
       .query(
@@ -1083,6 +1303,7 @@ export class Store {
       sources: [],
       error: null,
       usage: null,
+      workers: JSON.parse(workers),
       startedAt,
       finishedAt: null,
     };
@@ -1133,7 +1354,10 @@ export class Store {
   /** The busiest model first. Answers that ended before Claude reported their tokens are left out. */
   modelTotals(since: Date): ModelTotal[] {
     const rows = this.#db
-      .query("SELECT usage FROM turns WHERE usage IS NOT NULL AND startedAt >= ?")
+      .query(
+        `SELECT usage FROM (SELECT usage, startedAt FROM turns UNION ALL SELECT usage, startedAt FROM workers)
+         WHERE usage IS NOT NULL AND startedAt >= ?`,
+      )
       .all(since.toISOString()) as { usage: string }[];
     const totals = new Map<string, ModelTotal>();
     for (const row of rows) {

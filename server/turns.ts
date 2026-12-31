@@ -6,6 +6,7 @@ import type { Reader } from "./reader.ts";
 import type { Skills } from "./skills.ts";
 import type { NewPrompt, Store } from "./store.ts";
 import type { Upload } from "./uploads.ts";
+import { reportText, WorkerDesk, Workers } from "./workers.ts";
 
 type Running = { turn: Turn; abort: AbortController };
 /** Words arrive faster than anyone can see, so the page hears about them in small batches. */
@@ -17,6 +18,7 @@ const HOLD = 90_000;
 
 /** Runs one question at a time per space, and the waiting ones after it. A turn belongs to the server, so closing the page does not end it. */
 export class Turns {
+  readonly workers: Workers;
   #running = new Map<string, Running>();
   #held = new Map<string, { id: string; end: Timer }>();
   #listeners = new Map<string, Set<Listener>>();
@@ -30,6 +32,10 @@ export class Turns {
     this.#agent = agent;
     this.#reader = reader;
     this.#skills = skills;
+    this.workers = new Workers(store, agent, reader, skills, {
+      change: (spaceId) => this.#publishWorkers(spaceId),
+      done: (spaceId) => this.#next(spaceId),
+    });
   }
 
   /** Starts at once, or waits in line while the space is answering. Returns the turn when it started. */
@@ -78,13 +84,47 @@ export class Turns {
     this.#next(spaceId);
   }
 
-  #next(spaceId: string) {
+  /** Tells the user what workers found when that did not work before. One answer covers all of them. */
+  tell(spaceId: string) {
+    const left = this.#store.workers(spaceId).filter((w) => w.tell === "tap");
+    this.#store.setTell(
+      left.map((w) => w.id),
+      "auto",
+    );
+    this.#publishWorkers(spaceId);
+    this.#next(spaceId, true);
+  }
+
+  #next(spaceId: string, asked = false) {
+    if (this.#running.has(spaceId)) return;
+    if (!this.#store.spaces().some((s) => s.id === spaceId)) return;
+    if (this.#report(spaceId, asked)) return;
     const { waiting, paused } = this.#store.queue(spaceId);
     const first = waiting[0];
-    if (!first || paused || this.#running.has(spaceId)) return;
+    if (!first || paused) return;
     if (this.#held.get(spaceId)?.id === first.id) return;
-    if (!this.#store.spaces().some((s) => s.id === spaceId)) return;
     this.#start(spaceId, first.id);
+  }
+
+  /** Workers that are done go before the waiting prompts, because those may build on what was found. */
+  #report(spaceId: string, asked: boolean): boolean {
+    const done = this.#store
+      .workers(spaceId)
+      .filter((w) => w.status === "done" && w.tell === "auto")
+      .toReversed();
+    if (!done.length) return false;
+    // A new answer would close questions the user has not answered yet.
+    const last = this.#store.turns(spaceId).at(-1);
+    if (!asked && last?.status === "done" && last.cards.some((c) => c.kind === "questions"))
+      return false;
+    const id = this.#store.addReport(spaceId, done);
+    this.#store.setTell(
+      done.map((w) => w.id),
+      "told",
+    );
+    this.#start(spaceId, id);
+    this.#publishWorkers(spaceId);
+    return true;
   }
 
   #start(spaceId: string, id: string): Turn {
@@ -110,6 +150,7 @@ export class Turns {
     const running = this.#running.get(spaceId);
     if (running) listener({ turn: running.turn });
     listener({ queue: this.#store.queue(spaceId) });
+    listener({ workers: this.#store.workers(spaceId) });
     return () => listeners.delete(listener);
   }
 
@@ -143,8 +184,19 @@ export class Turns {
       const attachments = await this.#store.uploads(turn);
       abort.signal.throwIfAborted();
       turn.answer = await this.#agent.ask({
+        role: "main",
+        desk: this.#store.workerSettings().max
+          ? new WorkerDesk(this.workers, this.#store, this.#skills, space.id, asked.choice, onStep)
+          : null,
         space,
-        question: turn.question,
+        question: turn.workers.length
+          ? reportText(
+              turn.workers.map(({ id }) => {
+                const { report, ...job } = this.#store.workerJob(id);
+                return { ...job, report: report ?? "" };
+              }),
+            )
+          : turn.question,
         attachments,
         ...asked,
         skills: this.#skills,
@@ -178,6 +230,13 @@ export class Turns {
     });
     this.#store.finishTurn(finished);
     this.#running.delete(space.id);
+    if (turn.workers.length && status !== "done") {
+      this.#store.setTell(
+        turn.workers.map((w) => w.id),
+        "tap",
+      );
+      this.#publishWorkers(space.id);
+    }
     if (status !== "done") this.#store.pauseQueue(space.id, status);
     else if (
       !this.#store.queue(space.id).paused &&
@@ -195,6 +254,10 @@ export class Turns {
 
   #publishQueue(spaceId: string) {
     this.#tell(spaceId, { queue: this.#store.queue(spaceId) });
+  }
+
+  #publishWorkers(spaceId: string) {
+    this.#tell(spaceId, { workers: this.#store.workers(spaceId) });
   }
 
   #tell(spaceId: string, event: SpaceEvent) {

@@ -61,6 +61,14 @@ Copy `.env.example` to `.env` to change it, then start Co-Bench again.
 
 To look around without Claude, run `bun stand-in`. It gives sample answers and keeps its own library.
 
+## Adding your own sources
+
+Press "Add" in the library to choose or drop files, or to paste a link to a page, video or PDF. A file can have up to 48 MB.
+They are saved right away without Claude, and the agent sorts them into folders the next time it answers in that space.
+
+A PDF is kept whole, together with its text, so the agent can quote it by page and look at the drawings on a page. A scan
+has no text to search, but the agent can still look at its pages. A PDF with a password cannot be added.
+
 ## Reviews of your work
 
 Press "Review my work" on a roadmap task and add a photo, text or code. The review says what is good, what is missing and
@@ -71,6 +79,13 @@ enough", and only you tick the task. Claude can misread a small or blurry pictur
 
 Every open task on the roadmap has an "I'm stuck" button. When you tick nothing for seven days, Co-Bench also asks once
 about the next task when you open the space. That uses none of your Claude limit until you pick an answer.
+
+## Workers
+
+The agent hands research to workers, so you can keep talking. Each one shows above the prompt box with what it does now, and
+the agent tells you the result when it is done. Under "Workers" you set how many run at once, from off to four, and which
+model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the same plan
+limit as your chat. Nothing starts by itself after Co-Bench was closed.
 
 ## While it answers
 

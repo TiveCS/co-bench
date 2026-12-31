@@ -3,8 +3,11 @@ import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
 import type { Skills } from "./skills.ts";
 import type { Upload } from "./uploads.ts";
+import type { WorkerDesk } from "./workers.ts";
 
 export type Ask = {
+  /** A worker does one job and reports to the main agent. It never talks to the user. */
+  role: "main" | "worker";
   space: Space;
   question: string;
   /** Each with the id it is kept under. */
@@ -18,6 +21,8 @@ export type Ask = {
   sessionId: string | null;
   tools: LibraryTools;
   profile: ProfileTools;
+  /** Hands work to workers. Null for a worker itself, and when the user turned them off. */
+  desk: WorkerDesk | null;
   signal: AbortSignal;
   onStep: (step: Step) => void;
   /** The answer as written so far. It starts over when the agent goes back to work. */

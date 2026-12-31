@@ -49,6 +49,7 @@ test("a lost conversation is replaced by the recent answers", () => {
     error: null,
     usage: null,
     attachments: [],
+    workers: [],
     startedAt: null,
     finishedAt: null,
   };

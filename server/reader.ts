@@ -3,8 +3,9 @@ import { BlockList, isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
-import type { Picture, Source } from "../shared/types.ts";
-import { type Image, youtubeId } from "./store.ts";
+import { MAX_ADDED, type Picture, type Source } from "../shared/types.ts";
+import { isPdf, readPdf } from "./pdf.ts";
+import { type Image, type Original, youtubeId } from "./store.ts";
 import { readTranscript } from "./youtube.ts";
 
 /** Everything a source needs except what the agent writes about it. */
@@ -14,12 +15,23 @@ export type ReadPage = {
   text: string | null;
   image: Image | null;
   pictures?: NewPicture[];
+  /** What it calls itself. */
+  title?: string | null;
+  /** The file itself and its number of pages, for a PDF. */
+  original?: Original;
+  pages?: number;
   /** Why there is no text. */
   missing?: string;
 };
 export type Reader = (url: string) => Promise<ReadPage>;
 
-const MAX_BYTES = 8_000_000;
+/** The page is there, but its words cannot be had. The link can still be worth keeping. */
+export class Unreadable extends Error {}
+
+const MAX_BYTES = 8 * 1024 * 1024;
+const PATIENCE = 20_000;
+/** A book takes longer than a page. */
+const PDF_PATIENCE = 120_000;
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"];
 
 const PRIVATE = new BlockList();
@@ -52,33 +64,53 @@ export async function assertPublic(url: URL) {
 
 async function download(address: string): Promise<{ url: URL; type: string; bytes: Uint8Array }> {
   let url = new URL(address);
-  const signal = AbortSignal.timeout(20_000);
-  for (let hop = 0; hop < 6; hop++) {
-    await assertPublic(url);
-    const res = await fetch(url, {
-      redirect: "manual",
-      signal,
-      headers: {
-        "user-agent": "Mozilla/5.0 (compatible; reader)",
-        accept: "text/html,image/*;q=0.9,*/*;q=0.5",
-      },
-    });
-    const next = res.headers.get("location");
-    if (res.status >= 300 && res.status < 400 && next) {
-      url = new URL(next, url);
-      continue;
+  const stop = new AbortController();
+  const late = (after: number) =>
+    setTimeout(() => stop.abort(new Error("The page took too long to answer.")), after);
+  let timer = late(PATIENCE);
+  try {
+    for (let hop = 0; hop < 6; hop++) {
+      await assertPublic(url);
+      const res = await fetch(url, {
+        redirect: "manual",
+        signal: stop.signal,
+        headers: {
+          "user-agent": "Mozilla/5.0 (compatible; reader)",
+          accept: "text/html,application/pdf,image/*;q=0.9,*/*;q=0.5",
+        },
+      });
+      const next = res.headers.get("location");
+      if (res.status >= 300 && res.status < 400 && next) {
+        url = new URL(next, url);
+        continue;
+      }
+      if (!res.ok) {
+        const gone = res.status === 404 || res.status === 410;
+        throw new (gone ? Error : Unreadable)(
+          gone
+            ? "There is no page at this address."
+            : `The page answered with error ${res.status}.`,
+        );
+      }
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      let most = MAX_BYTES;
+      for await (const chunk of res.body ?? []) {
+        if (!size && isPdf(chunk)) {
+          most = MAX_ADDED;
+          clearTimeout(timer);
+          timer = late(PDF_PATIENCE);
+        }
+        size += chunk.length;
+        if (size > most) throw new Unreadable(`It is larger than ${most / 1024 / 1024} MB.`);
+        chunks.push(chunk);
+      }
+      return { url, type: res.headers.get("content-type") ?? "", bytes: Buffer.concat(chunks) };
     }
-    if (!res.ok) throw new Error(`The page answered with error ${res.status}.`);
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for await (const chunk of res.body ?? []) {
-      size += chunk.length;
-      if (size > MAX_BYTES) throw new Error("The page is too large to save.");
-      chunks.push(chunk);
-    }
-    return { url, type: res.headers.get("content-type") ?? "", bytes: Buffer.concat(chunks) };
+    throw new Error("The page redirects too many times.");
+  } finally {
+    clearTimeout(timer);
   }
-  throw new Error("The page redirects too many times.");
 }
 
 /** Older Japanese pages are often Shift_JIS or EUC-JP, named in the header or in a meta tag. */
@@ -147,7 +179,10 @@ export async function keepPictures(
 }
 
 /** The article as Markdown, without menus and ads, plus the address of its main picture. */
-export function extract(html: string, base: URL): { text: string; image: string | null } {
+export function extract(
+  html: string,
+  base: URL,
+): { text: string; image: string | null; title: string | null } {
   const { document } = parseHTML(html);
   const absolute = (value: string | null | undefined) => {
     try {
@@ -181,10 +216,12 @@ export function extract(html: string, base: URL): { text: string; image: string 
       .querySelector('meta[property="og:image"], meta[name="twitter:image"]')
       ?.getAttribute("content"),
   );
+  const named = document.querySelector('meta[property="og:title"]')?.getAttribute("content");
   const article = new Readability(document as unknown as Document).parse();
   const text = article?.content ? htmlToMarkdown(article.content) : "";
   return {
     text,
+    title: (named || article?.title)?.trim().slice(0, 200) || null,
     image: image ?? article?.content?.match(/<img[^>]+src="(https?:[^"]+)"/)?.[1] ?? null,
   };
 }
@@ -201,30 +238,53 @@ async function downloadImage(address: string | null): Promise<Image | null> {
   }
 }
 
+const fileName = (url: URL) => {
+  const last = url.pathname.split("/").findLast(Boolean) ?? url.hostname;
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+};
+
+export async function pdfPage(bytes: Uint8Array, name: string): Promise<ReadPage> {
+  const { text, pages, cover, title } = await readPdf(bytes);
+  return {
+    kind: "pdf",
+    text,
+    image: cover,
+    title,
+    pages,
+    original: { name: /\.pdf$/i.test(name) ? name : `${name}.pdf`, bytes },
+    ...(text === null && { missing: "Its pages are pictures without text, as in a scan." }),
+  };
+}
+
 export const readWeb: Reader = async (address) => {
   const video = youtubeId(new URL(address));
   if (video) {
     // The agent can misremember an address. This lookup fails when there is no such video.
-    await download(
+    const about = await download(
       `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${video}`)}`,
     );
+    const { title } = JSON.parse(new TextDecoder().decode(about.bytes)) as { title?: string };
     const [said, image] = await Promise.all([
       readTranscript(video),
       downloadImage(`https://i.ytimg.com/vi/${video}/hqdefault.jpg`),
     ]);
-    return { kind: "video", ...said, image };
+    return { kind: "video", ...said, image, title };
   }
   const { url, type, bytes } = await download(address);
+  if (isPdf(bytes)) return pdfPage(bytes, fileName(url));
   if (!/html/.test(type))
-    throw new Error("Only web pages and YouTube videos can be saved for now.");
+    throw new Error("Only web pages, PDFs and YouTube videos can be saved from a link.");
   const page = extract(decode(bytes, type), url);
-  if (page.text.length < 200)
-    throw new Error("This page has almost no readable text. Choose another source.");
+  if (page.text.length < 200) throw new Unreadable("This page has almost no readable text.");
   const [inside, image] = await Promise.all([
     keepPictures(page.text, async (link) => (await download(link)).bytes),
     downloadImage(page.image),
   ]);
-  return { kind: "page", ...inside, image };
+  return { kind: "page", ...inside, image, title: page.title };
 };
 
 export const htmlToMarkdown = (html: string) =>

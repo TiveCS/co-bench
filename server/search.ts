@@ -42,7 +42,9 @@ export function rank<T extends Searchable>(docs: T[], query: string): T[] {
     .map((x) => x.doc);
 }
 
-/** Text cut where its paragraphs end, so a piece still makes sense alone. `start` is where it sits. */
+const PAGE_MARK = "\n[Page ";
+
+/** Text cut where its paragraphs end, so a piece still makes sense alone. In a PDF a piece never runs over to the next page. `start` is where it sits. */
 export function pieces(text: string, length = 600): { text: string; start: number }[] {
   const out: { text: string; start: number }[] = [];
   let start = 0;
@@ -55,6 +57,8 @@ export function pieces(text: string, length = 600): { text: string; start: numbe
       const best = breaks.find(([at]) => at > start + length / 3);
       if (best) end = best[0] + best[1].length;
     }
+    const nextPage = text.indexOf(PAGE_MARK, start + 1);
+    if (nextPage > 0 && nextPage < end) end = nextPage + 1;
     if (text.slice(start, end).trim()) out.push({ text: text.slice(start, end).trim(), start });
     start = end;
   }

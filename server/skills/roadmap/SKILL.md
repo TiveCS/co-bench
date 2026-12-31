@@ -7,6 +7,8 @@ Make a roadmap this user can trust. They are new to the subject, so they cannot 
 
 If you do not know their goal and what they can do today, ask first with ask_user, then stop.
 
+**When you have the tool start_worker,** and the user did not ask you to do this yourself, let a worker do the reading: start one with everything under Research and, when it applies, the search under Learn how to teach it. Put those steps in its brief in full, with the user's goal, level, time and tastes, and ask it to report the stages it found in each course, the ids of what it saved, and where the teachers disagree. Tell the user in one sentence that you will draft the roadmap when this is done, and stop. When the report comes, open its main sources, then go on from Learn how to teach it.
+
 ## Research
 
 1. Search the library first. Sources saved for this goal count, so do not search for them again.

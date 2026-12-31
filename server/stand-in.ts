@@ -2,7 +2,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { EFFORTS } from "../shared/types.ts";
 import type { Card } from "../shared/cards.ts";
 import type { Roadmap, RoadmapPlan } from "../shared/roadmap.ts";
-import type { Agent } from "./agent.ts";
+import { type Agent, AgentError } from "./agent.ts";
 import type { Reader } from "./reader.ts";
 import type { Fetcher } from "./skills.ts";
 import type { Image } from "./store.ts";
@@ -392,6 +392,8 @@ export const standIn = (pause = 700): Agent => ({
     },
   }),
   async ask({
+    role,
+    desk,
     question,
     skill,
     space,
@@ -412,6 +414,34 @@ export const standIn = (pause = 700): Agent => ({
       }
       return answer;
     };
+    if (role === "worker") {
+      onUsage({ model: "claude-sonnet-5-6", effort: "medium", tokens: null });
+      onStep({ kind: "web", detail: question });
+      for (let i = 0; i < 6; i++) await step();
+      if (question.includes("broken")) throw new AgentError("Your Claude plan's limit is reached.");
+      const { url, title, reason, labels, folder } = PAGES[0]!;
+      await tools.save({ url, title, reason, labels, folder });
+      for (let i = 0; i < 6; i++) await step();
+      onUsage({
+        model: "claude-sonnet-5-6",
+        effort: "medium",
+        tokens: { read: 41_000, cached: 30_000, written: 900 },
+      });
+      return "Most teachers start with **one flat box** for the palm.";
+    }
+    if (question.startsWith("This message is from Co-Bench")) {
+      await step();
+      tools.show([JSON.parse(tools.search("hand"))[0].id]);
+      return write("Most teachers start with **one flat box**. I would do the same.");
+    }
+    if (question.startsWith("Look into ")) {
+      const title = question.replace("Look into ", "");
+      if (!desk) return write("I looked into it here, because workers are off.");
+      await step();
+      for (const part of title.split(" and "))
+        desk.start({ title: part, brief: `Find out about ${part}.`, skill: null });
+      return write(`I am having ${title} looked up. Keep going meanwhile.`);
+    }
     if (
       /^(I'm stuck|This task is|I had no time|Help me with|Tell me more|How much time)/.test(
         question,

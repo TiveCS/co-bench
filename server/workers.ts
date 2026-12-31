@@ -1,0 +1,227 @@
+import {
+  type AnswerUsage,
+  type Choice,
+  MODEL_JOBS,
+  type Space,
+  type Step,
+  type Worker,
+} from "../shared/types.ts";
+import { type Agent, AgentError } from "./agent.ts";
+import { LibraryTools } from "./library-tools.ts";
+import { ProfileTools } from "./profile-tools.ts";
+import type { Reader } from "./reader.ts";
+import type { Skills } from "./skills.ts";
+import type { Store } from "./store.ts";
+
+export type Job = { title: string; brief: string; skill: string | null };
+export type WorkerModel = keyof typeof MODEL_JOBS;
+
+/** Runs research beside the conversations, a few at a time for the whole program, because they share one plan. */
+export class Workers {
+  #running = new Map<string, AbortController>();
+  #store: Store;
+  #agent: Agent;
+  #reader: Reader;
+  #skills: Skills;
+  #onChange: (spaceId: string) => void;
+  #onDone: (spaceId: string) => void;
+
+  constructor(
+    store: Store,
+    agent: Agent,
+    reader: Reader,
+    skills: Skills,
+    on: { change: (spaceId: string) => void; done: (spaceId: string) => void },
+  ) {
+    this.#store = store;
+    this.#agent = agent;
+    this.#reader = reader;
+    this.#skills = skills;
+    this.#onChange = on.change;
+    this.#onDone = on.done;
+  }
+
+  /** `main` is what the conversation runs on. The result is told with it. */
+  add(spaceId: string, job: Job, choice: Choice, main: Choice): Worker {
+    const worker = this.#store.addWorker(spaceId, job, choice, main);
+    this.#onChange(spaceId);
+    this.next();
+    return worker;
+  }
+
+  /** Starts what waits, up to the maximum. With workers turned off, what was already handed over still gets its turn. */
+  next() {
+    const max = Math.max(1, this.#store.workerSettings().max);
+    while (this.#running.size < max) {
+      const worker = this.#store.nextWorker();
+      if (!worker) return;
+      const abort = new AbortController();
+      this.#running.set(worker.id, abort);
+      void this.#run(worker, abort);
+    }
+  }
+
+  /** Returns false when it is not waiting or running anymore. What it saved stays. */
+  stop(spaceId: string, id: string): boolean {
+    const worker = this.#store.worker(spaceId, id);
+    const running = this.#running.get(id);
+    if (running) running.abort();
+    else if (worker?.status === "waiting") {
+      this.#store.finishWorker({ ...worker, status: "stopped" }, null);
+      this.#onChange(spaceId);
+    } else return false;
+    return true;
+  }
+
+  stopAll(spaceId: string) {
+    for (const { id } of this.#store.workers(spaceId)) this.stop(spaceId, id);
+  }
+
+  /** The same job from the start. It finds in the library what was saved the first time. */
+  retry(spaceId: string, id: string): boolean {
+    if (!this.#store.restartWorker(spaceId, id)) return false;
+    this.#onChange(spaceId);
+    this.next();
+    return true;
+  }
+
+  async #run(worker: Worker, abort: AbortController) {
+    const { spaceId } = worker;
+    this.#store.beginWorker(worker);
+    this.#onChange(spaceId);
+    const { brief, skill, choice } = this.#store.workerJob(worker.id);
+    const onStep = (step: Step) => {
+      worker.steps.push(step);
+      this.#store.saveWorkerSteps(worker);
+      this.#onChange(spaceId);
+    };
+    const tools = new LibraryTools(this.#store, this.#reader, spaceId, onStep);
+    let report: string | null = null;
+    try {
+      report = await this.#agent.ask({
+        role: "worker",
+        space: this.#store.space(spaceId) as Space,
+        question: brief,
+        attachments: [],
+        skill: skill && this.#skills.enabled().includes(skill) ? skill : null,
+        skills: this.#skills,
+        choice,
+        history: [],
+        sessionId: null,
+        tools,
+        profile: new ProfileTools(this.#store, spaceId, onStep),
+        desk: null,
+        signal: abort.signal,
+        onStep,
+        onText: () => {},
+        onUsage: (usage: AnswerUsage) => {
+          worker.usage = usage;
+        },
+        onSession: () => {},
+      });
+      worker.status = abort.signal.aborted ? "stopped" : "done";
+    } catch (error) {
+      worker.status = abort.signal.aborted ? "stopped" : "failed";
+      if (worker.status === "failed") {
+        worker.error =
+          error instanceof AgentError
+            ? error.message
+            : `Something went wrong. ${error instanceof Error ? error.message : ""}`.trim();
+        console.error(error);
+      }
+    }
+    worker.finishedAt = new Date().toISOString();
+    const saved = [...tools.shown.values()].map((s) => `- "${s.title}", id ${s.id}`).join("\n");
+    this.#store.finishWorker(
+      worker,
+      report === null ? null : saved ? `${report}\n\nSaved in the library:\n${saved}` : report,
+    );
+    this.#running.delete(worker.id);
+    this.#onChange(spaceId);
+    this.next();
+    if (worker.status === "done") this.#onDone(spaceId);
+  }
+}
+
+/** What the agent of a conversation can do with workers during one answer. */
+export class WorkerDesk {
+  #workers: Workers;
+  #store: Store;
+  #skills: Skills;
+  #spaceId: string;
+  #main: Choice;
+  #onStep: (step: Step) => void;
+
+  constructor(
+    workers: Workers,
+    store: Store,
+    skills: Skills,
+    spaceId: string,
+    main: Choice,
+    onStep: (step: Step) => void,
+  ) {
+    this.#workers = workers;
+    this.#store = store;
+    this.#skills = skills;
+    this.#spaceId = spaceId;
+    this.#main = main;
+    this.#onStep = onStep;
+  }
+
+  /** The model the user set for every worker, or null when the agent suggests one for each job. */
+  get fixedModel(): string | null {
+    return this.#store.workerSettings().model;
+  }
+
+  start({ model, ...job }: Job & { model?: WorkerModel }): string {
+    const settings = this.#store.workerSettings();
+    if (!settings.max)
+      throw new Error("The user turned workers off. Do the research yourself, in this answer.");
+    if (job.skill && !this.#skills.enabled().includes(job.skill))
+      throw new Error(`There is no skill "${job.skill}" that is turned on.`);
+    const twin = this.#store
+      .workers(this.#spaceId)
+      .find((w) => isLive(w) && w.title.toLowerCase().trim() === job.title.toLowerCase().trim());
+    if (twin) throw new Error(`A worker already does "${twin.title}". Wait for its report.`);
+    const named = model ?? (settings.model ? null : "sonnet");
+    const choice: Choice = named
+      ? // Haiku takes no effort.
+        { model: named, effort: named === "haiku" ? null : "medium" }
+      : { model: settings.model, effort: settings.effort };
+    this.#onStep({ kind: "worker", detail: job.title });
+    const { id } = this.#workers.add(this.#spaceId, job, choice, this.#main);
+    const waits = this.#store.worker(this.#spaceId, id)?.status === "waiting";
+    return `${waits ? "It waits in line and starts by itself" : "Started"}, with id ${id}. The user sees it above the prompt box. You get its report in a new message when it is done, so do not wait for it and do not guess what it will find.`;
+  }
+
+  stop(id: string): string {
+    if (!this.#workers.stop(this.#spaceId, id))
+      throw new Error("No worker with that id is waiting or running.");
+    return "Stopped. What it saved is still in the library.";
+  }
+
+  /** The ones that matter for this answer, in a few lines. */
+  outline(): string {
+    return this.#store
+      .workers(this.#spaceId)
+      .filter((w) => isLive(w) || w.tell !== "told")
+      .map((w) => {
+        const state =
+          w.status === "done"
+            ? "done, and you get its report in a later message"
+            : (w.error ?? w.status);
+        return `- "${w.title}", id ${w.id}: ${state}`;
+      })
+      .join("\n");
+  }
+}
+
+const isLive = (w: Worker) => w.status === "waiting" || w.status === "running";
+
+/** What the agent reads when workers are done. Only the program writes this, so it never looks like the user's words. */
+export const reportText = (jobs: (Job & { report: string })[]) =>
+  [
+    "This message is from Co-Bench, not from the user. Research you handed to a worker is done:",
+    ...jobs.map((j) => `## ${j.title}\n\nYou asked for: ${j.brief}\n\nIts report:\n\n${j.report}`),
+    "Check the report before you pass it on. Open the sources that carry the main points, and look for gaps, weak sources and claims without one. Then tell the user the result, as the answer to what they wanted: the conclusion first, what it means for them, and how sure you are. Show the best sources with show_sources. If the report falls short, say what is missing. If this was one part of something bigger, such as a roadmap, go on with that now. Do not talk about workers or reports, only about what was found.",
+  ].join("\n\n");

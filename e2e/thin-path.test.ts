@@ -1824,3 +1824,196 @@ test.concurrent(
   },
   30_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "files and links the user adds are in the library right away (%i wide)",
+  async (width, height) => {
+    const server = start(`add-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await tab.getByRole("button", { name: /^Library/ }).click();
+    await shot("add-1-empty");
+    await tab.getByRole("button", { name: "Add files or a link" }).click();
+    const fixtures = join(import.meta.dir, "../test/fixtures");
+    const [chooser] = await Promise.all([
+      tab.waitForEvent("filechooser"),
+      tab.getByRole("button", { name: "Choose files" }).click(),
+    ]);
+    await chooser.setFiles(
+      ["hands.pdf", "scan.pdf", "locked.pdf"].map((name) => join(fixtures, name)),
+    );
+    const list = tab.getByRole("list", { name: "Files you added" });
+    await list.getByText(/locked with a password/).waitFor();
+
+    const link = tab.getByRole("textbox", { name: "Link" });
+    await link.fill("https://example.com/nowhere");
+    await tab.getByRole("button", { name: "Save link" }).click();
+    await tab.getByText(/This link could not be saved/).waitFor();
+    expect(await link.inputValue()).toBe("https://example.com/nowhere");
+    await shot("add-2-files");
+
+    // The same file again stays one source.
+    const [again] = await Promise.all([
+      tab.waitForEvent("filechooser"),
+      tab.getByRole("button", { name: "Choose files" }).click(),
+    ]);
+    await again.setFiles(join(fixtures, "hands.pdf"));
+    await tab.getByText("Already in your library").waitFor();
+    await tab.getByRole("button", { name: "Back to the library" }).click();
+    await tab.getByRole("button", { name: /^scan/ }).waitFor();
+    expect(await tab.getByRole("button", { name: /^hands/ }).count()).toBe(1);
+    await shot("add-3-library");
+
+    await tab.getByRole("button", { name: /^hands/ }).click();
+    await shot("add-4-open");
+    await tab.getByRole("button", { name: "Read the text" }).click();
+    const second = tab.getByRole("region", { name: "Page 2" });
+    await second.getByText("Knuckles sit on a curve").waitFor();
+    await second.getByRole("button", { name: "See the page" }).click();
+    const picture = second.getByRole("img", { name: "Page 2 of hands" });
+    await tab.waitForFunction(() =>
+      [...document.images].some((i) => i.alt === "Page 2 of hands" && i.naturalWidth > 500),
+    );
+    await picture.scrollIntoViewIfNeeded();
+    await shot("add-5-read");
+
+    // The file itself opens in the browser's own viewer.
+    const space = (await (await fetch(new URL("/api/spaces", server.url))).json()) as {
+      id: string;
+    }[];
+    const view = await (await fetch(new URL(`/api/spaces/${space[0]!.id}`, server.url))).json();
+    const hands = (view as { sources: { id: string; title: string }[] }).sources.find(
+      (s) => s.title === "hands",
+    );
+    const file = await fetch(
+      new URL(`/api/spaces/${space[0]!.id}/sources/${hands!.id}/original`, server.url),
+    );
+    expect(file.headers.get("content-type")).toBe("application/pdf");
+    expect(file.headers.get("content-disposition")).toStartWith("inline");
+    // The browser itself logs the two refusals.
+    expect(errors.filter((e) => !/status of (400|502)/.test(e))).toEqual([]);
+    await tab.close();
+    void server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "an upload goes on in another space, and one that lost its connection can be tried again",
+  async () => {
+    const server = start("add-away");
+    const { tab } = await open(server.url, 1280, 800);
+    await create(tab, "Drawing");
+    let fail = true;
+    let arrive = () => {};
+    const waiting = new Promise<void>((resolve) => (arrive = resolve));
+    await tab.route("**/add/file", async (route) => {
+      if (fail) return route.abort();
+      await waiting;
+      await route.continue();
+    });
+    await tab.getByRole("button", { name: /^Library/ }).click();
+    // Dropped on the open library, before anything was pressed.
+    const data = await tab.evaluateHandle(() => {
+      const files = new DataTransfer();
+      files.items.add(new File(["Boxes first"], "notes.md", { type: "text/markdown" }));
+      return files;
+    });
+    await tab.dispatchEvent("[role=dialog]", "dragenter", { dataTransfer: data });
+    const zone = tab.locator("[data-slot=dropzone]");
+    await zone.dispatchEvent("dragenter", { dataTransfer: data });
+    await zone.dispatchEvent("drop", { dataTransfer: data });
+    const list = tab.getByRole("list", { name: "Files you added" });
+    await list.getByText(/connection was lost/).waitFor();
+    fail = false;
+    await list.getByRole("button", { name: /retry|try again/i }).click();
+
+    await tab.keyboard.press("Escape");
+    await tab.getByRole("combobox", { name: "Space" }).click();
+    await tab.getByRole("combobox", { name: "Find a space" }).fill("Anatomy");
+    await tab.keyboard.press("Enter");
+    await create(tab, "Anatomy");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    arrive();
+    await tab.waitForTimeout(500);
+    const spaces = (await (await fetch(new URL("/api/spaces", server.url))).json()) as {
+      id: string;
+      name: string;
+    }[];
+    const counts = await Promise.all(
+      spaces.map(async ({ id, name }) => {
+        const view = await (await fetch(new URL(`/api/spaces/${id}`, server.url))).json();
+        return [name, (view as { sources: unknown[] }).sources.length];
+      }),
+    );
+    expect(Object.fromEntries(counts)).toEqual({ Drawing: 1, Anatomy: 0 });
+    await tab.close();
+    void server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "research goes to workers while the user keeps talking (%i wide)",
+  async (width, height) => {
+    const server = start(`workers-${width}`, 400);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await ask(tab, "Look into hands and broken faces and feet");
+    const dock = tab.getByRole("region", { name: "Workers" });
+    await dock.getByRole("button", { name: /^hands: Running/ }).waitFor();
+    await dock.getByRole("button", { name: "Cancel: feet" }).waitFor();
+    await tab.getByText("Keep going meanwhile.").waitFor();
+    await shot("workers-1-running");
+    // The worker in line is not wanted anymore, and the chat goes on.
+    await dock.getByRole("button", { name: "Cancel: feet" }).click();
+    await dock.getByRole("button", { name: /^feet: Stopped/ }).waitFor();
+    await dock.getByRole("button", { name: /^hands: Running/ }).click();
+    await tab.getByText("Searching the web: Find out about hands.").last().waitFor();
+    await shot("workers-2-open");
+    await tab.keyboard.press("Escape");
+    await ask(tab, "How will you teach me?");
+    await tab.getByText("By rules for drawing.").waitFor();
+    // A reload in the middle loses nothing.
+    await tab.reload();
+
+    await tab.getByRole("button", { name: "Research done: hands" }).waitFor({ timeout: 15_000 });
+    await tab.getByText("I would do the same.").waitFor();
+    await tab.getByRole("button", { name: "Library, 1" }).waitFor();
+    await shot("workers-3-told");
+    await tab.getByRole("button", { name: "Research done: hands" }).click();
+    await tab.getByText("Most teachers start with one flat box for the palm.").waitFor();
+    await tab.getByRole("heading", { name: "What the agent asked for" }).waitFor();
+    await tab.keyboard.press("Escape");
+
+    const broken = dock.getByRole("button", { name: /^broken faces: Failed/ });
+    await broken.click();
+    await tab.getByText("Your Claude plan's limit is reached.").last().waitFor();
+    await shot("workers-4-failed");
+    await tab.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await broken.waitFor({ state: "detached" });
+
+    await tab.getByRole("button", { name: "Workers", exact: true }).click();
+    const panel = tab.getByRole("dialog", { name: "Workers" });
+    await panel.getByRole("combobox", { name: "Worker model" }).click();
+    await tab.getByRole("option", { name: /Opus/ }).click();
+    await panel.getByRole("combobox", { name: "Worker effort" }).waitFor();
+    await shot("workers-5-panel");
+    await panel.getByRole("combobox", { name: "Workers at once" }).click();
+    await tab.getByRole("option", { name: "Off" }).click();
+    await panel.getByText("The agent does its research in the chat").waitFor();
+    await tab.reload();
+    await ask(tab, "Look into eyes");
+    await tab.getByText("because workers are off").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    void server.stop(true);
+  },
+  60_000,
+);
