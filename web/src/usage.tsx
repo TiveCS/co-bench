@@ -14,7 +14,7 @@ import { UsageMeter } from "@/components/ui/usage-meter";
 import { api } from "./api.ts";
 import { cn } from "@/lib/cn";
 
-const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+export const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** "claude-opus-5-6" reads as "Opus 5.6". Anything else stays as Claude wrote it. */
@@ -23,7 +23,7 @@ function modelName(id: string) {
   return family ? `${capital(family)} ${minor ? `${major}.${minor}` : major}` : id;
 }
 
-const modelAndEffort = ({ model, effort }: Pick<AnswerUsage, "model" | "effort">) =>
+export const modelAndEffort = ({ model, effort }: Pick<AnswerUsage, "model" | "effort">) =>
   [modelName(model), effort && `${effort} effort`].filter(Boolean).join(", ");
 
 function duration({ startedAt, finishedAt }: Turn) {

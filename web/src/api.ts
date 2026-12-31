@@ -18,6 +18,7 @@ import type {
   SpaceView,
   StorageStatus,
   Turn,
+  WorkerSettings,
 } from "../../shared/types.ts";
 import type { PromptAttachment } from "@/components/ui/prompt-input";
 import type { SpacePurpose } from "../../shared/space-purpose.ts";
@@ -106,6 +107,11 @@ export const api = {
   hold: (id: string, prompt: string, on: boolean) =>
     call<void>(`/spaces/${id}/queue/hold`, { id: prompt, on }),
   goOn: (id: string) => call<void>(`/spaces/${id}/queue/continue`, {}),
+  worker: (id: string, worker: string, action: "stop" | "retry" | "tell" | "dismiss") =>
+    call<void>(`/spaces/${id}/workers/${worker}/${action}`, {}),
+  workerReport: (id: string, worker: string) =>
+    call<{ brief: string; report: string | null }>(`/spaces/${id}/workers/${worker}/report`),
+  setWorkers: (settings: WorkerSettings) => call<void>("/workers", settings),
   skills: () => call<SkillList>("/skills"),
   skillText: (name: string) => call<SkillText>(`/skills/${name}/text`),
   writeSkill: (skill: SkillText, isNew: boolean) => call<SkillList>("/skills", { ...skill, isNew }),

@@ -4,7 +4,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/
 
 const KEY = "co-bench:model";
 const DEFAULT = "default";
-const EFFORT_NAMES: Record<Effort, string> = {
+export const EFFORT_NAMES: Record<Effort, string> = {
   low: "Low",
   medium: "Medium",
   high: "High",

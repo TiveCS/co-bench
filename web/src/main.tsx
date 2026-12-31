@@ -7,6 +7,7 @@ import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -24,10 +25,10 @@ import {
   type Space,
   type SpaceView,
   type Step,
-  type StepKind,
   type StorageStatus,
   type Turn,
   type Waiting,
+  type Worker,
 } from "../../shared/types.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../../shared/space-purpose.ts";
 import { Button } from "@/components/ui/button";
@@ -56,6 +57,8 @@ import { tasksOf } from "../../shared/roadmap.ts";
 import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
 import { reviewsByTask } from "./review.tsx";
 import { StuckQuestion } from "./stuck.tsx";
+import { STEP } from "./steps.ts";
+import { WorkerDock, WorkerReport, WorkersPanel } from "./workers.tsx";
 import { type Adding, useAdding } from "./adding.tsx";
 import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
 import { Gate } from "./gate.tsx";
@@ -414,6 +417,9 @@ function SpaceScreen({
   const last = useRef<HTMLElement>(null);
   /** Prompts that waited here. They start by themselves, maybe while the user still reads. */
   const queued = useRef(new Set<string>());
+  const savedByWorkers = useRef(0);
+  const [managingWorkers, setManagingWorkers] = useState(false);
+  const [report, setReport] = useState<Pick<Worker, "id" | "title"> | null>(null);
   const [unseen, setUnseen] = useState(false);
   const [dock, setDock] = useState(0);
   // The prompt grows with its text, and the newest question fills exactly what is left above it.
@@ -455,6 +461,18 @@ function SpaceScreen({
             for (const { id } of queue.waiting) queued.current.add(id);
             return setView((v) => v && { ...v, queue });
           }
+          if ("workers" in event) {
+            const { workers } = event;
+            setView((v) => v && { ...v, workers });
+            // What a worker saved is in the library right away.
+            const saved = workers.reduce(
+              (n, w) => n + w.steps.filter((s) => s.kind === "save" || s.kind === "inbox").length,
+              0,
+            );
+            if (saved > savedByWorkers.current) void load();
+            savedByWorkers.current = saved;
+            return;
+          }
           const { turn } = event;
           if (turn.status === "running") return update(turn);
           void load();
@@ -474,6 +492,7 @@ function SpaceScreen({
   const [before, setBefore] = useState<Set<string> | null>(null);
   if (view && !before) setBefore(new Set(turns.map((t) => t.id)));
   const newest = turns.at(-1)?.id;
+  const tells = !!turns.at(-1)?.workers.length;
   const fresh = !!newest && !!before && !before.has(newest);
   const reduce = useReducedMotion();
   const showNewest = useCallback(
@@ -486,7 +505,7 @@ function SpaceScreen({
   );
   useEffect(() => {
     // The user may still be reading the answer before it.
-    const waited = !!newest && fresh && queued.current.has(newest);
+    const waited = !!newest && fresh && (queued.current.has(newest) || tells);
     if (!waited) showNewest(fresh);
     if (!waited || !last.current) return;
     const seen = new IntersectionObserver(([entry]) => setUnseen(!entry?.isIntersecting), {
@@ -499,7 +518,7 @@ function SpaceScreen({
       seen.disconnect();
       setUnseen(false);
     };
-  }, [newest, fresh, showNewest]);
+  }, [newest, fresh, tells, showNewest]);
 
   // A skill that was just turned off or removed is no longer picked.
   const skill = skills.skills.find((s) => s.enabled && s.name === picked)?.name ?? null;
@@ -550,6 +569,7 @@ function SpaceScreen({
   };
   const askAgain = async (turn: Turn) => {
     try {
+      if (turn.workers[0]) return await api.worker(space.id, turn.workers[0].id, "tell");
       const files = await api.files(turn);
       await ask(
         turn.question,
@@ -684,6 +704,14 @@ function SpaceScreen({
   // Asked when the space opens. After the first new prompt, it waits for the next visit.
   const stuck =
     !fresh && !busy && !questions && !view?.queue.waiting.length ? view?.stuck : undefined;
+  const workerActions = {
+    models,
+    onStop: (w: Worker) => change(api.worker(space.id, w.id, "stop")),
+    onRetry: (w: Worker) => change(api.worker(space.id, w.id, "retry")),
+    onTell: (w: Worker) => change(api.worker(space.id, w.id, "tell")),
+    onDismiss: (w: Worker) => change(api.worker(space.id, w.id, "dismiss")),
+    onReport: setReport,
+  };
   const prompt = (
     <div className="flex w-full flex-col gap-3">
       {problem}
@@ -707,6 +735,7 @@ function SpaceScreen({
           onClose={() => change(api.stopAsking(space.id, stuck.task.id))}
         />
       )}
+      {view && <WorkerDock workers={view.workers} {...workerActions} />}
       {view && (
         <Queue
           spaceId={space.id}
@@ -771,6 +800,15 @@ function SpaceScreen({
           onClick={() => setPalette(true)}
         >
           Skills
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 text-[13px] text-fg-2"
+          leadingIcon={<UsersThreeIcon size={16} />}
+          onClick={() => setManagingWorkers(true)}
+        >
+          Workers
         </Button>
       </ModelChoice>
       <SkillPalette
@@ -918,6 +956,17 @@ function SpaceScreen({
                       {skillTitle(turn.steps[0].detail)}
                     </p>
                   )}
+                  {turn.workers.map((w) => (
+                    <Button
+                      key={w.id}
+                      size="sm"
+                      className="max-w-full self-start"
+                      leadingIcon={<UsersThreeIcon size={16} />}
+                      onClick={() => setReport(w)}
+                    >
+                      <span className="truncate">{`Research done: ${w.title}`}</span>
+                    </Button>
+                  ))}
                   {turn.question && (
                     <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
                       <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
@@ -976,6 +1025,20 @@ function SpaceScreen({
         </div>
       )}
       {view && (
+        <WorkersPanel
+          open={managingWorkers}
+          onOpenChange={setManagingWorkers}
+          workers={view.workers}
+          settings={view.workerSettings}
+          onSettings={(workerSettings) => {
+            setView({ ...view, workerSettings });
+            change(api.setWorkers(workerSettings));
+          }}
+          {...workerActions}
+        />
+      )}
+      <WorkerReport spaceId={space.id} worker={report} onClose={() => setReport(null)} />
+      {view && (
         <Library
           spaceId={space.id}
           sources={view.sources}
@@ -1025,23 +1088,6 @@ function SpaceScreen({
     </div>
   );
 }
-
-const STEP: Record<StepKind, string> = {
-  library: "Looking in your library",
-  web: "Searching the web",
-  videos: "Looking for videos",
-  open: "Opening a page",
-  read: "Reading",
-  save: "Saving",
-  remember: "Remembering",
-  organize: "Tidying your library",
-  delete: "Deleting",
-  inbox: "Leaving more in your inbox",
-  roadmap: "Updating your roadmap",
-  purpose: "Changing what this space is for",
-  teaching: "Learning how to teach this",
-  skill: "Using a skill",
-};
 
 /** Repeated steps of one kind read as one line that keeps changing. */
 const grouped = (steps: Step[]) =>

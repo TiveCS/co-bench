@@ -80,6 +80,13 @@ enough", and only you tick the task. Claude can misread a small or blurry pictur
 Every open task on the roadmap has an "I'm stuck" button. When you tick nothing for seven days, Co-Bench also asks once
 about the next task when you open the space. That uses none of your Claude limit until you pick an answer.
 
+## Workers
+
+The agent hands research to workers, so you can keep talking. Each one shows above the prompt box with what it does now, and
+the agent tells you the result when it is done. Under "Workers" you set how many run at once, from off to four, and which
+model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the same plan
+limit as your chat. Nothing starts by itself after Co-Bench was closed.
+
 ## While it answers
 
 Keep writing. What you send while an answer runs waits in a list above the prompt box, with its files, and is sent when its

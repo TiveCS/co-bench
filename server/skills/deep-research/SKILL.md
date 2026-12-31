@@ -5,6 +5,8 @@ description: Research a topic properly across many sources and keep the findings
 
 Research this for the user: $ARGUMENTS
 
+**When you have the tool start_worker,** and the user did not ask you to do this yourself, hand it over: settle the topic first, then call start_worker with this skill (deep-research) and a full brief, tell the user in one sentence, and stop here. The steps below are for whoever does the research.
+
 If no topic is given, use what the conversation is about. If it is still unclear, ask one short question and stop.
 
 1. **Look at what is known.** Search the library first, and use what you know about the user to decide what a useful result looks like.
@@ -21,7 +23,7 @@ If no topic is given, use what the conversation is about. If it is still unclear
    - One section for each smaller question, short, with a link after each claim: [name](address).
    - A table, when options are compared.
    - What is uncertain, disputed or not found.
-8. **If the user wanted a roadmap,** make it with set_roadmap from the findings. Name the sources behind each stage in sourceIds, and where they disagree in choice.
+8. **If the user wanted a roadmap,** make it with set_roadmap from the findings. Without that tool, describe the stages in your last message instead. Name the sources behind each stage in sourceIds, and where they disagree in choice.
 9. **Answer in the chat** with the conclusion, the first step to take, and how sure you are. When you left out a source the user would expect, such as a famous course, say why in one sentence. The page counts what you opened and kept, so do not. The note holds the rest, so do not repeat it.
 
 Only link to pages you opened. If a page could not be opened, do not use it as a source. Never fill a gap with a guess.

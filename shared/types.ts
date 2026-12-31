@@ -67,7 +67,8 @@ export type StepKind =
   | "roadmap"
   | "purpose"
   | "teaching"
-  | "skill";
+  | "skill"
+  | "worker";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused and costs far less. */
@@ -110,6 +111,44 @@ export type Turn = {
   sources: Source[];
   error: string | null;
   usage: AnswerUsage | null;
+  /** The finished workers this answer tells about. It then has no question from the user. */
+  workers: Pick<Worker, "id" | "title">[];
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+/** What each model is suggested for when the agent picks one for a worker. */
+export const MODEL_JOBS = {
+  haiku: "a simple job, such as finding five videos",
+  sonnet: "normal research",
+  opus: "sources that disagree, or a mistake that would cost the user a lot, such as a roadmap",
+};
+
+export const MAX_WORKERS = 4;
+
+/** Applies to every space, because all workers use the same plan. */
+export type WorkerSettings = {
+  /** How many run at once. With 0 the agent does its research in the conversation. */
+  max: number;
+  /** Null lets the agent suggest one for each job. */
+  model: string | null;
+  effort: Effort | null;
+};
+
+/** One piece of research that runs beside the conversation. */
+export type Worker = {
+  id: string;
+  spaceId: string;
+  title: string;
+  status: "waiting" | "running" | "done" | "stopped" | "failed";
+  /** The model it was given. */
+  model: string | null;
+  steps: Step[];
+  error: string | null;
+  usage: AnswerUsage | null;
+  /** Whether the agent told the user the result. "tap" waits until the user asks for it. */
+  tell: "auto" | "tap" | "told";
+  dismissed: boolean;
   startedAt: string | null;
   finishedAt: string | null;
 };
@@ -129,7 +168,7 @@ export type Queue = { waiting: Waiting[]; paused: Pause | null };
 export const MAX_WAITING = 20;
 
 /** What the page hears while it is open. */
-export type SpaceEvent = { turn: Turn } | { queue: Queue };
+export type SpaceEvent = { turn: Turn } | { queue: Queue } | { workers: Worker[] };
 
 export const MAX_FACT = 200;
 
@@ -161,6 +200,9 @@ export type SpaceView = {
   teaching: Teaching | null;
   turns: Turn[];
   queue: Queue;
+  /** Newest first. */
+  workers: Worker[];
+  workerSettings: WorkerSettings;
   facts: Fact[];
 };
 

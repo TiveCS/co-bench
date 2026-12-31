@@ -1955,3 +1955,65 @@ test.concurrent(
   },
   60_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "research goes to workers while the user keeps talking (%i wide)",
+  async (width, height) => {
+    const server = start(`workers-${width}`, 400);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await ask(tab, "Look into hands and broken faces and feet");
+    const dock = tab.getByRole("region", { name: "Workers" });
+    await dock.getByRole("button", { name: /^hands: Running/ }).waitFor();
+    await dock.getByRole("button", { name: "Cancel: feet" }).waitFor();
+    await tab.getByText("Keep going meanwhile.").waitFor();
+    await shot("workers-1-running");
+    // The worker in line is not wanted anymore, and the chat goes on.
+    await dock.getByRole("button", { name: "Cancel: feet" }).click();
+    await dock.getByRole("button", { name: /^feet: Stopped/ }).waitFor();
+    await dock.getByRole("button", { name: /^hands: Running/ }).click();
+    await tab.getByText("Searching the web: Find out about hands.").last().waitFor();
+    await shot("workers-2-open");
+    await tab.keyboard.press("Escape");
+    await ask(tab, "How will you teach me?");
+    await tab.getByText("By rules for drawing.").waitFor();
+    // A reload in the middle loses nothing.
+    await tab.reload();
+
+    await tab.getByRole("button", { name: "Research done: hands" }).waitFor({ timeout: 15_000 });
+    await tab.getByText("I would do the same.").waitFor();
+    await tab.getByRole("button", { name: "Library, 1" }).waitFor();
+    await shot("workers-3-told");
+    await tab.getByRole("button", { name: "Research done: hands" }).click();
+    await tab.getByText("Most teachers start with one flat box for the palm.").waitFor();
+    await tab.getByRole("heading", { name: "What the agent asked for" }).waitFor();
+    await tab.keyboard.press("Escape");
+
+    const broken = dock.getByRole("button", { name: /^broken faces: Failed/ });
+    await broken.click();
+    await tab.getByText("Your Claude plan's limit is reached.").last().waitFor();
+    await shot("workers-4-failed");
+    await tab.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await broken.waitFor({ state: "detached" });
+
+    await tab.getByRole("button", { name: "Workers", exact: true }).click();
+    const panel = tab.getByRole("dialog", { name: "Workers" });
+    await panel.getByRole("combobox", { name: "Worker model" }).click();
+    await tab.getByRole("option", { name: /Opus/ }).click();
+    await panel.getByRole("combobox", { name: "Worker effort" }).waitFor();
+    await shot("workers-5-panel");
+    await panel.getByRole("combobox", { name: "Workers at once" }).click();
+    await tab.getByRole("option", { name: "Off" }).click();
+    await panel.getByText("The agent does its research in the chat").waitFor();
+    await tab.reload();
+    await ask(tab, "Look into eyes");
+    await tab.getByText("because workers are off").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    void server.stop(true);
+  },
+  60_000,
+);

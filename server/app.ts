@@ -2,7 +2,14 @@ import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { SPACE_PURPOSES } from "../shared/space-purpose.ts";
 import { z } from "zod";
-import { EFFORTS, MAX_FACT, MAX_WAITING, type Session, type Space } from "../shared/types.ts";
+import {
+  EFFORTS,
+  MAX_FACT,
+  MAX_WAITING,
+  MAX_WORKERS,
+  type Session,
+  type Space,
+} from "../shared/types.ts";
 import { addFile, addLink, linkIn } from "./adding.ts";
 import type { Agent } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
@@ -50,13 +57,18 @@ const SettleInput = z.object({ use: z.enum(["new", "old"]) });
 const AskedInput = z.object({ id: z.string() });
 const TickInput = z.object({ id: z.string(), done: z.boolean() });
 const ShelfInput = z.object({ on: z.boolean() });
+const ModelName = z
+  .string()
+  .regex(/^[\w.[\]-]{1,80}$/)
+  .nullable();
+const WorkersInput = z.object({
+  max: z.number().int().min(0).max(MAX_WORKERS),
+  model: ModelName,
+  effort: z.enum(EFFORTS).nullable(),
+});
 const AskInput = z.object({
   question: z.string().trim().max(20_000),
-  model: z
-    .string()
-    .regex(/^[\w.[\]-]{1,80}$/)
-    .nullable()
-    .default(null),
+  model: ModelName.default(null),
   effort: z.enum(EFFORTS).nullable().default(null),
   skill: z.string().nullable().default(null),
 });
@@ -274,6 +286,15 @@ export function serve({
         ),
       },
       "/api/storage": { GET: local(() => Response.json(store.files.status())) },
+      "/api/workers": {
+        POST: local(async (req) => {
+          const input = WorkersInput.safeParse(await req.json().catch(() => null));
+          if (!input.success) return notFound();
+          store.setWorkerSettings(input.data);
+          turns.workers.next();
+          return new Response(null, { status: 204 });
+        }),
+      },
       "/api/spaces": {
         GET: local(() => Response.json(store.spaces())),
         POST: local(async (req) => {
@@ -290,6 +311,7 @@ export function serve({
       "/api/spaces/:id/delete": {
         POST: inSpace((space) => {
           turns.stop(space.id);
+          turns.workers.stopAll(space.id);
           store.deleteSpace(space.id);
           return new Response(null, { status: 204 });
         }),
@@ -380,6 +402,24 @@ export function serve({
       "/api/spaces/:id/stop": {
         POST: inSpace((space) => {
           turns.stop(space.id);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/workers/:worker/:action": {
+        GET: inSpace((space, _req, { worker, action }) => {
+          if (action !== "report" || !store.worker(space.id, worker!)) return notFound();
+          const { brief, report } = store.workerJob(worker!);
+          return Response.json({ brief, report });
+        }),
+        POST: inSpace((space, _req, params) => {
+          const worker = store.worker(space.id, params.worker!);
+          if (!worker) return notFound();
+          const { id } = worker;
+          if (params.action === "stop") turns.workers.stop(space.id, id);
+          else if (params.action === "retry") turns.workers.retry(space.id, id);
+          else if (params.action === "tell") turns.tell(space.id);
+          else if (params.action === "dismiss") store.dismissWorker(space.id, id);
+          else return notFound();
           return new Response(null, { status: 204 });
         }),
       },
