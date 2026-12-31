@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Agent, Ask } from "../server/agent.ts";
+import { type Agent, type Ask, LimitError } from "../server/agent.ts";
 import { Skills } from "../server/skills.ts";
 import { standInFetcher, standInReader } from "../server/stand-in.ts";
 import { type NewPrompt, Store } from "../server/store.ts";
@@ -18,6 +18,7 @@ let asked: (Ask & { finish: (answer?: string) => void; fail: (error: Error) => v
 
 const agent: Agent = {
   login: () => Promise.reject(new Error("not needed")),
+  gemini: () => Promise.reject(new Error("not needed")),
   ask: (ask) =>
     new Promise((resolve, reject) => {
       ask.signal.addEventListener("abort", () => reject(new Error("stopped")));
@@ -99,6 +100,23 @@ test("Stop and a failed answer pause the rest, and something new can still be as
   });
   // The conversation reads in the order it happened.
   expect(talk()).toEqual(["one stopped", "new done", "two failed"]);
+});
+
+test("another model takes over the failed question first, then everything that waits", async () => {
+  for (const question of ["one", "two"]) turns.ask(space, prompt(question));
+  await settle();
+  const resetsAt = new Date(Date.now() + 60_000).toISOString();
+  running().fail(new LimitError("Your plan is used up.", resetsAt));
+  await settle();
+  expect(store.turns(space.id).at(-1)).toMatchObject({ status: "failed", planLimit: { resetsAt } });
+  const choice = { model: "gemini-4-neon", effort: null };
+  store.handOver(space.id, choice);
+  turns.ask(space, prompt("one", { choice }));
+  await settle();
+  expect(running()).toMatchObject({ question: "one", choice });
+  running().finish();
+  await settle();
+  expect(running()).toMatchObject({ question: "two", choice });
 });
 
 test("when the agent asks something, the rest waits for the answer and then goes on", async () => {

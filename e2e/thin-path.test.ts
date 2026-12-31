@@ -2261,3 +2261,109 @@ test.concurrent.each([
   },
   60_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [360, 780],
+])(
+  "Gemini goes on when Claude's plan is used up, and Claude comes back (%i wide)",
+  async (width, height) => {
+    const server = start(`gemini-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    const model = tab.getByRole("combobox", { name: "Model" });
+    await model.getByText("Default").first().waitFor();
+
+    // Each provider has a tab, and the search looks through both.
+    await model.click();
+    const picker = tab.getByRole("dialog", { name: "Pick a model" });
+    await picker.getByRole("option", { name: /Haiku/ }).waitFor();
+    expect(await picker.getByRole("option", { name: /Gemini/ }).count()).toBe(0);
+    await shot("gemini-1-claude-tab");
+    await picker.getByRole("radio", { name: "Gemini" }).click();
+    await picker.getByRole("option", { name: /Gemini 4 Neon/ }).waitFor();
+    expect(await picker.getByRole("option", { name: /Haiku/ }).count()).toBe(0);
+    await shot("gemini-2-gemini-tab");
+    const search = picker.getByRole("combobox", { name: "Search by name" });
+    await search.fill("haiku");
+    await picker.getByRole("option", { name: /Haiku/ }).waitFor();
+    expect(await picker.getByRole("option").count()).toBe(1);
+    await search.fill("nothing like this");
+    await picker.getByText("No model with that name.").waitFor();
+    await search.fill("flash");
+    await picker.getByRole("option", { name: /Flash/ }).waitFor();
+    await search.press("Enter");
+    await picker.waitFor({ state: "detached" });
+    await model.getByText("Gemini 3.8 Flash").first().waitFor();
+
+    // A model picked by hand stays, also after a reload.
+    await tab.reload();
+    await model.getByText("Gemini 3.8 Flash").first().waitFor();
+    await ask(tab, "How long is a thumb?");
+    await tab.getByText("Gemini here. Hello.").waitFor();
+    await tab.getByText("Answered by Gemini").waitFor();
+    await shot("gemini-3-answer");
+
+    await model.click();
+    await picker.getByRole("radio", { name: "Claude" }).click();
+    await picker.getByRole("option", { name: /Default/ }).click();
+    await model.getByText("Default").first().waitFor();
+    await ask(tab, "The plan is used up for a moment");
+    await tab.getByRole("button", { name: "Continue with Gemini" }).waitFor();
+    await shot("gemini-4-limit");
+    await tab.getByRole("button", { name: "Continue with Gemini" }).click();
+    await tab.getByText(/Gemini answers until/).waitFor();
+    await tab.getByText('Before this you asked "How long is a thumb?".').waitFor();
+    await model.getByText("Gemini").first().waitFor();
+    await shot("gemini-5-goes-on");
+    // Claude is back by itself once its limit has reset.
+    await model.getByText("Default").first().waitFor({ timeout: 15_000 });
+
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "a used up plan without Gemini says how to sign in",
+  async () => {
+    const server = start("gemini-missing");
+    const { tab } = await open(server.url, 390, 844);
+    let ready = false;
+    await tab.route("**/api/gemini", (route) =>
+      ready
+        ? route.continue()
+        : route.fulfill({
+            json: { state: "signed-out", reason: "Run bun run gemini on the server to sign in." },
+          }),
+    );
+    await tab.reload();
+    await create(tab, "Drawing");
+    const model = tab.getByRole("combobox", { name: "Model" });
+    await model.click();
+    const picker = tab.getByRole("dialog", { name: "Pick a model" });
+    await picker.getByRole("radio", { name: "Gemini" }).click();
+    await picker.getByText("Run bun run gemini on the server to sign in.").waitFor();
+    if (shots) await tab.screenshot({ path: join(shots, "gemini-6-signed-out-390.png") });
+    await tab.keyboard.press("Escape");
+    await ask(tab, "The plan is used up");
+    await tab.getByRole("button", { name: "Continue with Gemini" }).click();
+    await tab.getByText("Run bun run gemini on the server to sign in.").waitFor();
+    // Nothing was switched, and a login made meanwhile counts at the next try.
+    await model.getByText("Default").first().waitFor();
+    ready = true;
+    await tab.getByRole("button", { name: "Continue with Gemini" }).click();
+    await tab.getByText("Answered by Gemini").waitFor();
+
+    // Gemini can run out too. Then nothing takes over.
+    await ask(tab, "everything is used up");
+    await tab.getByText("Your Google plan's limit for Gemini is reached.").waitFor();
+    await tab.getByRole("button", { name: "Ask again" }).waitFor();
+    expect(await tab.getByRole("button", { name: "Continue with Gemini" }).count()).toBe(0);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);

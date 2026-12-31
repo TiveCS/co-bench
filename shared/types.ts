@@ -93,6 +93,14 @@ export type Effort = (typeof EFFORTS)[number];
 /** A model the signed-in account can use, with the effort levels it takes. */
 export type ModelOption = { id: string; name: string; description: string; efforts: Effort[] };
 
+/** Gemini is there when Antigravity is installed and signed in on the computer that runs Co-Bench. */
+export type GeminiStatus =
+  | { state: "ok"; models: ModelOption[] }
+  | { state: "missing" | "signed-out" | "failed"; reason: string };
+
+/** The model a prompt is sent with says who answers it. */
+export const isGemini = (model: string | null | undefined) => !!model?.startsWith("gemini-");
+
 /** Null leaves it to Claude's own default. */
 export type Choice = { model: string | null; effort: Effort | null };
 
@@ -110,6 +118,8 @@ export type Turn = {
   /** Sources the answer shows as cards, in order. */
   sources: Source[];
   error: string | null;
+  /** Set when it failed because a plan was used up. */
+  planLimit: { resetsAt: string | null } | null;
   usage: AnswerUsage | null;
   /** The finished workers this answer tells about. It then has no question from the user. */
   workers: Pick<Worker, "id" | "title">[];

@@ -91,7 +91,11 @@ const toWorker = ({ choice, steps, usage, dismissed, ...row }: WorkerRow): Worke
 /** Older ones are only kept for the answers that tell about them. */
 const RECENT_WORKERS = 20;
 
-type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments" | "workers"> & {
+type TurnRow = Omit<
+  Turn,
+  "steps" | "cards" | "sources" | "usage" | "planLimit" | "attachments" | "workers"
+> & {
+  planLimit: string | null;
   workers: string;
   steps: string;
   cards: string;
@@ -110,7 +114,7 @@ const DELETED_SPACES = "(SELECT id FROM spaces WHERE deletedAt IS NOT NULL)";
 const ALIVE = `((s.deletedAt IS NULL AND s.spaceId NOT IN ${DELETED_SPACES})
   OR s.id IN (SELECT sourceId FROM shared WHERE spaceId NOT IN ${DELETED_SPACES}))`;
 const TURN =
-  "id, spaceId, question, status, steps, answer, cards, sourceIds, error, usage, workers, startedAt, finishedAt";
+  "id, spaceId, question, status, steps, answer, cards, sourceIds, error, planLimit, usage, workers, startedAt, finishedAt";
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
@@ -374,6 +378,14 @@ export class Store {
         ALTER TABLE library ADD COLUMN workers TEXT NOT NULL DEFAULT '{"max":2,"model":null,"effort":null}';
         ALTER TABLE turns ADD COLUMN workers TEXT NOT NULL DEFAULT '[]';
         PRAGMA user_version = 19;
+        COMMIT;
+      `);
+    }
+    if (version < 20) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE turns ADD COLUMN planLimit TEXT;
+        PRAGMA user_version = 20;
         COMMIT;
       `);
     }
@@ -1102,8 +1114,9 @@ export class Store {
         `SELECT ${TURN} FROM turns WHERE spaceId = ? AND status NOT IN ('waiting', 'canceled') ORDER BY rowid`,
       )
       .all(spaceId) as TurnRow[];
-    return rows.map(({ steps, cards, sourceIds, usage, workers, ...row }) => ({
+    return rows.map(({ steps, cards, sourceIds, usage, planLimit, workers, ...row }) => ({
       ...row,
+      planLimit: planLimit === null ? null : (JSON.parse(planLimit) as Turn["planLimit"]),
       workers: JSON.parse(workers) as Turn["workers"],
       attachments: this.#attachments(row.id),
       steps: JSON.parse(steps) as Step[],
@@ -1306,6 +1319,19 @@ export class Store {
     return id;
   }
 
+  /** Gives everything that would still go to an empty plan to another model: waiting prompts, and what workers find. */
+  handOver(spaceId: string, choice: Choice) {
+    const to = JSON.stringify(choice);
+    // The queue stopped because of the empty plan, so it goes on after the question that is asked again.
+    if (this.queue(spaceId).paused === "failed") this.pauseQueue(spaceId, null);
+    this.#db
+      .query("UPDATE turns SET choice = ? WHERE spaceId = ? AND status = 'waiting'")
+      .run(to, spaceId);
+    this.#db
+      .query("UPDATE workers SET main = ? WHERE spaceId = ? AND tell != 'told'")
+      .run(to, spaceId);
+  }
+
   isWaiting(spaceId: string, id: string): boolean {
     return !!this.#db
       .query("SELECT 1 FROM turns WHERE id = ? AND spaceId = ? AND status = 'waiting'")
@@ -1354,6 +1380,7 @@ export class Store {
       cards: [],
       sources: [],
       error: null,
+      planLimit: null,
       usage: null,
       workers: JSON.parse(workers),
       startedAt,
@@ -1388,7 +1415,7 @@ export class Store {
   finishTurn(turn: Turn & { status: Exclude<TurnStatus, "running"> }) {
     this.#db
       .query(
-        "UPDATE turns SET status = ?, steps = ?, answer = ?, cards = ?, sourceIds = ?, error = ?, usage = ?, finishedAt = ? WHERE id = ?",
+        "UPDATE turns SET status = ?, steps = ?, answer = ?, cards = ?, sourceIds = ?, error = ?, planLimit = ?, usage = ?, finishedAt = ? WHERE id = ?",
       )
       .run(
         turn.status,
@@ -1397,6 +1424,7 @@ export class Store {
         JSON.stringify(turn.cards),
         JSON.stringify(turn.sources.map((s) => s.id)),
         turn.error,
+        turn.planLimit && JSON.stringify(turn.planLimit),
         turn.usage && JSON.stringify(turn.usage),
         turn.finishedAt,
         turn.id,

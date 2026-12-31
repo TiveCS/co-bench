@@ -8,6 +8,7 @@ import {
   MAX_FACT,
   MAX_WAITING,
   MAX_WORKERS,
+  type GeminiStatus,
   type Session,
   type Space,
 } from "../shared/types.ts";
@@ -67,12 +68,15 @@ const WorkersInput = z.object({
   model: ModelName,
   effort: z.enum(EFFORTS).nullable(),
 });
-const AskInput = z.object({
-  question: z.string().trim().max(20_000),
+const ChoiceInput = z.object({
   model: ModelName.default(null),
   effort: z.enum(EFFORTS).nullable().default(null),
+});
+const AskInput = ChoiceInput.extend({
+  question: z.string().trim().max(20_000),
   skill: z.string().nullable().default(null),
 });
+const GEMINI_FRESH = 10 * 60_000;
 const EditInput = z.object({
   id: z.string(),
   question: z.string().trim().max(20_000),
@@ -211,6 +215,16 @@ export function serve({
       return space ? handler(space, req, params) : notFound();
     });
 
+  // Each look starts a program, and every open tab asks. A login that failed is looked at again each time.
+  let looked: { at: number; status: Promise<GeminiStatus> } | null = null;
+  const geminiStatus = async () => {
+    if (!looked || Date.now() - looked.at > GEMINI_FRESH)
+      looked = { at: Date.now(), status: agent.gemini() };
+    const status = await looked.status;
+    if (status.state !== "ok") looked = null;
+    return status;
+  };
+
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
@@ -247,6 +261,7 @@ export function serve({
         ),
       },
       "/api/login": { GET: local(async () => Response.json(await agent.login())) },
+      "/api/gemini": { GET: local(async () => Response.json(await geminiStatus())) },
       "/api/usage": {
         GET: local(() => Response.json(store.modelTotals(new Date(Date.now() - WEEK)))),
       },
@@ -403,6 +418,14 @@ export function serve({
       "/api/spaces/:id/queue/continue": {
         POST: inSpace((space) => {
           turns.goOn(space.id);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/hand-over": {
+        POST: inSpace(async (space, req) => {
+          const choice = ChoiceInput.safeParse(await req.json().catch(() => null));
+          if (!choice.success) return Response.json({ error: "Pick a model." }, { status: 400 });
+          store.handOver(space.id, choice.data);
           return new Response(null, { status: 204 });
         }),
       },

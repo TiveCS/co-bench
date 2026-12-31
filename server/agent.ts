@@ -1,4 +1,13 @@
-import type { AnswerUsage, Choice, LoginStatus, Space, Step, Turn } from "../shared/types.ts";
+import { isGemini } from "../shared/types.ts";
+import type {
+  AnswerUsage,
+  Choice,
+  GeminiStatus,
+  LoginStatus,
+  Space,
+  Step,
+  Turn,
+} from "../shared/types.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
 import type { Skills } from "./skills.ts";
@@ -32,11 +41,32 @@ export type Ask = {
   onSession: (id: string | null) => void;
 };
 
-/** Whatever answers questions: Claude, or the stand-in that tests use. */
+/** Whatever answers questions: Claude and Gemini, or the stand-in that tests use. */
 export type Agent = {
   login: () => Promise<LoginStatus>;
+  /** Whether Gemini can answer too, and with which models. */
+  gemini: () => Promise<GeminiStatus>;
   /** Resolves with the answer in Markdown. An AgentError carries a message the user can act on. */
   ask: (ask: Ask) => Promise<string>;
 };
 
+/** The picked model decides who answers. Workers always run on the Claude plan. */
+export const both = (
+  claude: Omit<Agent, "gemini">,
+  gemini: { status: Agent["gemini"]; ask: Agent["ask"] },
+): Agent => ({
+  login: claude.login,
+  gemini: gemini.status,
+  ask: (ask) => (isGemini(ask.choice.model) ? gemini.ask(ask) : claude.ask(ask)),
+});
+
 export class AgentError extends Error {}
+
+/** The plan is used up, so asking again only helps after the reset, or with another plan. */
+export class LimitError extends AgentError {
+  readonly resetsAt: string | null;
+  constructor(message: string, resetsAt: string | null) {
+    super(message);
+    this.resetsAt = resetsAt;
+  }
+}
