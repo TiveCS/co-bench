@@ -769,7 +769,7 @@ test("a space made before purposes existed is for learning", () => {
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();

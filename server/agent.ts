@@ -29,6 +29,8 @@ export type Ask = {
   /** Finished turns, oldest first. Used when Claude no longer has the conversation. */
   history: Turn[];
   sessionId: string | null;
+  /** What that conversation already holds about the space, so only changes are sent. */
+  told: Told;
   tools: LibraryTools;
   profile: ProfileTools;
   /** Hands work to workers. Null for a worker itself, and when the user turned them off. */
@@ -39,8 +41,13 @@ export type Ask = {
   onText: (text: string) => void;
   /** Called again whenever more is known. The last call wins. */
   onUsage: (usage: AnswerUsage) => void;
+  /** A new conversation has been told nothing yet. */
   onSession: (id: string | null) => void;
+  onTold: (told: Told) => void;
 };
+
+/** What changes while a space is used, one text for each part. */
+export type Told = Partial<Record<"today" | "user" | "roadmap" | "library" | "workers", string>>;
 
 /** The user's Google plan. */
 export type GeminiAccount = {

@@ -417,7 +417,13 @@ export const standIn = (pause = 700): Agent => ({
       {
         id: "default",
         name: "Default",
-        description: "Currently Sonnet 5.6",
+        description: "Currently Opus 5.6",
+        efforts: [...EFFORTS],
+      },
+      {
+        id: "sonnet",
+        name: "Sonnet",
+        description: "Sonnet 5.6 · For everyday tasks",
         efforts: [...EFFORTS],
       },
       {
@@ -671,7 +677,11 @@ export const standIn = (pause = 700): Agent => ({
       );
     }
     const found = tools.search(question);
-    const model = { opus: "claude-opus-5-6", haiku: "claude-haiku-5-5" }[choice.model ?? ""];
+    const model = {
+      default: "claude-opus-5-6",
+      opus: "claude-opus-5-6",
+      haiku: "claude-haiku-5-5",
+    }[choice.model ?? ""];
     const usage = { model: model ?? "claude-sonnet-5-6", effort: choice.effort ?? "medium" };
     onUsage({ ...usage, tokens: null });
     if (attachments.length) {

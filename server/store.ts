@@ -1,3 +1,4 @@
+import type { Told } from "./agent.ts";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -399,6 +400,14 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 22) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE spaces ADD COLUMN told TEXT NOT NULL DEFAULT '{}';
+        PRAGMA user_version = 22;
+        COMMIT;
+      `);
+    }
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -625,16 +634,22 @@ export class Store {
     );
   }
 
-  sessionId(spaceId: string): string | null {
-    return (
-      this.#db.query("SELECT sessionId FROM spaces WHERE id = ?").get(spaceId) as {
-        sessionId: string | null;
-      }
-    ).sessionId;
+  session(spaceId: string): { sessionId: string | null; told: Told } {
+    const { sessionId, told } = this.#db
+      .query("SELECT sessionId, told FROM spaces WHERE id = ?")
+      .get(spaceId) as { sessionId: string | null; told: string };
+    return { sessionId, told: JSON.parse(told) };
   }
 
-  setSessionId(spaceId: string, sessionId: string | null) {
-    this.#db.query("UPDATE spaces SET sessionId = ? WHERE id = ?").run(sessionId, spaceId);
+  /** Another conversation has been told nothing yet. */
+  setSession(spaceId: string, sessionId: string | null) {
+    this.#db
+      .query("UPDATE spaces SET sessionId = ?, told = '{}' WHERE id = ? AND sessionId IS NOT ?")
+      .run(sessionId, spaceId, sessionId);
+  }
+
+  setTold(spaceId: string, told: Told) {
+    this.#db.query("UPDATE spaces SET told = ? WHERE id = ?").run(JSON.stringify(told), spaceId);
   }
 
   #find(space: string, where: string, value?: string): Source[] {

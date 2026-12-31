@@ -98,6 +98,7 @@ function ask(more: Partial<Ask> = {}) {
     choice: { model: "gemini-4-neon", effort: "low" },
     history: [],
     sessionId: null,
+    told: {},
     tools: new LibraryTools(store, standInReader, space.id, onStep),
     profile: new ProfileTools(store, space.id, onStep),
     desk: null,
@@ -106,6 +107,7 @@ function ask(more: Partial<Ask> = {}) {
     onText: () => {},
     onUsage: (u) => void usage.push(u),
     onSession: () => {},
+    onTold: () => {},
     ...more,
   };
   return { full, steps, usage, store, space };

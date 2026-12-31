@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   type Choice,
   EFFORTS,
@@ -20,70 +20,117 @@ export const EFFORT_NAMES: Record<Effort, string> = {
   max: "Max",
 };
 
-/** `back` is what comes back once a used up plan resets. */
-type Picked = Choice & { back?: Choice & { at: string } };
+/** Where a new space starts. Enough for most questions, and light on the plan. */
+const START: Choice = { model: "sonnet", effort: "medium" };
 
-function saved(): Picked {
+type Saved = {
+  /** The model picked in each space. Going back and forth between models makes Claude read the whole conversation anew. */
+  spaces: Record<string, Choice>;
+  /** From before each space had its own. It moves to the spaces that existed then. */
+  forAll?: Choice;
+  /** Answers in every space whose own plan is used up, until `at`, or until the user picks a model of that plan. */
+  standIn?: Choice & { at: string | null };
+};
+
+function saved(): Saved {
   try {
-    const { model = null, effort = null, back } = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { model, effort, back };
+    const data = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    if (data.spaces) return data;
+    const { model, effort = null } = data.back ?? data;
+    return { spaces: {}, ...(model && { forAll: { model, effort } }) };
   } catch {
-    return { model: null, effort: null };
+    return { spaces: {} };
   }
 }
 
-/** Remembers the last pick, and drops what the account no longer offers. */
-const CLAUDE: Choice = { model: null, effort: null };
+const samePlan = (a: Choice, b: Choice) => isGemini(a.model) === isGemini(b.model);
+
+/** An account whose default is Sonnet does not list Sonnet by itself. */
+const startModel = (models: ModelOption[]) =>
+  models.find((m) => m.id === START.model) ??
+  models.find((m) => m.id === DEFAULT) ??
+  models[0] ??
+  null;
+
 export const withGemini = (models: ModelOption[], gemini: GeminiStatus | null) =>
   gemini?.state === "ok" ? [...models, ...gemini.models] : models;
 
-export function useChoice(claudeModels: ModelOption[], gemini: GeminiStatus | null) {
-  const models = withGemini(claudeModels, gemini);
-  const [picked, setPicked] = useState(saved);
-  const model = models.find((m) => m.id === (picked.model ?? DEFAULT)) ?? models[0];
-  // Until the Gemini models are known, a prompt must not go to Claude instead without a word.
-  const unknown = !gemini && isGemini(picked.model);
-  const choice: Choice = unknown
-    ? { model: picked.model, effort: picked.effort }
-    : {
-        model: model?.id ?? null,
-        effort: EFFORTS.find((e) => e === picked.effort && model?.efforts.includes(e)) ?? null,
-      };
-  const keep = (next: Picked) => {
-    localStorage.setItem(KEY, JSON.stringify(next));
-    setPicked(next);
+/** Remembers the pick of each space, and drops what the account no longer offers. `claudeModels` is null until they are known. */
+export function useChoice(
+  claudeModels: ModelOption[] | null,
+  gemini: GeminiStatus | null,
+  spaceId: string | undefined,
+) {
+  const [state, setState] = useState(saved);
+  /** Reads again first, because another tab may have picked something for another space. */
+  const change = (next: (now: Saved) => Saved) => {
+    const data = next(saved());
+    localStorage.setItem(KEY, JSON.stringify(data));
+    setState(data);
   };
-  const { back } = picked;
+  const { forAll, standIn } = state;
+  /** Gives the one pick of before to every space there is, so only new spaces start on the new default. */
+  const adopt = useCallback((spaceIds: string[]) => {
+    const { forAll: old, spaces } = saved();
+    if (!old) return;
+    const data = { spaces: { ...Object.fromEntries(spaceIds.map((id) => [id, old])), ...spaces } };
+    localStorage.setItem(KEY, JSON.stringify(data));
+    setState((now) => ({ ...now, ...data, forAll: undefined }));
+  }, []);
+  const at = standIn?.at;
   useEffect(() => {
-    if (!back) return;
+    if (!at) return;
     const restore = () => {
-      if (Date.now() < Date.parse(back.at)) return;
-      keep({ model: back.model, effort: back.effort });
+      if (Date.now() >= Date.parse(at)) change((now) => ({ ...now, standIn: undefined }));
     };
     restore();
     // A single long timer stops while a phone sleeps.
     const timer = setInterval(restore, 5_000);
     return () => clearInterval(timer);
-  }, [back]);
+  }, [at]);
 
-  /** Picking a model by hand ends a switch that would have ended by itself. */
-  const pick = (change: Partial<Choice>) =>
-    keep({ ...choice, ...change, ...(!change.model && back && { back }) });
-  /** What to use on the other plan: what the user had there, or else its first model. */
-  const onOther = (wantsGemini: boolean, first: string | null): Choice =>
-    back && isGemini(back.model) === wantsGemini
-      ? { model: back.model, effort: back.effort }
-      : { model: first, effort: null };
-  /** Until the plan resets. Without a known time, until the user picks another model. */
-  const standIn = (other: Choice, until: string | null) => {
-    const same = (a: Choice) => isGemini(a.model) === isGemini(other.model);
-    // The plan it would go back to is the one it goes to now, so nothing is left to go back to.
-    if (back && same(back)) return keep(other);
-    // Another prompt already made the switch.
-    const from = same(choice) ? (back ?? (isGemini(other.model) ? CLAUDE : null)) : choice;
-    keep({ ...other, ...(until && from && { back: { ...from, at: until } }) });
+  const own = (id: string | undefined): Choice => (id && state.spaces[id]) || forAll || START;
+  const choiceFor = (id: string | undefined): Choice => {
+    const mine = own(id);
+    const { model: picked, effort } = standIn && !samePlan(standIn, mine) ? standIn : mine;
+    // Until the models are known, a prompt must not go to another one without a word.
+    if (isGemini(picked) ? !gemini : !claudeModels) return { model: picked, effort };
+    const models = withGemini(claudeModels ?? [], gemini);
+    const model = models.find((m) => m.id === picked) ?? startModel(models);
+    return {
+      model: model?.id ?? null,
+      effort: EFFORTS.find((e) => e === effort && model?.efforts.includes(e)) ?? null,
+    };
   };
-  return { choice, pick, standIn, onOther };
+  const choice = choiceFor(spaceId);
+
+  /** Picking a model of the plan that was used up ends the switch in every space. */
+  const pick = (part: Partial<Choice>) => {
+    const next = { ...choice, ...part };
+    change((now) => {
+      if (now.standIn && !part.model && !samePlan(now.standIn, own(spaceId)))
+        return { ...now, standIn: { ...now.standIn, ...next } };
+      return {
+        ...now,
+        standIn: now.standIn && samePlan(now.standIn, next) ? now.standIn : undefined,
+        spaces: { ...now.spaces, ...(spaceId && { [spaceId]: next }) },
+      };
+    });
+  };
+  /** What to use on the other plan: what the user picked there, or else its first model. */
+  const onOther = (wantsGemini: boolean, first: string | null): Choice => {
+    const mine = own(spaceId);
+    if (isGemini(mine.model) === wantsGemini) return mine;
+    return wantsGemini ? { model: first, effort: null } : START;
+  };
+  /** Until the plan resets. Without a known time, until the user picks another model. */
+  const startStandIn = (other: Choice, until: string | null) =>
+    change((now) => ({
+      ...now,
+      // When it goes back to the plan this space uses anyway, nothing stands in.
+      standIn: samePlan(other, own(spaceId)) ? undefined : { ...other, at: until },
+    }));
+  return { adopt, choice, choiceFor, pick, standIn: startStandIn, onOther };
 }
 
 const look =

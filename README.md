@@ -96,6 +96,14 @@ the agent tells you the result when it is done. Under "Workers" you set how many
 model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the plan
 that answers your chat. Nothing starts by itself after Co-Bench was closed.
 
+## Making your Claude limit last
+
+Each space keeps its own model, picked under the prompt box. A new one starts on Sonnet with medium effort. Pick Opus with low
+effort for harder questions, and medium for a roadmap.
+
+Claude reads the conversation again at every step. What it still has ready from before costs much less to read. "Usage"
+shows how much was reused. It drops when you switch models in the middle of a conversation, or come back after an hour.
+
 ## Gemini, when Claude runs out
 
 With a Google AI plan, Gemini can go on when your Claude plan is used up. Set it up once, on the computer or server that runs
