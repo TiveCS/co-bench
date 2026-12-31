@@ -17,6 +17,7 @@ import {
   type Added,
   type Choice,
   type GeminiStatus,
+  type PlanLimit,
   isGemini,
   type Find,
   KEEP_DELETED_DAYS,
@@ -41,14 +42,15 @@ import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
 import { Toaster, ToastProvider, useToast } from "@/components/ui/toast";
 import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
-import { api } from "./api.ts";
+import { api, message } from "./api.ts";
 import { Arrive } from "./arrive.tsx";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
 import { Cards, type OpenSource } from "./cards.tsx";
 import { SpaceMenu } from "./space-menu.tsx";
 import { PurposeList } from "./space-purpose.tsx";
-import { ModelChoice, useChoice } from "./choice.tsx";
+import { ModelChoice, useChoice, withGemini } from "./choice.tsx";
+import { GeminiSignIn, useSigningIn } from "./gemini-sign-in.tsx";
 import { useDraft } from "./draft.ts";
 import { Questions, useQuestions } from "./questions.tsx";
 import { Queue } from "./queue.tsx";
@@ -65,7 +67,7 @@ import { WorkerDock, WorkerReport, WorkersPanel } from "./workers.tsx";
 import { type Adding, useAdding } from "./adding.tsx";
 import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
 import { Gate } from "./gate.tsx";
-import { AnswerFacts, LimitsNow, resetTime, UsagePanel } from "./usage.tsx";
+import { AnswerFacts, fullUntil, LimitsNow, resetTime, UsagePanel } from "./usage.tsx";
 
 /** About as much of the conversation as the prompt box covers. */
 const UNDER_PROMPT = "35%";
@@ -75,8 +77,6 @@ const LAST_SPACE = "co-bench:space";
 const INTERVIEW = "interview";
 const canInterview = ({ skills }: SkillList) =>
   skills.some((s) => s.enabled && s.name === INTERVIEW);
-const message = (error: unknown) =>
-  error instanceof Error ? error.message : "Something went wrong.";
 
 function App({ onSignOut }: { onSignOut?: () => void }) {
   const [login, setLogin] = useState<LoginStatus | null>(null);
@@ -99,7 +99,17 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
     [],
   );
   useEffect(() => void checkGemini(), [checkGemini]);
-  const { choice, pick, standIn } = useChoice(models, gemini);
+  const { choice, pick, standIn, onOther } = useChoice(models, gemini);
+  const [geminiLimits, setGeminiLimits] = useState<PlanLimit[] | null>(null);
+  const checkGeminiLimits = useCallback(
+    () => void api.geminiLimits().then(setGeminiLimits, () => setGeminiLimits(null)),
+    [],
+  );
+  const geminiReady = gemini?.state === "ok";
+  const usesGemini = isGemini(choice.model);
+  useEffect(() => {
+    if (geminiReady) checkGeminiLimits();
+  }, [geminiReady, usesGemini, checkGeminiLimits]);
 
   const toast = useToast();
   /** Counts what the user added, so the open library shows it. */
@@ -242,7 +252,11 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       onPick={pick}
       gemini={gemini}
       onCheckGemini={checkGemini}
+      onGemini={setGemini}
+      geminiLimits={geminiReady ? geminiLimits : null}
+      onCheckGeminiLimits={checkGeminiLimits}
       onStandIn={standIn}
+      onOther={onOther}
       skills={skills}
       onSkillsChange={setSkills}
       onUsageChange={checkUsage}
@@ -422,7 +436,11 @@ function SpaceScreen({
   onPick,
   gemini,
   onCheckGemini,
+  onGemini,
+  geminiLimits,
+  onCheckGeminiLimits,
   onStandIn,
+  onOther,
   skills,
   onSkillsChange,
   onUsageChange,
@@ -445,7 +463,11 @@ function SpaceScreen({
   onPick: (change: Partial<Choice>) => void;
   gemini: GeminiStatus | null;
   onCheckGemini: () => Promise<GeminiStatus>;
+  onGemini: (status: GeminiStatus) => void;
+  geminiLimits: PlanLimit[] | null;
+  onCheckGeminiLimits: () => void;
   onStandIn: (other: Choice, until: string | null) => void;
+  onOther: (wantsGemini: boolean, first: string | null) => Choice;
   skills: SkillList;
   onSkillsChange: (skills: SkillList) => void;
   onUsageChange: () => void;
@@ -461,6 +483,7 @@ function SpaceScreen({
   onSignOut?: () => void;
 }) {
   const [view, setView] = useState<SpaceView | null>(null);
+  const [settingUpGemini, setSettingUpGemini] = useSigningIn();
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(true);
   const { draft, setDraft, attached, setAttached } = useDraft(space.id);
@@ -536,13 +559,14 @@ function SpaceScreen({
           if (turn.status === "running") return update(turn);
           void load();
           onUsageChange();
+          if (isGemini(turn.usage?.model)) onCheckGeminiLimits();
         },
         (on) => {
           setConnected(on);
           if (on) void load();
         },
       ),
-    [space.id, load, update, onUsageChange],
+    [space.id, load, update, onUsageChange, onCheckGeminiLimits],
   );
 
   const turns = view?.turns ?? [];
@@ -652,30 +676,54 @@ function SpaceScreen({
       setError(message(e));
     }
   };
-  /** Gemini takes the question Claude could not answer, and everything after it until Claude is back. */
-  const goOnWithGemini = async (turn: Turn) => {
-    const status = gemini?.state === "ok" ? gemini : await onCheckGemini();
-    const first = status.state === "ok" ? status.models[0] : null;
-    if (!first)
-      return complain(
-        new Error(status.state === "ok" ? "Gemini offers no models." : status.reason),
-      );
-    const other: Choice = { model: first.id, effort: null };
+  /** The other plan takes the question that could not be answered, and everything after it until the first one resets. */
+  const goOnWith = async (turn: Turn, wantsGemini: boolean) => {
+    const status = wantsGemini && gemini?.state !== "ok" ? await onCheckGemini() : gemini;
+    if (wantsGemini && status?.state !== "ok") return setSettingUpGemini(true);
+    const first = wantsGemini && status?.state === "ok" ? (status.models[0]?.id ?? null) : null;
+    if (wantsGemini && !first) return complain(new Error("Google offers no Gemini models."));
+    const other = onOther(wantsGemini, first);
     try {
       await api.handOver(space.id, other);
     } catch (e) {
       return complain(e);
     }
-    const full = account?.limits?.find((l) => l.usedPercent >= 100);
-    const until = turn.planLimit?.resetsAt ?? full?.resetsAt ?? null;
+    const [next, later] = wantsGemini ? ["Gemini", "Claude"] : ["Claude", "Gemini"];
+    const until =
+      turn.planLimit?.resetsAt ?? fullUntil(wantsGemini ? account?.limits : geminiLimits);
     onStandIn(other, until);
     toast.add({
-      title: until ? `Gemini answers until ${resetTime(until)}` : "Gemini answers now",
+      title: until ? `${next} answers until ${resetTime(until)}` : `${next} answers now`,
       description: until
-        ? "Then Claude is back by itself."
-        : "Pick Claude again under the prompt when its limit has reset.",
+        ? `Then ${later} is back by itself.`
+        : `Pick ${later} again under the prompt when its limit has reset.`,
     });
     await askAgain(turn, other);
+  };
+  const now = useNow(!!view?.turns.at(-1)?.planLimit);
+  /** What to say and offer when a plan is used up. */
+  const wayOut = (turn: Turn): WayOut | undefined => {
+    if (!turn.planLimit) return;
+    const wantsGemini = !isGemini(turn.usage?.model);
+    const [out, other] = wantsGemini ? ["Claude", "Gemini"] : ["Gemini", "Claude"];
+    const back = turn.planLimit.resetsAt;
+    if (back && Date.parse(back) <= now) return { note: `${out} is back, so you can ask again.` };
+    const otherLimits = wantsGemini ? geminiLimits : account?.limits;
+    const otherFull = otherLimits?.some((l) => l.usedPercent >= 100);
+    const otherUntil = fullUntil(otherLimits);
+    return {
+      note: [
+        back && `${out} is back ${resetTime(back)}.`,
+        otherFull &&
+          `${other} is used up too${otherUntil ? `, until ${resetTime(otherUntil)}` : ""}.`,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      ...(!otherFull &&
+        (wantsGemini || account) && {
+          switchTo: { label: `Continue with ${other}`, go: () => goOnWith(turn, wantsGemini) },
+        }),
+    };
   };
 
   /** A toast also shows over an open panel. */
@@ -795,8 +843,10 @@ function SpaceScreen({
   // Asked when the space opens. After the first new prompt, it waits for the next visit.
   const stuck =
     !fresh && !busy && !questions && !view?.queue.waiting.length ? view?.stuck : undefined;
+  const usesGemini = isGemini(choice.model);
+  const limits = usesGemini ? geminiLimits : account?.limits;
   const workerActions = {
-    models,
+    models: withGemini(models, gemini),
     onStop: (w: Worker) => change(api.worker(space.id, w.id, "stop")),
     onRetry: (w: Worker) => change(api.worker(space.id, w.id, "retry")),
     onTell: (w: Worker) => change(api.worker(space.id, w.id, "tell")),
@@ -894,6 +944,7 @@ function SpaceScreen({
         choice={choice}
         gemini={gemini}
         onCheckGemini={() => void onCheckGemini()}
+        onSetUpGemini={() => setSettingUpGemini(true)}
         onPick={onPick}
       >
         <Button
@@ -976,21 +1027,26 @@ function SpaceScreen({
               </span>
             </Button>
           )}
-          {account && (
+          {(account || usesGemini) && (
             <Button
               variant="ghost"
               aria-label={[
-                "Usage",
-                ...(account.limits ?? []).map((l) => `${l.label} ${l.usedPercent}%`),
+                usesGemini ? "Gemini usage" : "Usage",
+                ...(limits ?? []).map((l) => `${l.label} ${l.usedPercent}%`),
               ].join(", ")}
               className="max-sm:px-1"
-              leadingIcon={account.limits?.length ? undefined : <GaugeIcon size={16} />}
+              leadingIcon={limits?.length ? undefined : <GaugeIcon size={16} />}
               onClick={() => {
                 onUsageChange();
+                if (gemini?.state === "ok") onCheckGeminiLimits();
                 setUsage(true);
               }}
             >
-              {account.limits?.length ? <LimitsNow limits={account.limits} /> : "Usage"}
+              {limits?.length ? (
+                <LimitsNow limits={limits} provider={usesGemini ? "Gemini" : null} />
+              ) : (
+                "Usage"
+              )}
             </Button>
           )}
           <Button
@@ -1095,11 +1151,7 @@ function SpaceScreen({
                     onAsk={(question) => void ask(question)}
                     openSource={openSource}
                     onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
-                    onGemini={
-                      i === turns.length - 1 && turn.planLimit && !isGemini(turn.usage?.model)
-                        ? () => goOnWithGemini(turn)
-                        : undefined
-                    }
+                    wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
                   />
                   {i === turns.length - 1 && questions && (
                     <Arrive fresh={!before?.has(turn.id)}>
@@ -1148,6 +1200,7 @@ function SpaceScreen({
           sources={view.sources}
           deleted={view.deleted}
           onMove={(source, folder) => change(api.move(space.id, source, folder))}
+          onLabel={(source, label, on) => change(api.label(space.id, source, label, on))}
           onShelve={shelve}
           inbox={view.inbox}
           view={library}
@@ -1181,9 +1234,34 @@ function SpaceScreen({
           onOpenChange={setPlanning}
         />
       )}
-      {account && (
-        <UsagePanel gemini={gemini} account={account} open={usage} onOpenChange={setUsage} />
-      )}
+      <UsagePanel
+        account={account}
+        gemini={gemini}
+        geminiLimits={geminiLimits}
+        geminiFirst={usesGemini}
+        onSetUpGemini={() => {
+          setUsage(false);
+          setSettingUpGemini(true);
+        }}
+        onSignOutOfGemini={() => api.signOutOfGemini().then(onGemini, complain)}
+        open={usage}
+        onOpenChange={setUsage}
+      />
+      <GeminiSignIn
+        gemini={gemini}
+        open={settingUpGemini}
+        onOpenChange={setSettingUpGemini}
+        onCheck={onCheckGemini}
+        onSignedIn={(status) => {
+          onGemini(status);
+          if (status.state !== "ok") return;
+          setSettingUpGemini(false);
+          toast.add({
+            title: "Gemini is ready",
+            description: "Pick one of its models under the prompt box.",
+          });
+        }}
+      />
       <SkillsPanel
         list={skills}
         onChange={onSkillsChange}
@@ -1202,7 +1280,21 @@ const grouped = (steps: Step[]) =>
     [],
   );
 
-function GeminiButton({ onClick }: { onClick: () => Promise<unknown> }) {
+/** The time, kept current only while something on the page depends on it. */
+function useNow(needed: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!needed) return;
+    const timer = setInterval(() => setNow(Date.now()), 5_000);
+    return () => clearInterval(timer);
+  }, [needed]);
+  return now;
+}
+
+/** `go` starts the same question on the other plan. */
+type WayOut = { note: string; switchTo?: { label: string; go: () => Promise<unknown> } };
+
+function SwitchButton({ label, onClick }: { label: string; onClick: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   return (
     <Button
@@ -1214,7 +1306,7 @@ function GeminiButton({ onClick }: { onClick: () => Promise<unknown> }) {
         void onClick().finally(() => setBusy(false));
       }}
     >
-      Continue with Gemini
+      {label}
     </Button>
   );
 }
@@ -1232,7 +1324,7 @@ function Reply({
   roadmap,
   tick,
   onRetry,
-  onGemini,
+  wayOut,
   onAsk,
   openSource,
 }: {
@@ -1249,8 +1341,7 @@ function Reply({
   roadmap: React.ReactNode;
   tick: (card: CardOf<"review">) => React.ReactNode;
   onRetry?: () => void;
-  /** Only when the Claude plan is used up. */
-  onGemini?: () => Promise<unknown>;
+  wayOut?: WayOut;
   onAsk: (question: string) => void;
   openSource: OpenSource;
 }) {
@@ -1320,7 +1411,9 @@ function Reply({
           action={
             onRetry && (
               <span className="flex flex-wrap gap-2">
-                {onGemini && <GeminiButton onClick={onGemini} />}
+                {wayOut?.switchTo && (
+                  <SwitchButton label={wayOut.switchTo.label} onClick={wayOut.switchTo.go} />
+                )}
                 <Button size="sm" onClick={onRetry}>
                   Ask again
                 </Button>
@@ -1328,7 +1421,7 @@ function Reply({
             )
           }
         >
-          {turn.error ?? "This answer was stopped."}
+          {[turn.error ?? "This answer was stopped.", wayOut?.note].filter(Boolean).join(" ")}
         </Callout>
       )}
       {ticked && (

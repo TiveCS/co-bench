@@ -83,12 +83,18 @@ enough", and only you tick the task. Claude can misread a small or blurry pictur
 Every open task on the roadmap has an "I'm stuck" button. When you tick nothing for seven days, Co-Bench also asks once
 about the next task when you open the space. That uses none of your Claude limit until you pick an answer.
 
+## Labels
+
+The library has one row of labels to swipe. When they do not fit, "All labels" opens a list with a search. To label a source
+yourself, open it and choose "Edit labels". The agent labels sources too, but it leaves yours alone unless you ask it to
+change them.
+
 ## Workers
 
 The agent hands research to workers, so you can keep talking. Each one shows above the prompt box with what it does now, and
 the agent tells you the result when it is done. Under "Workers" you set how many run at once, from off to four, and which
-model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the same plan
-limit as your chat. Nothing starts by itself after Co-Bench was closed.
+model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the plan
+that answers your chat. Nothing starts by itself after Co-Bench was closed.
 
 ## Gemini, when Claude runs out
 
@@ -97,11 +103,13 @@ Co-Bench:
 
 1. Install Google's Antigravity CLI. On Linux and Mac: `curl -fsSL https://antigravity.google/cli/install.sh | bash`. In
    PowerShell on Windows: `irm https://antigravity.google/cli/install.ps1 | iex`.
-2. Run `bun run gemini` in the Co-Bench folder. Open the link it prints, sign in, and paste the code.
+2. In Co-Bench, open "Usage" and choose "Sign in to Google". Sign in there and paste the code it shows. This works from your
+   phone too. `bun run gemini` in the Co-Bench folder does the same in a terminal.
 
 At Claude's limit, the chat then offers "Continue with Gemini". Gemini answers in the same conversation, with the same library
 and roadmap, until your Claude limit resets. Then Claude goes on and knows what Gemini said. You can also pick a Gemini model
-yourself under the prompt box. Workers always use Claude.
+yourself under the prompt box. If Gemini runs out first, the chat offers "Continue with Claude". The rings at the top show the
+limits of the one that answers, and "Usage" shows both. Workers that Gemini starts run on Gemini.
 
 Gemini gets Co-Bench's own tools and web search. It gets no terminal and none of your other files. Paid Google credits stay
 off, so at Google's limit it stops too. What you ask Gemini, and what it reads for that, goes to Google.

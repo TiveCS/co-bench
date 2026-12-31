@@ -20,14 +20,11 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { TwoStepConfirm } from "@/components/ui/two-step-confirm";
-import { api } from "./api.ts";
+import { api, message } from "./api.ts";
 
 const NEW: SkillText = { name: "", description: "", instructions: "" };
 /** A marketplace can list hundreds. Searching finds the rest. */
 const SHOWN = 40;
-
-const message = (error: unknown) =>
-  error instanceof Error ? error.message : "Something went wrong.";
 
 /** "deep-research" reads as "Deep research". */
 export const skillTitle = (name: string) =>

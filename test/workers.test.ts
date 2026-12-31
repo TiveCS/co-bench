@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, AgentError, type Ask } from "../server/agent.ts";
 import { Skills } from "../server/skills.ts";
-import { standInFetcher, standInReader } from "../server/stand-in.ts";
+import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 import { Turns } from "../server/turns.ts";
 import type { Card } from "../shared/cards.ts";
@@ -19,7 +19,7 @@ let asked: Asked[];
 
 const agent: Agent = {
   login: () => Promise.reject(new Error("not needed")),
-  gemini: () => Promise.reject(new Error("not needed")),
+  gemini: standIn().gemini,
   ask: (ask) =>
     new Promise((resolve, reject) => {
       ask.signal.addEventListener("abort", () => reject(new Error("stopped")));

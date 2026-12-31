@@ -2,6 +2,7 @@ import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { useEffect, useState } from "react";
 import {
   EFFORTS,
+  isGemini,
   MAX_WORKERS,
   MODEL_JOBS,
   type ModelOption,
@@ -18,11 +19,15 @@ import { api } from "./api.ts";
 import { EFFORT_NAMES } from "./choice.tsx";
 import { Markdown } from "./markdown.tsx";
 import { STEP } from "./steps.ts";
-import { modelAndEffort, tokenText } from "./usage.tsx";
+import { modelAndEffort, modelName, tokenText } from "./usage.tsx";
 
-const modelName = (id: string | null, models: ModelOption[]) =>
+const nameOf = (id: string | null, models: ModelOption[]) =>
   models.find((m) => m.id === id)?.name ??
-  (id ? id[0]!.toUpperCase() + id.slice(1) : "Claude's default model");
+  (isGemini(id)
+    ? modelName(id!)
+    : id
+      ? id[0]!.toUpperCase() + id.slice(1)
+      : "Claude's default model");
 
 const at = (time: string | null) => (time ? new Date(time) : undefined);
 
@@ -101,7 +106,7 @@ function WorkerRow({
         <p className="line-clamp-4 break-words text-fg">{now}</p>
         <p>
           {[
-            usage ? modelAndEffort(usage) : modelName(worker.model, models),
+            usage ? modelAndEffort(usage) : nameOf(worker.model, models),
             ...(usage?.tokens ? [tokenText(usage.tokens)] : []),
           ].join(" · ")}
         </p>
@@ -170,6 +175,10 @@ export function WorkersPanel({
   const picks = [
     { value: SUGGEST, label: "Agent suggests", description: "The best fit for each job" },
     ...models.map((m) => ({ value: m.id, label: m.name, description: m.description })),
+    // Gemini's models arrive later, and are gone while it is signed out.
+    ...(settings.model && !models.some((m) => m.id === settings.model)
+      ? [{ value: settings.model, label: nameOf(settings.model, []), description: "" }]
+      : []),
   ];
   const model = models.find((m) => m.id === settings.model);
   const efforts = [
@@ -188,7 +197,8 @@ export function WorkersPanel({
         <SheetBody>
           <div className="flex flex-col gap-6 pb-6">
             <p className="text-[15px] leading-6">
-              Workers do the research, so you can keep talking. They use the same plan limit as you.
+              Workers do the research, so you can keep talking. They use the plan that answers your
+              chat.
             </p>
             <div className="flex flex-col gap-3">
               <Setting
@@ -201,7 +211,7 @@ export function WorkersPanel({
                 <Setting
                   label="Worker model"
                   items={picks}
-                  value={model?.id ?? SUGGEST}
+                  value={settings.model ?? SUGGEST}
                   onPick={(id) =>
                     onSettings({ ...settings, model: id === SUGGEST ? null : id, effort: null })
                   }
@@ -218,14 +228,14 @@ export function WorkersPanel({
                 />
               )}
               {settings.max ? (
-                !model && (
+                !settings.model && (
                   <ul className="flex flex-col gap-1 text-[14px] leading-5 text-fg-2">
                     {Object.entries(MODEL_JOBS).map(([id, job]) => (
                       <li key={id}>
-                        <strong className="font-medium text-fg">{modelName(id, [])}</strong> for{" "}
-                        {job}
+                        <strong className="font-medium text-fg">{nameOf(id, [])}</strong> for {job}
                       </li>
                     ))}
+                    <li>While Gemini answers, its workers use the same Gemini model.</li>
                   </ul>
                 )
               ) : (

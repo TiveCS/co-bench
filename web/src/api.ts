@@ -6,6 +6,7 @@ import type {
   Fact,
   Find,
   GeminiStatus,
+  PlanLimit,
   LoginStatus,
   Market,
   ModelTotal,
@@ -69,6 +70,11 @@ export const api = {
   signOut: () => call<void>("/session/end", {}),
   login: () => call<LoginStatus>("/login"),
   gemini: () => call<GeminiStatus>("/gemini"),
+  geminiLimits: () => call<PlanLimit[] | null>("/gemini/limits"),
+  /** Gives the same link again while a sign-in is open. */
+  startGeminiSignIn: () => call<{ link: string }>("/gemini/sign-in", {}),
+  finishGeminiSignIn: (code: string) => call<GeminiStatus>("/gemini/sign-in/code", { code }),
+  signOutOfGemini: () => call<GeminiStatus>("/gemini/sign-out", {}),
   usage: () => call<ModelTotal[]>("/usage"),
   storage: () => call<StorageStatus>("/storage"),
   spaces: () => call<Space[]>("/spaces"),
@@ -177,6 +183,8 @@ export const api = {
   addLink: (id: string, url: string) => call<Added>(`/spaces/${id}/add/link`, { url }),
   move: (id: string, s: Source, folder: string | null) =>
     call<void>(`/spaces/${id}/sources/${s.id}/move`, { folder }),
+  label: (id: string, s: Source, label: string, on: boolean) =>
+    call<void>(`/spaces/${id}/sources/${s.id}/label`, { label, on }),
   /** Puts another space's source in this space's library, or takes it out again. */
   shelve: (id: string, s: Source, on: boolean) =>
     call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),
@@ -234,3 +242,7 @@ export const api = {
     };
   },
 };
+
+/** What to tell the user when a call failed. */
+export const message = (error: unknown) =>
+  error instanceof Error ? error.message : "Something went wrong.";

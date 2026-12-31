@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Ask, LimitError } from "../server/agent.ts";
+import type { WorkerDesk } from "../server/workers.ts";
 import { missed } from "../server/claude.ts";
 import { gemini, whyEmpty } from "../server/gemini.ts";
 import { findAntigravity, geminiEnv } from "../server/gemini-home.ts";
@@ -182,6 +183,45 @@ withAntigravity(
 );
 
 withAntigravity(
+  "Gemini can start workers, and a worker of its own gets only the research tools",
+  async () => {
+    const started: object[] = [];
+    says = [
+      {
+        functionCall: {
+          name: "mcp_library_start_worker",
+          args: { title: "Hands", brief: "Find lessons on hands.", toolSummary: "Asking" },
+        },
+      },
+      { text: "On it." },
+    ];
+    // Only what the tools and the rules read.
+    const desk = {
+      fixedModel: null,
+      outline: () => "",
+      start: (job: object) => {
+        started.push(job);
+        return "Started.";
+      },
+    } as unknown as WorkerDesk;
+    expect(await open().ask(ask({ desk }).full)).toBe("On it.");
+    expect(started).toEqual([{ title: "Hands", brief: "Find lessons on hands.", skill: null }]);
+
+    asked.length = 0;
+    says = [{ text: "Report." }];
+    expect(await open().ask(ask({ role: "worker" }).full)).toBe("Report.");
+    const offered = asked[0]!.tools!.flatMap(
+      (t) => t.functionDeclarations?.map((f) => f.name) ?? [],
+    );
+    for (const name of ["open_page", "use_skill", "save_source"])
+      expect(offered).toContain(`mcp_library_${name}`);
+    for (const name of ["start_worker", "remember", "delete_sources"])
+      expect(offered).not.toContain(`mcp_library_${name}`);
+  },
+  40_000,
+);
+
+withAntigravity(
   "it gets the conversation, pictures and PDFs, and a stop ends it at once",
   async () => {
     const pdf = new File([Bun.file(new URL("fixtures/hands.pdf", import.meta.url))], "hands.pdf", {
@@ -217,7 +257,7 @@ withAntigravity(
     const out = await gemini(join(dir, "out")).status();
     expect(out).toMatchObject({
       state: "signed-out",
-      reason: expect.stringContaining("bun run gemini"),
+      reason: "Gemini is not signed in to Google.",
     });
     const status = await open().status();
     if (status.state !== "ok") throw new Error(status.reason);

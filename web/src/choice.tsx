@@ -34,7 +34,7 @@ function saved(): Picked {
 
 /** Remembers the last pick, and drops what the account no longer offers. */
 const CLAUDE: Choice = { model: null, effort: null };
-const withGemini = (models: ModelOption[], gemini: GeminiStatus | null) =>
+export const withGemini = (models: ModelOption[], gemini: GeminiStatus | null) =>
   gemini?.state === "ok" ? [...models, ...gemini.models] : models;
 
 export function useChoice(claudeModels: ModelOption[], gemini: GeminiStatus | null) {
@@ -69,15 +69,21 @@ export function useChoice(claudeModels: ModelOption[], gemini: GeminiStatus | nu
   /** Picking a model by hand ends a switch that would have ended by itself. */
   const pick = (change: Partial<Choice>) =>
     keep({ ...choice, ...change, ...(!change.model && back && { back }) });
+  /** What to use on the other plan: what the user had there, or else its first model. */
+  const onOther = (wantsGemini: boolean, first: string | null): Choice =>
+    back && isGemini(back.model) === wantsGemini
+      ? { model: back.model, effort: back.effort }
+      : { model: first, effort: null };
   /** Until the plan resets. Without a known time, until the user picks another model. */
-  const standIn = (other: Choice, until: string | null) =>
-    keep({
-      ...other,
-      ...(until && {
-        back: { ...(isGemini(choice.model) ? (back ?? CLAUDE) : choice), at: until },
-      }),
-    });
-  return { choice, pick, standIn };
+  const standIn = (other: Choice, until: string | null) => {
+    const same = (a: Choice) => isGemini(a.model) === isGemini(other.model);
+    // The plan it would go back to is the one it goes to now, so nothing is left to go back to.
+    if (back && same(back)) return keep(other);
+    // Another prompt already made the switch.
+    const from = same(choice) ? (back ?? (isGemini(other.model) ? CLAUDE : null)) : choice;
+    keep({ ...other, ...(until && from && { back: { ...from, at: until } }) });
+  };
+  return { choice, pick, standIn, onOther };
 }
 
 const look =
@@ -88,6 +94,7 @@ export function ModelChoice({
   choice,
   gemini,
   onCheckGemini,
+  onSetUpGemini,
   onPick,
   children,
 }: {
@@ -95,6 +102,7 @@ export function ModelChoice({
   choice: Choice;
   gemini: GeminiStatus | null;
   onCheckGemini: () => void;
+  onSetUpGemini: () => void;
   onPick: (change: Partial<Choice>) => void;
   children?: React.ReactNode;
 }) {
@@ -114,6 +122,7 @@ export function ModelChoice({
           gemini={gemini}
           onPick={(id) => onPick({ model: id })}
           onCheckGemini={onCheckGemini}
+          onSetUpGemini={onSetUpGemini}
           className={look}
         />
       )}

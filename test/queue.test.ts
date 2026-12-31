@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type Ask, LimitError } from "../server/agent.ts";
 import { Skills } from "../server/skills.ts";
-import { standInFetcher, standInReader } from "../server/stand-in.ts";
+import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
 import { type NewPrompt, Store } from "../server/store.ts";
 import { Turns } from "../server/turns.ts";
 import { readUpload } from "../server/uploads.ts";
@@ -18,7 +18,7 @@ let asked: (Ask & { finish: (answer?: string) => void; fail: (error: Error) => v
 
 const agent: Agent = {
   login: () => Promise.reject(new Error("not needed")),
-  gemini: () => Promise.reject(new Error("not needed")),
+  gemini: standIn().gemini,
   ask: (ask) =>
     new Promise((resolve, reject) => {
       ask.signal.addEventListener("abort", () => reject(new Error("stopped")));
@@ -110,7 +110,7 @@ test("another model takes over the failed question first, then everything that w
   await settle();
   expect(store.turns(space.id).at(-1)).toMatchObject({ status: "failed", planLimit: { resetsAt } });
   const choice = { model: "gemini-4-neon", effort: null };
-  store.handOver(space.id, choice);
+  turns.handOver(space.id, choice);
   turns.ask(space, prompt("one", { choice }));
   await settle();
   expect(running()).toMatchObject({ question: "one", choice });

@@ -3,6 +3,7 @@ import type {
   AnswerUsage,
   Choice,
   GeminiStatus,
+  PlanLimit,
   LoginStatus,
   Space,
   Step,
@@ -41,22 +42,33 @@ export type Ask = {
   onSession: (id: string | null) => void;
 };
 
+/** The user's Google plan. */
+export type GeminiAccount = {
+  /** Whether Gemini can answer, and with which models. */
+  status: () => Promise<GeminiStatus>;
+  /** Null when Google does not say. */
+  limits: () => Promise<PlanLimit[] | null>;
+  /** Resolves with the link to open. */
+  startSignIn: () => Promise<string>;
+  finishSignIn: (code: string) => Promise<void>;
+  signOut: () => Promise<void>;
+};
+
 /** Whatever answers questions: Claude and Gemini, or the stand-in that tests use. */
 export type Agent = {
   login: () => Promise<LoginStatus>;
-  /** Whether Gemini can answer too, and with which models. */
-  gemini: () => Promise<GeminiStatus>;
+  gemini: GeminiAccount;
   /** Resolves with the answer in Markdown. An AgentError carries a message the user can act on. */
   ask: (ask: Ask) => Promise<string>;
 };
 
-/** The picked model decides who answers. Workers always run on the Claude plan. */
+/** The picked model decides who answers. */
 export const both = (
   claude: Omit<Agent, "gemini">,
-  gemini: { status: Agent["gemini"]; ask: Agent["ask"] },
+  gemini: GeminiAccount & Pick<Agent, "ask">,
 ): Agent => ({
   login: claude.login,
-  gemini: gemini.status,
+  gemini,
   ask: (ask) => (isGemini(ask.choice.model) ? gemini.ask(ask) : claude.ask(ask)),
 });
 

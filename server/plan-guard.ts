@@ -41,18 +41,8 @@ export function requireWithinPlan(limit: SDKRateLimitInfo) {
     );
   }
   if (limit.status === "rejected")
-    throw new LimitError(limitMessage(limit.resetsAt), resetTime(limit.resetsAt));
+    throw new LimitError("Your Claude plan's limit is reached.", resetTime(limit.resetsAt));
 }
 
+/** The page turns this into words, because the server can be in another time zone than the user. */
 const resetTime = (seconds?: number) => (seconds ? new Date(seconds * 1000).toISOString() : null);
-
-const limitMessage = (resetsAt?: number) => {
-  const when = resetsAt
-    ? new Date(resetsAt * 1000).toLocaleString(undefined, {
-        weekday: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : null;
-  return `Your Claude plan's limit is reached.${when ? ` It resets ${when}.` : ""}`;
-};

@@ -24,3 +24,5 @@ export const folderName = (folder: string) => folder.split(SPLIT).at(-1)!;
 /** Whether something in `folder` is also in `within`, directly or one level deeper. */
 export const isInFolder = (folder: string | null, within: string) =>
   folder === within || !!folder?.startsWith(within + SPLIT);
+
+export const MAX_LABEL = 30;

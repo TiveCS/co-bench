@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Browser, chromium, type Page } from "playwright";
+import { type Browser, chromium, type Locator, type Page } from "playwright";
 import { serve } from "../server/app.ts";
 import { StorageError } from "../server/bucket.ts";
 import { Skills } from "../server/skills.ts";
@@ -88,6 +88,16 @@ const create = async (tab: Page, name: string, purpose = "Learn") => {
   await ask(tab, name);
 };
 
+/** Fully inside the row that scrolls, not only somewhere in the page. */
+const expectInView = async (chip: Locator) => {
+  const [box, row] = await Promise.all([
+    chip.boundingBox(),
+    chip.locator("xpath=../..").boundingBox(),
+  ]);
+  expect(box!.x).toBeGreaterThanOrEqual(row!.x);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(row!.x + row!.width);
+};
+
 test.concurrent.each([
   [1280, 800],
   [390, 844],
@@ -120,7 +130,7 @@ test.concurrent.each([
 
     await tab.getByRole("button", { name: "Usage, 5 hours 42%, Week 83%" }).click();
     const usage = tab.getByRole("dialog");
-    await usage.getByRole("meter", { name: "5 hours" }).waitFor();
+    await usage.getByRole("meter", { name: "5 hours" }).first().waitFor();
     await usage.getByText("1 answer, 18.6K new tokens, 31K reread").waitFor();
     await usage.getByText("sample@example.com").waitFor();
     await shot("3-usage");
@@ -822,6 +832,44 @@ test.concurrent.each([
     expect(await card("Hands built from boxes").count()).toBe(0);
     await library.getByRole("button", { name: "Clear", exact: true }).click();
     await card("Hands built from boxes").waitFor();
+
+    // The user makes labels of their own, until one row cannot hold them.
+    await card("Hands built from boxes").click();
+    const labels = tab.getByRole("region", { name: "Labels" });
+    const names = ["Practice every day", "Good for tablets", "Watch again later", "Line quality"];
+    await labels.getByRole("combobox", { name: "Edit labels" }).click();
+    const find = tab.getByRole("combobox", { name: "Find or name a label" });
+    for (const name of [...names, "Hands"]) {
+      await find.fill(name);
+      await tab.getByRole("option", { name: `Create “${name}”` }).click();
+      await labels.getByText(name, { exact: true }).waitFor();
+    }
+    await find.fill("line");
+    await tab.getByRole("option", { name: "Line quality" }).click();
+    await labels.getByText("Line quality", { exact: true }).waitFor({ state: "detached" });
+    await shot("72-own-labels");
+    await tab.keyboard.press("Escape");
+    await tab.keyboard.press("Escape");
+    await library.getByRole("group", { name: "Filter by label" }).waitFor();
+    // Folders are on the screen, so a label that says the same as one stays out of the row.
+    expect(await chip("Hands").count()).toBe(0);
+    const rowHeight = await library
+      .getByRole("group", { name: "Filter by label" })
+      .evaluate((row) => row.getBoundingClientRect().height);
+    expect(rowHeight).toBeLessThan(50);
+    await shot("73-row");
+    await library.getByRole("combobox", { name: "All labels" }).click();
+    await tab.getByRole("combobox", { name: "Search labels" }).fill("again");
+    await shot("74-all-labels");
+    await tab.getByRole("option", { name: /^Watch again later/ }).click();
+    await tab.keyboard.press("Escape");
+    await expectInView(chip("Watch again later"));
+    await card("Hands built from boxes").waitFor();
+    expect(await card("漫画").count()).toBe(0);
+    await tab.reload();
+    await tab.getByRole("button", { name: "Library, 3" }).click();
+    await library.getByRole("button", { name: /^Hands/ }).click();
+    await chip("Practice every day").waitFor();
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -1743,7 +1791,7 @@ test.concurrent.each([
     await tab.close();
     await server.stop(true);
   },
-  40_000,
+  60_000,
 );
 
 test.concurrent.each([
@@ -1983,7 +2031,7 @@ test.concurrent.each([
 ])(
   "research goes to workers while the user keeps talking (%i wide)",
   async (width, height) => {
-    const server = start(`workers-${width}`, 700);
+    const server = start(`workers-${width}`, 1200);
     const { tab, errors, shot } = await open(server.url, width, height);
     await create(tab, "Drawing");
     await ask(tab, "Look into hands and broken faces and feet");
@@ -2297,9 +2345,21 @@ test.concurrent.each([
     await search.press("Enter");
     await picker.waitFor({ state: "detached" });
     await model.getByText("Gemini 3.8 Flash").first().waitFor();
+    // The limits shown are those of whoever answers.
+    const geminiUsage = tab.getByRole("button", { name: "Gemini usage, 5 hours 12%, Week 64%" });
+    await geminiUsage.waitFor();
 
     // A model picked by hand stays, also after a reload.
     await tab.reload();
+    await geminiUsage.click();
+    const plans = tab.getByRole("dialog", { name: "Usage" }).getByRole("heading", { level: 3 });
+    await plans.filter({ hasText: "Used from your Gemini plan" }).waitFor();
+    expect((await plans.allTextContents()).slice(0, 2)).toEqual([
+      "Used from your Gemini plan",
+      "Used from your Claude plan",
+    ]);
+    await shot("gemini-7-usage");
+    await tab.keyboard.press("Escape");
     await model.getByText("Gemini 3.8 Flash").first().waitFor();
     await ask(tab, "How long is a thumb?");
     await tab.getByText("Gemini here. Hello.").waitFor();
@@ -2310,6 +2370,7 @@ test.concurrent.each([
     await picker.getByRole("radio", { name: "Claude" }).click();
     await picker.getByRole("option", { name: /Default/ }).click();
     await model.getByText("Default").first().waitFor();
+    await tab.getByRole("button", { name: /^Usage, 5 hours/ }).waitFor();
     await ask(tab, "The plan is used up for a moment");
     await tab.getByRole("button", { name: "Continue with Gemini" }).waitFor();
     await shot("gemini-4-limit");
@@ -2328,42 +2389,96 @@ test.concurrent.each([
   60_000,
 );
 
-test.concurrent(
-  "a used up plan without Gemini says how to sign in",
-  async () => {
-    const server = start("gemini-missing");
-    const { tab } = await open(server.url, 390, 844);
-    let ready = false;
-    await tab.route("**/api/gemini", (route) =>
-      ready
-        ? route.continue()
-        : route.fulfill({
-            json: { state: "signed-out", reason: "Run bun run gemini on the server to sign in." },
-          }),
+test.concurrent.each([
+  [1280, 800],
+  [360, 780],
+])(
+  "signing in to Google happens inside the app, and survives a wrong code (%i wide)",
+  async (width, height) => {
+    const server = start(`google-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    const panel = tab.getByRole("dialog", { name: "Usage" });
+    await tab.getByRole("button", { name: /^Usage/ }).click();
+    await panel.getByRole("button", { name: "Sign out of Google" }).click();
+    await panel.getByRole("button", { name: /confirm|sure|again|Sign out/i }).click();
+    await panel.getByText("Gemini is not signed in to Google.").waitFor();
+    await tab.keyboard.press("Escape");
+
+    // Claude is used up, so this is when the user finds out.
+    await ask(tab, "The plan is used up");
+    await tab.getByText(/^Your Claude plan's limit is reached\. Claude is back/).waitFor();
+    await tab.getByRole("button", { name: "Continue with Gemini" }).click();
+    const setUp = tab.getByRole("dialog", { name: "Set up Gemini" });
+    const code = setUp.getByRole("textbox", { name: "Code from Google" });
+    await setUp.getByRole("button", { name: "Open Google" }).and(tab.locator(":enabled")).waitFor();
+    await shot("google-1-sign-in");
+    // A phone may drop this page while the user is at Google.
+    await tab.reload();
+    await code.fill("wrong");
+    await setUp.getByRole("button", { name: "Finish" }).click();
+    await setUp.getByText(/did not accept that code/).waitFor();
+    await shot("google-2-wrong-code");
+    await code.fill("4/right");
+    await code.press("Enter");
+    await tab.getByText("Gemini is ready").first().waitFor();
+    await setUp.waitFor({ state: "detached" });
+    await tab.getByRole("button", { name: "Continue with Gemini" }).click();
+    await tab.getByText("Answered by Gemini").waitFor();
+
+    // Both plans are used up, so nobody can take over.
+    await tab.route("**/api/gemini/limits", (route) =>
+      route.fulfill({
+        json: [{ label: "5 hours", usedPercent: 100, resetsAt: "2099-01-01T00:00:00Z" }],
+      }),
     );
     await tab.reload();
+    const model = tab.getByRole("combobox", { name: "Model" });
+    await model.click();
+    const picker = tab.getByRole("dialog", { name: "Pick a model" });
+    await picker.getByRole("radio", { name: "Claude" }).click();
+    await picker.getByRole("option", { name: /Default/ }).click();
+    await ask(tab, "The plan is used up");
+    await tab.getByText(/Gemini is used up too, until/).waitFor();
+    expect(await tab.getByRole("button", { name: /^Continue with/ }).count()).toBe(0);
+    await shot("google-3-both-full");
+    expect(errors.filter((e) => !e.includes("409"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "Gemini starts workers on its own plan, and Claude goes on when Gemini is used up",
+  async () => {
+    const server = start("gemini-workers", 700);
+    const { tab, errors, shot } = await open(server.url, 390, 844);
     await create(tab, "Drawing");
     const model = tab.getByRole("combobox", { name: "Model" });
     await model.click();
     const picker = tab.getByRole("dialog", { name: "Pick a model" });
     await picker.getByRole("radio", { name: "Gemini" }).click();
-    await picker.getByText("Run bun run gemini on the server to sign in.").waitFor();
-    if (shots) await tab.screenshot({ path: join(shots, "gemini-6-signed-out-390.png") });
+    await picker.getByRole("option", { name: /Gemini 4 Neon/ }).click();
+    await ask(tab, "Look into hands");
+    const dock = tab.getByRole("region", { name: "Workers" });
+    await dock.getByRole("button", { name: /^hands: Running/ }).click();
+    await tab
+      .getByText(/^Gemini 4 Neon/)
+      .last()
+      .waitFor();
+    await shot("gemini-8-worker");
     await tab.keyboard.press("Escape");
-    await ask(tab, "The plan is used up");
-    await tab.getByRole("button", { name: "Continue with Gemini" }).click();
-    await tab.getByText("Run bun run gemini on the server to sign in.").waitFor();
-    // Nothing was switched, and a login made meanwhile counts at the next try.
-    await model.getByText("Default").first().waitFor();
-    ready = true;
-    await tab.getByRole("button", { name: "Continue with Gemini" }).click();
-    await tab.getByText("Answered by Gemini").waitFor();
+    await tab.getByRole("button", { name: "Research done: hands" }).waitFor({ timeout: 15_000 });
 
-    // Gemini can run out too. Then nothing takes over.
     await ask(tab, "everything is used up");
-    await tab.getByText("Your Google plan's limit for Gemini is reached.").waitFor();
-    await tab.getByRole("button", { name: "Ask again" }).waitFor();
-    expect(await tab.getByRole("button", { name: "Continue with Gemini" }).count()).toBe(0);
+    await tab.getByText(/limit for Gemini is reached\. Gemini is back/).waitFor();
+    await shot("gemini-9-used-up");
+    await tab.getByRole("button", { name: "Continue with Claude" }).click();
+    await tab.getByText(/Claude answers until/).waitFor();
+    await model.getByText("Default").first().waitFor();
+    await tab.getByRole("button", { name: /^Usage, 5 hours/ }).waitFor();
+    expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
   },

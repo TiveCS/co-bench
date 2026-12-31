@@ -1,4 +1,4 @@
-import { MAX_FOLDER } from "../shared/folders.ts";
+import { MAX_FOLDER, MAX_LABEL } from "../shared/folders.ts";
 import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { SPACE_PURPOSES } from "../shared/space-purpose.ts";
@@ -13,7 +13,7 @@ import {
   type Space,
 } from "../shared/types.ts";
 import { addFile, addLink, linkIn } from "./adding.ts";
-import type { Agent } from "./agent.ts";
+import { type Agent, AgentError } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { type Access, Lock } from "./lock.ts";
 import { isPdf } from "./pdf.ts";
@@ -49,6 +49,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const FactKey = z.object({ topic: z.string().min(1), everywhere: z.boolean() });
 const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) });
 
+const LabelInput = z.object({ label: z.string().trim().min(1).max(MAX_LABEL), on: z.boolean() });
 const MoveInput = z.object({ folder: z.string().trim().min(1).max(MAX_FOLDER).nullable() });
 const DismissInput = z.object({ ids: z.array(z.string()).min(1), dismissed: z.boolean() });
 const SpaceInput = z.object({
@@ -119,6 +120,16 @@ async function field(req: Request, name: string, max: number): Promise<string | 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const value = body?.[name];
   return typeof value === "string" && value.trim() && value.length <= max ? value.trim() : null;
+}
+
+/** An AgentError carries words the user can act on. */
+async function forUser(work: () => Promise<unknown>): Promise<Response> {
+  try {
+    return Response.json(await work());
+  } catch (error) {
+    if (!(error instanceof AgentError)) throw error;
+    return Response.json({ error: error.message }, { status: 409 });
+  }
 }
 
 /** Pictures come from the web. The sandbox keeps a crafted SVG from running as a page. */
@@ -219,7 +230,7 @@ export function serve({
   let looked: { at: number; status: Promise<GeminiStatus> } | null = null;
   const geminiStatus = async () => {
     if (!looked || Date.now() - looked.at > GEMINI_FRESH)
-      looked = { at: Date.now(), status: agent.gemini() };
+      looked = { at: Date.now(), status: agent.gemini.status() };
     const status = await looked.status;
     if (status.state !== "ok") looked = null;
     return status;
@@ -262,6 +273,31 @@ export function serve({
       },
       "/api/login": { GET: local(async () => Response.json(await agent.login())) },
       "/api/gemini": { GET: local(async () => Response.json(await geminiStatus())) },
+      "/api/gemini/limits": { GET: local(async () => Response.json(await agent.gemini.limits())) },
+      "/api/gemini/sign-in": {
+        POST: local(() => forUser(async () => ({ link: await agent.gemini.startSignIn() }))),
+      },
+      "/api/gemini/sign-in/code": {
+        POST: local(async (req) => {
+          const code = await field(req, "code", 4000);
+          if (!code || /[\r\n]/.test(code))
+            return Response.json({ error: "Paste the code that Google shows." }, { status: 400 });
+          return forUser(async () => {
+            await agent.gemini.finishSignIn(code);
+            looked = null;
+            return geminiStatus();
+          });
+        }),
+      },
+      "/api/gemini/sign-out": {
+        POST: local(() =>
+          forUser(async () => {
+            await agent.gemini.signOut();
+            looked = null;
+            return geminiStatus();
+          }),
+        ),
+      },
       "/api/usage": {
         GET: local(() => Response.json(store.modelTotals(new Date(Date.now() - WEEK)))),
       },
@@ -425,7 +461,7 @@ export function serve({
         POST: inSpace(async (space, req) => {
           const choice = ChoiceInput.safeParse(await req.json().catch(() => null));
           if (!choice.success) return Response.json({ error: "Pick a model." }, { status: 400 });
-          store.handOver(space.id, choice.data);
+          turns.handOver(space.id, choice.data);
           return new Response(null, { status: 204 });
         }),
       },
@@ -509,6 +545,15 @@ export function serve({
           const move = MoveInput.safeParse(await req.json().catch(() => null));
           if (!move.success || !store.source(space.id, params.source)?.here) return notFound();
           store.moveSources(space.id, [params.source], move.data.folder);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/sources/:source/label": {
+        POST: inSpace(async (space, req, params) => {
+          const edit = LabelInput.safeParse(await req.json().catch(() => null));
+          const source = store.source(space.id, params.source!);
+          if (!edit.success || !source?.here) return notFound();
+          store.editLabel(space.id, source, edit.data.label, edit.data.on);
           return new Response(null, { status: 204 });
         }),
       },

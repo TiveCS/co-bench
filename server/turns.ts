@@ -1,4 +1,4 @@
-import type { Space, SpaceEvent, Step, Turn, TurnStatus } from "../shared/types.ts";
+import type { Choice, Space, SpaceEvent, Step, Turn, TurnStatus } from "../shared/types.ts";
 import { type Agent, AgentError, type Ask, LimitError } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
@@ -6,7 +6,7 @@ import type { Reader } from "./reader.ts";
 import type { Skills } from "./skills.ts";
 import type { NewPrompt, Store } from "./store.ts";
 import type { Upload } from "./uploads.ts";
-import { reportText, WorkerDesk, Workers } from "./workers.ts";
+import { reportText, workerChoice, WorkerDesk, Workers } from "./workers.ts";
 
 type Running = { turn: Turn; abort: AbortController };
 /** Words arrive faster than anyone can see, so the page hears about them in small batches. */
@@ -76,6 +76,12 @@ export class Turns {
       this.#held.set(spaceId, { id, end: setTimeout(() => this.hold(spaceId, id, false), HOLD) });
     this.#publishQueue(spaceId);
     this.#next(spaceId);
+  }
+
+  /** The other plan takes everything that still waits in this space. */
+  handOver(spaceId: string, choice: Choice) {
+    this.#store.handOver(spaceId, choice, workerChoice(choice, this.#store.workerSettings()));
+    this.#publishWorkers(spaceId);
   }
 
   goOn(spaceId: string) {

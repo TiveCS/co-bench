@@ -455,6 +455,37 @@ test("labels ignore letter case, and the agent sees and fixes them", () => {
   expect(() => tools.setLabels([{ ids: ["x"], labels: [] }])).toThrow("No source");
 });
 
+test("the agent leaves the user's own labels alone, until the user asks for a change", () => {
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  const { id } = store.saveSource(space, source({ labels: ["Beginner"] }));
+  const now = () => store.source(space, id)!;
+  store.editLabel(space, now(), "Practice", true);
+  store.editLabel(space, now(), "beginner", false);
+  expect(now().labels).toEqual(["Practice"]);
+  // Tapping twice changes nothing.
+  store.editLabel(space, now(), "practice", true);
+  expect(now().labels).toEqual(["Practice"]);
+
+  expect(tools.setLabels([{ ids: [id], labels: ["Beginner", "Video"] }])).toContain("userAsked");
+  expect(now().labels).toEqual(["Practice", "Video"]);
+  // Nothing of the user's was in the way.
+  store.editLabel(space, now(), "Beginner", true);
+  expect(tools.setLabels([{ ids: [id], labels: ["Practice", "Beginner"] }])).not.toContain(
+    "userAsked",
+  );
+
+  tools.setLabels([{ ids: [id], labels: ["Drills"] }], true);
+  expect(now().labels).toEqual(["Drills"]);
+  // What the user asked for is theirs now, too.
+  tools.setLabels([{ ids: [id], labels: ["Practice", "Video"] }]);
+  expect(now().labels).toEqual(["Drills", "Video"]);
+});
+
 test("a renamed picture keeps its file, labels and folder, and is found by its new name", async () => {
   const steps: string[] = [];
   const tools = new LibraryTools(
@@ -738,7 +769,7 @@ test("a space made before purposes existed is for learning", () => {
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();

@@ -31,7 +31,7 @@ test("accepts a plan login only", () => {
 test("stops at the limit and on paid extra usage", () => {
   requireWithinPlan({ status: "allowed_warning", rateLimitType: "five_hour" });
   expect(() => requireWithinPlan({ status: "rejected", resetsAt: 1798700000 })).toThrow(
-    "It resets",
+    "limit is reached",
   );
   expect(() => requireWithinPlan({ status: "allowed", isUsingOverage: true })).toThrow(
     "paid extra usage",

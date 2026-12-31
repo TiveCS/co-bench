@@ -1,4 +1,4 @@
-import { MAX_FOLDER } from "../shared/folders.ts";
+import { MAX_FOLDER, MAX_LABEL } from "../shared/folders.ts";
 import {
   createSdkMcpServer,
   type HookCallback,
@@ -233,10 +233,10 @@ This is your job, so do it without being asked and without mentioning it. The li
 ${library || "- Empty."}
 ${folderRules(purpose)}
 - If anything above is not in a folder, call organize this turn. When two folders mean the same, merge them. Leave folders that work alone, because the user learns where things are. Folders go one level deep.
-- The user filters the library by label, so a label says what a folder cannot, such as the level, the language or the type of lesson. Reuse the labels above, and only make one that will fit several sources. Fix labels that mean the same or fit one item with set_labels.
+- The user filters the library by label, so a label says what a folder cannot, such as the level, the language or the type of lesson. Reuse the labels above, and only make one that will fit several sources. Never use a folder's name as a label. Fix labels that mean the same, repeat a folder or fit one item with set_labels.
 - Give everything a title the user recognizes in a list. For a file they made, say that it is their own work and what it shows, such as "My work: hand sketch 1". Change titles with rename_sources, never by deleting and saving again.
 - The user can add files and links on their own. Those have no folder, no labels and a rough title. Open each with read_source before you file it, then give it a folder, labels and a clear title. They want to keep it, so never question it.
-- The user can move things too. Keep their choices.
+- The user can move things and set labels too. Keep their choices, unless they ask you to change them.
 - Call delete_sources only when the user asks you to delete something, and only for what they clearly mean. If you think something is worth deleting, such as a duplicate, suggest it in one sentence.
 
 ## What you know about the user
@@ -279,11 +279,13 @@ const FOR_WORKERS = new Set([
   "find_videos",
   "save_note",
   "read_skill_file",
+  "open_page",
+  "use_skill",
 ]);
 
 const MODELS = Object.keys(MODEL_JOBS) as [WorkerModel, ...WorkerModel[]];
 
-const workerTools = (desk: WorkerDesk) => [
+const workerTools = (desk: WorkerDesk, agent: "claude" | "gemini") => [
   tool(
     "start_worker",
     "Hand one piece of research to a worker. It starts at once, or waits in line. You get its report in a later message.",
@@ -291,14 +293,17 @@ const workerTools = (desk: WorkerDesk) => [
       title: z.string().min(1).max(80).describe("What it looks for, in the user's language"),
       brief: z.string().min(1).max(8000).describe("Everything it needs, because it sees only this"),
       skill: z.string().optional().describe("The name of a skill it should follow"),
-      model: z
-        .enum(MODELS)
-        .optional()
-        .describe(
-          desk.fixedModel
-            ? "The user set a model for workers, so leave this out, unless they name another one for this job"
-            : `The one the user names for this job, or else your pick. ${MODELS.map((m) => `${m}: ${MODEL_JOBS[m]}`).join(". ")}`,
-        ),
+      // Gemini's workers run on Gemini, and which of its models there are depends on the plan.
+      ...(agent === "claude" && {
+        model: z
+          .enum(MODELS)
+          .optional()
+          .describe(
+            desk.fixedModel
+              ? "The user set a model for workers, so leave this out, unless they name another one for this job"
+              : `The one the user names for this job, or else your pick. ${MODELS.map((m) => `${m}: ${MODEL_JOBS[m]}`).join(". ")}`,
+          ),
+      }),
     },
     async ({ skill = null, ...job }) => text(desk.start({ ...job, skill })),
   ),
@@ -330,7 +335,8 @@ const geminiTools = ({ tools: library, skills }: Ask) => [
 export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
   const { tools: library, profile, skills, desk, role } = ask;
   const tools = [
-    ...(agent === "gemini" ? geminiTools(ask) : desk ? workerTools(desk) : []),
+    ...(agent === "gemini" ? geminiTools(ask) : []),
+    ...(desk ? workerTools(desk, agent) : []),
     tool(
       "remember",
       "Keep one lasting fact about the user. Replaces the fact with the same topic.",
@@ -388,7 +394,7 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
         url: z.url(),
         title: z.string().min(1).max(200),
         reason: z.string().min(1).max(200),
-        labels: z.array(z.string().min(1).max(30)).max(3),
+        labels: z.array(z.string().min(1).max(MAX_LABEL)).max(3),
         folder: FOLDER,
       },
       async (a) => text(await library.save(a)),
@@ -426,7 +432,7 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
         id: z.string().optional(),
         title: z.string().min(1).max(200),
         reason: z.string().min(1).max(200).describe("When the user would need it again"),
-        labels: z.array(z.string().min(1).max(30)).max(3),
+        labels: z.array(z.string().min(1).max(MAX_LABEL)).max(3),
         folder: FOLDER,
         text: z.string().min(1).max(50_000).describe("Markdown, with code in fenced blocks"),
       },
@@ -439,7 +445,7 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
         id: z.string().describe("The id given with the attached file"),
         title: z.string().min(1).max(200),
         reason: z.string().min(1).max(200).describe("When the user would want it again"),
-        labels: z.array(z.string().min(1).max(30)).max(3),
+        labels: z.array(z.string().min(1).max(MAX_LABEL)).max(3),
         folder: FOLDER,
         text: z.string().min(1).max(20_000).describe("What it shows or says, so it can be found"),
       },
@@ -451,7 +457,7 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
       {
         id: z.string().describe("The card id you got when you showed it"),
         reason: z.string().min(1).max(200).describe("When the user would want it again"),
-        labels: z.array(z.string().min(1).max(30)).max(3),
+        labels: z.array(z.string().min(1).max(MAX_LABEL)).max(3),
         folder: FOLDER,
         replaces: z.string().optional().describe("The source id of the kept card this updates"),
       },
@@ -596,13 +602,19 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
           .array(
             z.object({
               ids: z.array(z.string()).min(1).max(100),
-              labels: z.array(z.string().min(1).max(30)).max(3),
+              labels: z.array(z.string().min(1).max(MAX_LABEL)).max(3),
             }),
           )
           .min(1)
           .max(20),
+        userAsked: z
+          .boolean()
+          .default(false)
+          .describe(
+            "True only when the user asked you to change or remove these labels. Otherwise the ones they chose stay as they are",
+          ),
       },
-      async (a) => text(library.setLabels(a.changes)),
+      async (a) => text(library.setLabels(a.changes, a.userAsked)),
     ),
     tool(
       "delete_sources",
@@ -826,10 +838,7 @@ async function readAnswer(
           "Your Claude login has ended. Run `claude` in a terminal, type /login, then try again.",
         );
       if (message.error === "rate_limit" || message.error === "billing_error")
-        throw new LimitError(
-          "Your Claude plan's limit is reached. Try again after it resets.",
-          null,
-        );
+        throw new LimitError("Your Claude plan's limit is reached.", null);
       // Claude Code writes its own notices as "<synthetic>" messages.
       if (message.message.model.startsWith("claude")) used.report({ model: message.message.model });
       for (const block of message.message.content) {

@@ -2,20 +2,26 @@ import { mkdirSync } from "node:fs";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { EFFORTS, type Effort, type GeminiStatus, type ModelOption } from "../shared/types.ts";
-import { AgentError, type Ask, LimitError } from "./agent.ts";
+import { type Agent, AgentError, type Ask, type GeminiAccount, LimitError } from "./agent.ts";
+import { fullUntil, GeminiSignIn, readLimits, signOutOfGemini } from "./gemini-account.ts";
 import { earlier, libraryServer, promptFor } from "./claude.ts";
-import { AGENT, clearRuns, findAntigravity, geminiEnv, openRun, type Run } from "./gemini-home.ts";
+import {
+  AGENT,
+  clearRuns,
+  findAntigravity,
+  geminiEnv,
+  INSTALL,
+  openRun,
+  type Run,
+} from "./gemini-home.ts";
 import type { Skills } from "./skills.ts";
 
 /** Gemini on the user's Google plan. Google allows its own Antigravity CLI to run inside another app. */
-export type Gemini = {
-  status: () => Promise<GeminiStatus>;
-  ask: (ask: Ask) => Promise<string>;
-};
+export type Gemini = GeminiAccount & Pick<Agent, "ask">;
 
-const SIGNED_OUT = "Gemini is not signed in. Run `bun run gemini` in the Co-Bench folder.";
+const SIGNED_OUT = "Gemini is not signed in to Google.";
 const NOT_INSTALLED =
-  "Google's Antigravity CLI is not installed on the computer that runs Co-Bench.";
+  "Gemini needs Google's Antigravity program on the computer that runs Co-Bench.";
 const PATIENCE = 60_000;
 
 const Update = z.object({
@@ -187,7 +193,7 @@ const skillList = (skills: Skills) =>
     .map((s) => `- ${s.name}: ${s.description}`)
     .join("\n");
 
-const instructions = (ask: Ask) => `${promptFor({ ...ask, desk: null })}
+const instructions = (ask: Ask) => `${promptFor(ask)}
 
 ## Your tools
 - To search the web, call search_web. To read a page it finds, call open_page. A search result alone is not enough to judge a page.
@@ -268,15 +274,34 @@ export function gemini(
 ): Gemini {
   mkdirSync(base, { recursive: true, mode: 0o700 });
   clearRuns(base);
+  const signIn = new GeminiSignIn(base, env);
+  const program = () => {
+    const found = find();
+    if (!found) throw new AgentError(NOT_INSTALLED);
+    return found;
+  };
+  const limits = async () => {
+    const found = find();
+    return found ? readLimits(found, base, { more, env }) : null;
+  };
 
   return {
-    async status() {
-      const program = find();
-      if (!program) return { state: "missing", reason: NOT_INSTALLED };
+    limits,
+    startSignIn: async () => signIn.start(program()),
+    finishSignIn: (code) => signIn.finish(code),
+    signOut: () => signOutOfGemini(program(), base, env),
+
+    async status(): Promise<GeminiStatus> {
+      const found = find();
+      if (!found) return { state: "missing", reason: NOT_INSTALLED, command: INSTALL };
       const run = await openRun(base, "Say nothing.", null, more);
-      const agy = new Connection(program, run, { ...geminiEnv(run.home), ...env });
+      const agy = new Connection(found, run, { ...geminiEnv(run.home), ...env });
       try {
-        return { state: "ok", models: geminiModels(await agy.open(run.folder)) };
+        return {
+          state: "ok",
+          models: geminiModels(await agy.open(run.folder)),
+          canSignOut: process.platform === "linux",
+        };
       } catch (error) {
         return error instanceof AgentError
           ? { state: "signed-out", reason: error.message }
@@ -288,13 +313,12 @@ export function gemini(
     },
 
     async ask(ask) {
-      const program = find();
-      if (!program) throw new AgentError(NOT_INSTALLED);
+      const found = program();
       ask.signal.throwIfAborted();
       const tools = serveTools(ask);
       const names = libraryServer(ask, "gemini").names;
       const run = await openRun(base, instructions(ask), { ...tools, tools: names }, more);
-      const agy = new Connection(program, run, { ...geminiEnv(run.home), ...env });
+      const agy = new Connection(found, run, { ...geminiEnv(run.home), ...env });
       const watch = watchLimit(run);
       const stop = () => void agy.close();
       ask.signal.addEventListener("abort", stop);
@@ -349,6 +373,9 @@ export function gemini(
           });
         if (!written.trim()) throw whyEmpty(await readLog(run));
         return written;
+      } catch (error) {
+        if (!(error instanceof LimitError)) throw error;
+        throw new LimitError(error.message, fullUntil(await limits()));
       } finally {
         watch.stop();
         ask.signal.removeEventListener("abort", stop);
