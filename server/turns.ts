@@ -1,0 +1,82 @@
+import type { Space, Step, Turn, TurnStatus } from "../shared/types.ts";
+import { type Agent, AgentError } from "./agent.ts";
+import { LibraryTools } from "./library-tools.ts";
+import type { Reader } from "./reader.ts";
+import type { Store } from "./store.ts";
+
+type Running = { turn: Turn; abort: AbortController };
+type Listener = (turn: Turn) => void;
+
+/** Runs one question at a time per space. A turn belongs to the server, so closing the page does not end it. */
+export class Turns {
+  #running = new Map<string, Running>();
+  #listeners = new Map<string, Set<Listener>>();
+  #store: Store;
+  #agent: Agent;
+  #reader: Reader;
+
+  constructor(store: Store, agent: Agent, reader: Reader) {
+    this.#store = store;
+    this.#agent = agent;
+    this.#reader = reader;
+  }
+
+  /** Returns null when the space is still answering. */
+  start(space: Space, question: string): Turn | null {
+    if (this.#running.has(space.id)) return null;
+    const history = this.#store.turns(space.id);
+    const running = { turn: this.#store.startTurn(space.id, question), abort: new AbortController() };
+    this.#running.set(space.id, running);
+    void this.#run(space, running, history);
+    return running.turn;
+  }
+
+  stop(spaceId: string) {
+    this.#running.get(spaceId)?.abort.abort();
+  }
+
+  /** Calls back with the running turn now, then on every change. Returns the way to stop listening. */
+  listen(spaceId: string, listener: Listener): () => void {
+    const listeners = this.#listeners.get(spaceId) ?? new Set();
+    this.#listeners.set(spaceId, listeners.add(listener));
+    const running = this.#running.get(spaceId);
+    if (running) listener(running.turn);
+    return () => listeners.delete(listener);
+  }
+
+  async #run(space: Space, { turn, abort }: Running, history: Turn[]) {
+    const onStep = (step: Step) => {
+      turn.steps.push(step);
+      this.#publish(turn);
+    };
+    const tools = new LibraryTools(this.#store, this.#reader, space.id, onStep);
+    let status: Exclude<TurnStatus, "running">;
+    try {
+      turn.answer = await this.#agent.ask({
+        spaceName: space.name,
+        question: turn.question,
+        history,
+        sessionId: this.#store.sessionId(space.id),
+        tools,
+        signal: abort.signal,
+        onStep,
+        onSession: (id) => this.#store.setSessionId(space.id, id),
+      });
+      status = abort.signal.aborted ? "stopped" : "done";
+    } catch (error) {
+      status = abort.signal.aborted ? "stopped" : "failed";
+      if (status === "failed") {
+        turn.error = error instanceof AgentError ? error.message : `Something went wrong. ${error instanceof Error ? error.message : ""}`.trim();
+        console.error(error);
+      }
+    }
+    const finished = Object.assign(turn, { status, sources: [...tools.shown.values()] });
+    this.#store.finishTurn(finished);
+    this.#running.delete(space.id);
+    this.#publish(turn);
+  }
+
+  #publish(turn: Turn) {
+    for (const listener of this.#listeners.get(turn.spaceId) ?? []) listener(turn);
+  }
+}

@@ -1,0 +1,106 @@
+import type { HTMLBundle } from "bun";
+import type { Space } from "../shared/types.ts";
+import type { Agent } from "./agent.ts";
+import type { Reader } from "./reader.ts";
+import type { Store } from "./store.ts";
+import { Turns } from "./turns.ts";
+
+type Config = { store: Store; agent: Agent; reader: Reader; page: HTMLBundle; port: number; development?: boolean };
+
+const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
+
+async function field(req: Request, name: string, max: number): Promise<string | null> {
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const value = body?.[name];
+  return typeof value === "string" && value.trim() && value.length <= max ? value.trim() : null;
+}
+
+export function serve({ store, agent, reader, page, port, development = false }: Config) {
+  const turns = new Turns(store, agent, reader);
+
+  /** Other websites open in the same browser must not reach this program, by any name for this computer. */
+  const local = <R extends Request>(handler: (req: R) => Response | Promise<Response>) => (req: R) => {
+    const { host } = new URL(req.url);
+    const origin = req.headers.get("origin");
+    const known = [`localhost:${server.port}`, `127.0.0.1:${server.port}`];
+    if (!known.includes(host) || (origin && !known.includes(origin.replace("http://", "")))) return new Response("Forbidden", { status: 403 });
+    return handler(req);
+  };
+
+  const inSpace = (handler: (space: Space, req: Bun.BunRequest, params: Record<string, string>) => Response | Promise<Response>) =>
+    local((req: Bun.BunRequest) => {
+      const params: Record<string, string> = req.params;
+      const space = store.space(params.id);
+      return space ? handler(space, req, params) : notFound();
+    });
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port,
+    development,
+    routes: {
+      "/": page,
+      "/api/login": { GET: local(async () => Response.json(await agent.login())) },
+      "/api/spaces": {
+        GET: local(() => Response.json(store.spaces())),
+        POST: local(async (req) => {
+          const name = await field(req, "name", 60);
+          return name ? Response.json(store.createSpace(name)) : Response.json({ error: "Give the space a name of up to 60 characters." }, { status: 400 });
+        }),
+      },
+      "/api/spaces/:id": { GET: inSpace((space) => Response.json(store.view(space))) },
+      "/api/spaces/:id/ask": {
+        POST: inSpace(async (space, req) => {
+          const question = await field(req, "question", 20_000);
+          if (!question) return Response.json({ error: "Write a question first." }, { status: 400 });
+          const turn = turns.start(space, question);
+          return turn ? Response.json(turn) : Response.json({ error: "This space is still answering." }, { status: 409 });
+        }),
+      },
+      "/api/spaces/:id/stop": {
+        POST: inSpace((space) => {
+          turns.stop(space.id);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/search": {
+        GET: inSpace((space, req) => Response.json(store.search(space.id, new URL(req.url).searchParams.get("q") ?? "", 50))),
+      },
+      "/api/spaces/:id/sources/:source/text": {
+        GET: inSpace((space, _req, params) => {
+          const source = store.source(space.id, params.source);
+          const text = source && store.text(source);
+          return text === null ? notFound() : new Response(text);
+        }),
+      },
+      "/api/spaces/:id/sources/:source/image": {
+        GET: inSpace((space, _req, params) => {
+          const source = store.source(space.id, params.source);
+          const image = source && store.image(source);
+          // The picture came from the web. The sandbox keeps a crafted SVG from running as a page.
+          return image ? new Response(image.bytes as BodyInit, { headers: { "content-type": image.type, "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'", "x-content-type-options": "nosniff", "cache-control": "max-age=31536000, immutable" } }) : notFound();
+        }),
+      },
+      "/api/spaces/:id/events": {
+        GET: inSpace((space, req) => {
+          server.timeout(req, 0);
+          let end = () => {};
+          const stream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(": open\n\n");
+              end = turns.listen(space.id, (turn) => controller.enqueue(`data: ${JSON.stringify(turn)}\n\n`));
+            },
+            cancel: () => end(),
+          });
+          return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        }),
+      },
+    },
+    fetch: notFound,
+    error(error) {
+      console.error(error);
+      return Response.json({ error: "Something went wrong." }, { status: 500 });
+    },
+  });
+  return server;
+}
