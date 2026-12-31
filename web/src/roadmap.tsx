@@ -203,7 +203,7 @@ function StageCard({
                 title: task.title,
                 description: (
                   <>
-                    {task.how}
+                    <span className="text-fg">{task.how}</span>
                     {task.purpose && (
                       <span className="mt-2 block whitespace-pre-line">
                         {purposeText(task.purpose)}

@@ -17,6 +17,19 @@ body {
   line-height: 1.5;
 }
 
+/* stealth.pm keeps running text gray and only bold text bright. Answers are read from start to end, so here all of it is
+   bright, and what matters is blue. Links stay white and underlined, so the two do not look alike. */
+[data-prose].reading,
+[data-prose].reading blockquote {
+  color: var(--fg);
+}
+[data-prose].reading :is(strong, b) {
+  font-weight: 600;
+}
+[data-prose].marked :is(p, li, td) > :is(strong, b) {
+  color: var(--info);
+}
+
 /* stealth.pm's code colors are gray only. These use its own status colors, so keywords and text stand apart. */
 .sh-keyword {
   color: var(--info);

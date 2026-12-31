@@ -31,7 +31,8 @@ const marked = new Marked({
   },
 });
 
-export function Markdown({ text }: { text: string }) {
+/** Answers mark what matters. Saved pages do not, because some of them put half their text in bold. */
+export function Markdown({ text, plain = false }: { text: string; plain?: boolean }) {
   const html = useMemo(
     () =>
       DOMPurify.sanitize(marked.parse(text, { async: false }), {
@@ -40,7 +41,7 @@ export function Markdown({ text }: { text: string }) {
       }),
     [text],
   );
-  return <Prose size="lg" html={html} />;
+  return <Prose size="lg" html={html} className={plain ? "reading" : "reading marked"} />;
 }
 
 /** An answer that is still being written. Half-finished bold, code and links are closed so no symbols flash. */

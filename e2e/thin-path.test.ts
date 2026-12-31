@@ -1799,3 +1799,28 @@ test.concurrent.each([
   },
   40_000,
 );
+
+test.concurrent(
+  "all of an answer is bright, and what matters is marked",
+  async () => {
+    const server = start("readable");
+    const { tab, errors, shot } = await open(server.url, 390, 844);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "Show me how to draw a hand");
+    // The text is replaced while it grows, and a card can only be saved once the answer is done.
+    await tab.getByRole("button", { name: "Save" }).waitFor();
+    const bold = tab.locator("main strong").first();
+    const [own, around] = await bold.evaluate((el) => [
+      getComputedStyle(el).color,
+      getComputedStyle(el.parentElement!).color,
+    ]);
+    expect(around).toBe("rgb(237, 237, 237)");
+    expect(own).toBe("rgb(122, 167, 232)");
+    await shot("140-readable");
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  30_000,
+);
