@@ -1,0 +1,23 @@
+import type { LoginStatus, Step, Turn } from "../shared/types.ts";
+import type { LibraryTools } from "./library-tools.ts";
+
+export type Ask = {
+  spaceName: string;
+  question: string;
+  /** Finished turns, oldest first. Used when Claude no longer has the conversation. */
+  history: Turn[];
+  sessionId: string | null;
+  tools: LibraryTools;
+  signal: AbortSignal;
+  onStep: (step: Step) => void;
+  onSession: (id: string | null) => void;
+};
+
+/** Whatever answers questions: Claude, or the stand-in that tests use. */
+export type Agent = {
+  login: () => Promise<LoginStatus>;
+  /** Resolves with the answer in Markdown. An AgentError carries a message the user can act on. */
+  ask: (ask: Ask) => Promise<string>;
+};
+
+export class AgentError extends Error {}
