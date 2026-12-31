@@ -26,6 +26,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const FactKey = z.object({ topic: z.string().min(1), everywhere: z.boolean() });
 const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) });
 
+const MoveInput = z.object({ folder: z.string().trim().min(1).max(30).nullable() });
 const AskInput = z.object({
   question: z.string().trim().max(20_000),
   model: z
@@ -150,6 +151,14 @@ export function serve({ store, agent, reader, page, port, development = false }:
           const fact = FactKey.safeParse(await req.json().catch(() => null));
           if (!fact.success) return notFound();
           store.removeFact(space.id, fact.data.topic, fact.data.everywhere);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/sources/:source/move": {
+        POST: inSpace(async (space, req, params) => {
+          const move = MoveInput.safeParse(await req.json().catch(() => null));
+          if (!move.success || !store.source(space.id, params.source)) return notFound();
+          store.moveSources(space.id, [params.source], move.data.folder);
           return new Response(null, { status: 204 });
         }),
       },

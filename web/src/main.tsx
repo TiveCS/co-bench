@@ -416,6 +416,9 @@ function SpaceScreen({
         <Library
           spaceId={space.id}
           sources={view.sources}
+          onMove={(source, folder) =>
+            void api.move(source, folder).then(load, (e) => setError(message(e)))
+          }
           open={library}
           onOpenChange={setLibrary}
           onRead={setReading}
@@ -444,6 +447,7 @@ const STEP: Record<StepKind, string> = {
   read: "Reading",
   save: "Saving",
   remember: "Remembering",
+  organize: "Tidying your library",
 };
 
 /** Repeated steps of one kind read as one line that keeps changing. */

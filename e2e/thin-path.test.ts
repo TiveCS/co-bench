@@ -104,6 +104,20 @@ test.concurrent.each([
     await tab.getByRole("dialog").waitFor({ state: "detached" });
 
     await tab.getByRole("button", { name: "Library, 2" }).click();
+    await shot("6-folders");
+    await tab.getByRole("button", { name: /^Hands\s*2$/ }).click();
+    await tab
+      .getByRole("dialog")
+      .getByRole("button", { name: /Hands built/ })
+      .click();
+    await tab.getByRole("combobox", { name: "Folder" }).fill("Basics");
+    await tab.getByRole("option", { name: /Create/ }).waitFor();
+    await shot("6-move");
+    await tab.getByRole("option", { name: /Create/ }).click();
+    await shot("6-moved");
+    const back = tab.getByRole("button", { name: "All folders" });
+    await back.click();
+    await tab.getByRole("button", { name: /^Basics\s*1$/ }).waitFor();
     await tab.getByRole("searchbox").or(tab.getByLabel("Search the library")).first().fill("漫画");
     await tab.getByRole("dialog").getByText("まず").waitFor();
     expect(

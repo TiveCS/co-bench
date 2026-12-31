@@ -24,6 +24,7 @@ const source = (over: Partial<NewSource>): NewSource => ({
   kind: "page",
   reason: "Useful",
   labels: [],
+  folder: null,
   text: "Some text",
   image: null,
   ...over,
@@ -99,7 +100,13 @@ test("a page that cannot be read is not saved", async () => {
     () => {},
   );
   await expect(
-    tools.save({ url: "https://example.com/gone", title: "Gone", reason: "x", labels: [] }),
+    tools.save({
+      url: "https://example.com/gone",
+      title: "Gone",
+      reason: "x",
+      labels: [],
+      folder: "X",
+    }),
   ).rejects.toThrow("404");
   expect(store.sources(space)).toEqual([]);
 });
@@ -117,6 +124,7 @@ test("the agent is told when only a link was saved", async () => {
       title: "Video",
       reason: "x",
       labels: [],
+      folder: "X",
     }),
   ).toContain("have not checked");
   expect(tools.read(store.sources(space)[0].id)).toContain("Only the link");
@@ -143,7 +151,12 @@ test("keeps notes without a link, finds them by their code, and changes only not
     space,
     () => {},
   );
-  const note = { reason: "Copy it later", labels: ["Docker"], text: "```\nFROM nginx\n```" };
+  const note = {
+    reason: "Copy it later",
+    labels: ["Docker"],
+    folder: "Docker",
+    text: "```\nFROM nginx\n```",
+  };
   tools.saveNote({ title: "First", ...note });
   tools.saveNote({ title: "Second", ...note, text: "FROM redis" });
   expect(titles("nginx")).toEqual(["First"]);
@@ -153,4 +166,20 @@ test("keeps notes without a link, finds them by their code, and changes only not
   expect(titles("caddy")).toEqual(["First, updated"]);
   const page = store.saveSource(space, source({}));
   expect(() => tools.saveNote({ id: page.id, title: "X", ...note })).toThrow("Only notes");
+});
+
+test("folders ignore letter case, show what is loose, and refuse unknown ids", () => {
+  const tools = new LibraryTools(
+    store,
+    async () => ({ kind: "page", text: "", image: null }),
+    space,
+    () => {},
+  );
+  const a = store.saveSource(space, source({ title: "Palm" }));
+  const b = store.saveSource(space, source({ title: "Thumb", url: "https://example.com/b" }));
+  expect(tools.outline()).toContain(`Not in a folder: "Palm", id ${a.id}`);
+  tools.organize([{ ids: [a.id], folder: "Hands" }]);
+  expect(tools.organize([{ ids: [b.id], folder: "hands" }])).toBe("- Hands: 2");
+  expect(() => tools.organize([{ ids: [a.id, "nope"], folder: "Eyes" }])).toThrow("No source");
+  expect(tools.outline()).toBe("- Hands: 2");
 });

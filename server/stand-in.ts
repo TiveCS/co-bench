@@ -19,7 +19,8 @@ const PAGES = [
     url: "https://example.com/box-hands",
     title: "Hands built from boxes",
     reason: "You start from boxes, so no anatomy is needed.",
-    labels: ["Hands"],
+    labels: ["Beginner"],
+    folder: "Hands",
     kind: "video" as const,
     text: "[0:00] Start with one flat box for the palm.\n\n[2:10] Add four short boxes for the fingers. The middle one is the longest.\n\n[4:30] The thumb starts low, on the side of the palm.",
     image: picture(
@@ -31,7 +32,8 @@ const PAGES = [
     url: "https://example.com/manga-hands-ja",
     title: "漫画の手の描き方",
     reason: "One picture per step, so you can follow it without reading much.",
-    labels: ["Hands", "Japanese"],
+    labels: ["Japanese"],
+    folder: "hands",
     kind: "page" as const,
     text: "## 手の描き方\n\n漫画の手は、まず**大きな箱**を描きます。\n\n1. 手のひらを四角で描く\n2. 指を四本たす\n3. 親指を横からたす\n",
     image: picture(
@@ -107,6 +109,7 @@ export const standIn = (pause = 700): Agent => ({
         title: "Dockerfile for a .NET API",
         reason: "Copy it when you start a new API.",
         labels: ["Docker"],
+        folder: "Docker",
         text: code,
       });
       return write(
@@ -138,8 +141,8 @@ export const standIn = (pause = 700): Agent => ({
     }
     onStep({ kind: "web", detail: question });
     await step();
-    for (const { url, title, reason, labels } of PAGES) {
-      await tools.save({ url, title, reason, labels });
+    for (const { url, title, reason, labels, folder } of PAGES) {
+      await tools.save({ url, title, reason, labels, folder });
       await step();
     }
     onUsage({ ...usage, tokens: { read: 48_300, cached: 31_000, written: 1_250 } });

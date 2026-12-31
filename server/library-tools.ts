@@ -9,11 +9,18 @@ const describe = (s: Source) => ({
   title: s.title,
   kind: s.kind,
   labels: s.labels,
+  folder: s.folder,
   reason: s.reason,
   url: s.url,
 });
 
-export type SaveInput = { url: string; title: string; reason: string; labels: string[] };
+export type SaveInput = {
+  url: string;
+  title: string;
+  reason: string;
+  labels: string[];
+  folder: string;
+};
 export type NoteInput = Omit<SaveInput, "url"> & { text: string; id?: string };
 
 /** What the agent can do with one space's library during one turn. Every method returns text for the agent. */
@@ -82,6 +89,27 @@ export class LibraryTools {
       : this.#store.saveSource(this.#spaceId, { ...input, url: null, kind: "note", image: null });
     this.shown.set(note.id, note);
     return `Saved with id ${note.id}.`;
+  }
+
+  organize(moves: { ids: string[]; folder: string }[]): string {
+    for (const id of moves.flatMap((m) => m.ids)) this.#require(id);
+    for (const { ids, folder } of moves) {
+      this.#onStep({ kind: "organize", detail: folder });
+      this.#store.moveSources(this.#spaceId, ids, folder);
+    }
+    return this.outline();
+  }
+
+  /** The folders with their sizes, and what still needs one. */
+  outline(): string {
+    const sources = this.#store.sources(this.#spaceId);
+    const folders = Map.groupBy(sources, (s) => s.folder);
+    const loose = folders.get(null) ?? [];
+    folders.delete(null);
+    return [
+      ...[...folders].map(([name, inside]) => `- ${name}: ${inside.length}`),
+      ...loose.map((s) => `- Not in a folder: "${s.title}", id ${s.id}`),
+    ].join("\n");
   }
 
   show(ids: string[]): string {

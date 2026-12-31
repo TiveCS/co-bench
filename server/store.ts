@@ -19,7 +19,7 @@ import type { Upload } from "./uploads.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
-export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labels"> & {
+export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labels" | "folder"> & {
   text: string | null;
   image: Image | null;
 };
@@ -36,7 +36,7 @@ type TurnRow = Omit<Turn, "steps" | "sources" | "usage" | "attachments"> & {
   usage: string | null;
 };
 
-const SOURCE = "id, spaceId, url, title, kind, reason, labels, hasCopy, imageType, savedAt";
+const SOURCE = "id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, savedAt";
 const TURN =
   "id, spaceId, question, status, steps, answer, sourceIds, error, usage, startedAt, finishedAt";
 
@@ -122,6 +122,14 @@ export class Store {
         DROP TABLE sources;
         ALTER TABLE newSources RENAME TO sources;
         PRAGMA user_version = 2;
+        COMMIT;
+      `);
+    }
+    if (version < 3) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN folder TEXT;
+        PRAGMA user_version = 3;
         COMMIT;
       `);
     }
@@ -234,7 +242,7 @@ export class Store {
       );
     if (input.image) writeFileSync(this.#path(spaceId, id, "image"), input.image.bytes);
     this.#db
-      .query(`INSERT INTO sources (${SOURCE}, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .query(`INSERT INTO sources (${SOURCE}, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
         id,
         spaceId,
@@ -243,6 +251,7 @@ export class Store {
         input.kind,
         input.reason,
         JSON.stringify(input.labels),
+        this.#folderName(spaceId, input.folder),
         Number(input.text !== null),
         input.image?.type ?? null,
         new Date().toISOString(),
@@ -251,14 +260,40 @@ export class Store {
     return this.source(spaceId, id)!;
   }
 
+  /** Null takes them out of their folder. */
+  moveSources(spaceId: string, ids: string[], folder: string | null) {
+    const name = this.#folderName(spaceId, folder);
+    const move = this.#db.query("UPDATE sources SET folder = ? WHERE id = ? AND spaceId = ?");
+    for (const id of ids) move.run(name, id, spaceId);
+  }
+
+  /** "hands" goes into an existing "Hands", so letter case never makes a second folder. */
+  #folderName(spaceId: string, wanted: string | null): string | null {
+    const name = wanted?.trim();
+    if (!name) return null;
+    const known = this.#db
+      .query("SELECT folder FROM sources WHERE spaceId = ? AND folder = ? COLLATE NOCASE LIMIT 1")
+      .get(spaceId, name) as { folder: string } | null;
+    return known?.folder ?? name;
+  }
+
   updateNote(
     note: Source,
-    input: Pick<NewSource, "title" | "reason" | "labels"> & { text: string },
+    input: Pick<NewSource, "title" | "reason" | "labels" | "folder"> & { text: string },
   ) {
     writeFileSync(this.#path(note.spaceId, note.id, "md"), `# ${input.title}\n\n${input.text}\n`);
     this.#db
-      .query("UPDATE sources SET title = ?, reason = ?, labels = ?, body = ? WHERE id = ?")
-      .run(input.title, input.reason, JSON.stringify(input.labels), input.text, note.id);
+      .query(
+        "UPDATE sources SET title = ?, reason = ?, labels = ?, folder = ?, body = ? WHERE id = ?",
+      )
+      .run(
+        input.title,
+        input.reason,
+        JSON.stringify(input.labels),
+        this.#folderName(note.spaceId, input.folder),
+        input.text,
+        note.id,
+      );
     return this.source(note.spaceId, note.id)!;
   }
 

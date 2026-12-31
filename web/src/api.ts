@@ -65,6 +65,7 @@ export const api = {
   removeFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts/remove`, fact),
   search: (id: string, query: string) =>
     call<SearchHit[]>(`/spaces/${id}/search?q=${encodeURIComponent(query)}`),
+  move: (s: Source, folder: string | null) => call<void>(`${sourcePath(s)}/move`, { folder }),
   text: async (s: Source) => {
     const res = await fetch(`/api${sourcePath(s)}/text`);
     if (!res.ok) throw new Error("The saved copy could not be opened.");

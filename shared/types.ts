@@ -10,6 +10,8 @@ export type Source = {
   /** Why the agent kept it, in one line. */
   reason: string;
   labels: string[];
+  /** Where it sits in the library. A folder exists as long as something is in it. */
+  folder: string | null;
   /** Whether the text (or transcript) was saved, not only the link. */
   hasCopy: boolean;
   hasImage: boolean;
@@ -17,7 +19,7 @@ export type Source = {
 };
 
 export type TurnStatus = "running" | "done" | "stopped" | "failed";
-export type StepKind = "library" | "web" | "read" | "save" | "remember";
+export type StepKind = "library" | "web" | "read" | "save" | "remember" | "organize";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused and costs far less. */

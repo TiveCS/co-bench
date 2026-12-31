@@ -1,12 +1,16 @@
 import { ArticleIcon } from "@phosphor-icons/react/dist/csr/Article";
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { useEffect, useState } from "react";
 import type { SearchHit, Source } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { Combobox } from "@/components/ui/combobox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { HighlightMatch } from "@/components/ui/highlight-match";
+import { IconButton } from "@/components/ui/icon-button";
 import {
   MorphDialog,
   MorphDialogContent,
@@ -20,6 +24,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { api } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
+import { Masonry } from "./masonry.tsx";
 
 const KINDS = {
   page: { Icon: ArticleIcon, name: "Web page", open: "Open page", read: "Read saved copy" },
@@ -40,9 +45,12 @@ function Subtitle({ source }: { source: Source }) {
 export function SourceCard({
   source,
   onRead,
+  mover,
 }: {
   source: Source;
   onRead: (source: Source) => void;
+  /** The control that moves it to another folder, where moving makes sense. */
+  mover?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const image = source.hasImage && (
@@ -55,7 +63,7 @@ export function SourceCard({
       <MorphDialogTrigger className="w-full">
         {image}
         <span className="relative block px-2 pt-2.5 pb-2">
-          <MorphDialogTitle className="text-[16px] leading-5 font-medium">
+          <MorphDialogTitle className="line-clamp-2! text-[16px]! leading-5 font-medium whitespace-normal!">
             {source.title}
           </MorphDialogTitle>
           <MorphDialogSubtitle className="mt-1 text-[14px] text-fg-2">
@@ -102,10 +110,45 @@ export function SourceCard({
                 </Button>
               )}
             </div>
+            {mover}
           </MorphDialogFade>
         </div>
       </MorphDialogContent>
     </MorphDialog>
+  );
+}
+
+function FolderCard({
+  name,
+  sources,
+  onOpen,
+}: {
+  name: string;
+  sources: Source[];
+  onOpen: () => void;
+}) {
+  const covers = sources.filter((s) => s.hasImage).slice(0, 4);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full flex-col rounded-xl border border-line bg-raised p-1 text-left transition-colors outline-none hover:border-line-2 hover:bg-hover focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-fg-3 focus-visible:outline-solid"
+    >
+      {!!covers.length && (
+        <span
+          className={`grid aspect-[8/5] gap-0.5 overflow-hidden rounded-lg ${covers.length > 1 ? "grid-cols-2" : ""}`}
+        >
+          {covers.map((s) => (
+            <img key={s.id} src={api.image(s)} alt="" className="size-full min-h-0 object-cover" />
+          ))}
+        </span>
+      )}
+      <span className="flex items-center gap-2 px-2 pt-2.5 pb-2 text-[16px] leading-5 font-medium">
+        <FolderIcon size={18} className="shrink-0 text-fg-2" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        <span className="text-[14px] font-normal text-fg-2 tabular">{sources.length}</span>
+      </span>
+    </button>
   );
 }
 
@@ -115,6 +158,7 @@ export function Library({
   open,
   onOpenChange,
   onRead,
+  onMove,
   onAsk,
 }: {
   spaceId: string;
@@ -122,6 +166,7 @@ export function Library({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRead: (source: Source) => void;
+  onMove: (source: Source, folder: string | null) => void;
   onAsk: (question: string) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -140,8 +185,19 @@ export function Library({
     };
   }, [spaceId, wanted, sources]);
 
-  const shown: SearchHit[] =
-    wanted && hits ? hits : sources.map((source) => ({ source, excerpt: "" }));
+  const [opened, setOpened] = useState<string | null>(null);
+  const folders = [...Map.groupBy(sources, (s) => s.folder)].flatMap(([name, inside]) =>
+    name === null ? [] : { id: name, inside },
+  );
+  // The agent can empty the open folder at any time.
+  const folder = folders.find((f) => f.id === opened);
+  const here = folder ? folder.inside : sources.filter((s) => s.folder === null);
+  // A search always looks through every folder.
+  const searching = !!wanted && !!hits;
+  const shown = (searching ? hits : here.map((source) => ({ source, excerpt: "" }))).map((hit) => ({
+    id: hit.source.id,
+    ...hit,
+  }));
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent defaultWidth={520} maxWidth={760} resizable>
@@ -158,19 +214,53 @@ export function Library({
               aria-label="Search the library"
               placeholder="Search titles and what is inside"
             />
-            <div className="grid grid-cols-2 gap-2">
-              {shown.map(({ source, excerpt }) => (
-                <div key={source.id} className="flex flex-col gap-1">
-                  <SourceCard source={source} onRead={onRead} />
+            {!searching && folder && (
+              <div className="flex items-center gap-1">
+                <IconButton label="All folders" onClick={() => setOpened(null)}>
+                  <ArrowLeftIcon size={18} />
+                </IconButton>
+                <h3 className="text-[17px] font-medium">{folder.id}</h3>
+              </div>
+            )}
+            {!searching && !folder && !!folders.length && (
+              <Masonry items={folders} height={(f) => (f.inside.some((s) => s.hasImage) ? 3 : 1)}>
+                {(f) => (
+                  <FolderCard name={f.id} sources={f.inside} onOpen={() => setOpened(f.id)} />
+                )}
+              </Masonry>
+            )}
+            <Masonry items={shown} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
+              {({ source, excerpt }) => (
+                <div className="flex flex-col gap-1">
+                  <SourceCard
+                    source={source}
+                    onRead={onRead}
+                    mover={
+                      <Combobox
+                        label="Folder"
+                        noun="folders"
+                        placeholder="Pick or name a folder"
+                        className="w-full"
+                        options={folders.map((f) => ({ value: f.id, label: f.id }))}
+                        value={source.folder}
+                        onValueChange={(to) => onMove(source, to)}
+                        onCreate={(name) => ({
+                          value: name.slice(0, 30),
+                          label: name.slice(0, 30),
+                        })}
+                      />
+                    }
+                  />
                   {excerpt && (
                     <p className="px-3 pb-2 text-[14px] leading-5 text-fg-2">
                       <HighlightMatch text={excerpt} query={wanted} />
                     </p>
                   )}
                 </div>
-              ))}
-            </div>
+              )}
+            </Masonry>
             {!shown.length &&
+              (searching || !sources.length) &&
               (wanted ? (
                 <EmptyState
                   variant="no-results"
