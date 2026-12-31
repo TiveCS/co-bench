@@ -39,6 +39,7 @@ import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
 import { Cards } from "./cards.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
+import { useDraft } from "./draft.ts";
 import { Questions, useQuestions } from "./questions.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
@@ -71,6 +72,10 @@ function App() {
     checkLogin();
     api.spaces().then(setSpaces, (e) => setError(message(e)));
     api.skills().then(setSkills, (e) => setError(message(e)));
+    // Another tab may have added or deleted a space.
+    const refresh = () => void api.spaces().then(setSpaces, () => {});
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, [checkLogin]);
 
   const select = (id: string) => {
@@ -296,8 +301,8 @@ function SpaceScreen({
 }) {
   const [view, setView] = useState<SpaceView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [attached, setAttached] = useState<PromptAttachment[]>([]);
+  const [connected, setConnected] = useState(true);
+  const { draft, setDraft, attached, setAttached } = useDraft(space.id);
   const [picked, setPicked] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
   const [managing, setManaging] = useState(false);
@@ -334,7 +339,10 @@ function SpaceScreen({
           void load();
           onUsageChange();
         },
-        load,
+        (on) => {
+          setConnected(on);
+          if (on) void load();
+        },
       ),
     [space.id, load, update, onUsageChange],
   );
@@ -353,6 +361,10 @@ function SpaceScreen({
     setTimeout(() => box.current?.focus());
   };
 
+  const send = async (question: string, files: File[], use: string | null = null) => {
+    setError(null);
+    update(await api.ask(space.id, question, files, choice, use));
+  };
   const ask = async (
     question: string,
     attachments: PromptAttachment[] = [],
@@ -362,9 +374,8 @@ function SpaceScreen({
     if ((!question.trim() && !files.length && !use) || busy) return;
     setDraft("");
     setPicked(null);
-    setError(null);
     try {
-      update(await api.ask(space.id, question, files, choice, use));
+      await send(question, files, use);
     } catch (e) {
       setDraft(question);
       setPicked(use);
@@ -373,8 +384,20 @@ function SpaceScreen({
     }
   };
 
-  const questions = useQuestions(turns.at(-1), (answers, files) => void ask(answers, files));
-  const answering = questions && !questions.away && !skill ? questions : null;
+  const questions = useQuestions(turns, send);
+  const answering = questions?.isOpen && !skill ? questions : null;
+  /** Everything in the box belongs to the answer, however it is sent. */
+  const answer = async (own: string, files: PromptAttachment[], options: string[]) => {
+    if (!questions) return;
+    setDraft("");
+    setAttached([]);
+    try {
+      await questions.onAnswer({ picked: options, own }, files);
+    } catch (e) {
+      setDraft(own);
+      setError(message(e));
+    }
+  };
   const askAgain = async (turn: Turn) => {
     try {
       const files = await api.files(turn);
@@ -394,8 +417,11 @@ function SpaceScreen({
     }
   };
 
+  /** A toast also shows over an open panel. */
+  const complain = (e: unknown) =>
+    toast.add({ tone: "error", title: "That did not work", description: message(e) });
   /** Changes the library, then shows it as it is now. */
-  const change = (done: Promise<void>) => void done.then(load, (e) => setError(message(e)));
+  const change = (done: Promise<void>) => void done.then(load, complain);
   const shelve = (source: Source, on: boolean) => {
     const move = async () => {
       await api.shelve(space.id, source, on);
@@ -453,7 +479,13 @@ function SpaceScreen({
   ];
   const prompt = (
     <div className="flex w-full flex-col gap-3">
-      {error && <Callout tone="danger">{error}</Callout>}
+      {error && connected && <Callout tone="danger">{error}</Callout>}
+      {!connected && (
+        <Callout tone="danger" title="Co-Bench is not running">
+          Start it again with <code className="font-mono">bun start</code>. This page then connects
+          by itself, and nothing you wrote is lost.
+        </Callout>
+      )}
       <PromptInput
         value={draft}
         onValueChange={(text) => {
@@ -464,7 +496,9 @@ function SpaceScreen({
         textareaRef={box}
         onSend={(m) =>
           answering
-            ? answering.onType(m.text, m.attachments ?? [])
+            ? m.text
+              ? void answer(m.text, m.attachments ?? [], answering.picked)
+              : answering.onHold(m.attachments ?? [])
             : void ask(m.text, m.attachments, skill)
         }
         tools={
@@ -484,7 +518,7 @@ function SpaceScreen({
         attachments={attached}
         onAttachmentsChange={setAttached}
         generating={busy}
-        onStop={() => void api.stop(space.id)}
+        onStop={() => void api.stop(space.id).catch(complain)}
         placeholder={
           skill ? "What about?" : answering ? "Type your own answer" : "Ask, or type / for skills"
         }
@@ -530,7 +564,7 @@ function SpaceScreen({
     <div className="flex h-dvh flex-col bg-page text-fg">
       <header className="flex items-center justify-between gap-3 px-4 py-3">
         <div className="flex min-w-0 items-center gap-1">
-          <div className="w-44 min-w-0">
+          <div className="w-44 min-w-0 lg:w-64">
             <WorkspaceSwitcher
               compact
               shortcut={false}
@@ -641,13 +675,19 @@ function SpaceScreen({
                     onProfile={() => setProfile(true)}
                     onRoadmap={() => setPlanning(true)}
                     roadmap={roadmap && <RoadmapStages {...roadmap} />}
-                    questions={i === turns.length - 1 && questions && <Questions {...questions} />}
                     onInbox={() => setLibrary("inbox")}
-                    onAsk={
-                      i === turns.length - 1 && !busy ? (question) => void ask(question) : undefined
-                    }
+                    onAsk={busy ? undefined : (question) => void ask(question)}
                     onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
                   />
+                  {i === turns.length - 1 && questions && (
+                    <Questions
+                      {...questions}
+                      typed={!!draft.trim()}
+                      onNext={() => void answer(draft.trim(), attached, questions.picked)}
+                      onSkip={() => void answer("", attached, [])}
+                      onBack={() => setDraft(questions.onBack())}
+                    />
+                  )}
                 </section>
               ))}
             </div>
@@ -681,7 +721,7 @@ function SpaceScreen({
           open={profile}
           onOpenChange={setProfile}
           onChange={() => void load()}
-          onError={(e) => setError(message(e))}
+          onError={complain}
         />
       )}
       {roadmap && (
@@ -691,7 +731,8 @@ function SpaceScreen({
           onOpenChange={setPlanning}
           onChangeIt={() => {
             setPlanning(false);
-            setDraft("Change my roadmap: ");
+            questions?.onOpen(false);
+            setDraft(`Change my roadmap: ${draft}`);
             setTimeout(() => box.current?.focus(), 300);
           }}
         />
@@ -738,7 +779,6 @@ function Reply({
   onInbox,
   onRoadmap,
   roadmap,
-  questions,
   onRetry,
   onAsk,
 }: {
@@ -751,9 +791,8 @@ function Reply({
   onInbox: () => void;
   onRoadmap: () => void;
   roadmap: React.ReactNode;
-  questions: React.ReactNode;
   onRetry?: () => void;
-  /** Missing while an answer is on its way, and for older answers. */
+  /** Missing while an answer is on its way. */
   onAsk?: (question: string) => void;
 }) {
   const cards = (
@@ -762,7 +801,6 @@ function Reply({
       onAsk={onAsk}
       kept={kept}
       roadmap={roadmap}
-      questions={questions}
       onKeep={turn.status === "running" ? undefined : onKeep}
     />
   );

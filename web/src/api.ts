@@ -30,7 +30,9 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
                 body: JSON.stringify(body),
               }),
         },
-  );
+  ).catch(() => {
+    throw new Error("Co-Bench is not running. Start it again with bun start.");
+  });
   if (!res.ok)
     throw new Error(
       ((await res.json().catch(() => null)) as { error?: string } | null)?.error ??
@@ -113,9 +115,11 @@ export const api = {
   picture: (spaceId: string, sourceId: string) =>
     `/api/spaces/${spaceId}/sources/${sourceId}/image`,
   /** Calls back with every change to the space's running turn. Returns the way to stop. */
-  watch: (id: string, onTurn: (turn: Turn) => void, onConnect: () => void) => {
+  watch: (id: string, onTurn: (turn: Turn) => void, onConnection: (on: boolean) => void) => {
     const events = new EventSource(`/api/spaces/${id}/events`);
-    events.addEventListener("open", onConnect);
+    events.addEventListener("open", () => onConnection(true));
+    // The browser keeps trying to connect again by itself.
+    events.addEventListener("error", () => onConnection(false));
     events.addEventListener("message", (e) => onTurn(JSON.parse(e.data)));
     return () => events.close();
   },

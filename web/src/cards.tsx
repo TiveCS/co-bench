@@ -32,7 +32,6 @@ export function Cards({
   kept,
   onKeep,
   roadmap,
-  questions,
 }: {
   turn: Turn;
   onAsk: Ask;
@@ -41,13 +40,11 @@ export function Cards({
   /** Missing while the answer is still being written. */
   onKeep?: (at: number) => void;
   roadmap: React.ReactNode;
-  /** Missing once they are answered. */
-  questions: React.ReactNode;
 }) {
   return turn.cards.map((card, i) => {
     const id = `${turn.id}:${i}`;
     if (card.kind === "roadmap") return <Fragment key={id}>{roadmap}</Fragment>;
-    if (card.kind === "questions") return <Fragment key={id}>{questions}</Fragment>;
+    if (card.kind === "questions") return null;
     const keep = kept.has(id) ? (
       <span className="flex h-8 shrink-0 items-center gap-1.5 text-[14px] text-fg-2">
         <CheckIcon size={16} aria-hidden />
@@ -170,7 +167,10 @@ function Steps({
         aria-label={card.title}
       >
         {card.steps.map((step, i) => (
-          <StepperStep key={i} title={<span className="text-[16px]">{step.title}</span>}>
+          <StepperStep
+            key={i}
+            title={<span className="text-[16px] whitespace-normal">{step.title}</span>}
+          >
             <div className="flex flex-col gap-3 pb-3">
               <Picture
                 drawing={step.drawing}
@@ -186,7 +186,9 @@ function Steps({
                 {onAsk && (
                   <Button
                     variant="ghost"
-                    onClick={() => onAsk(`I'm stuck on step ${i + 1}, "${step.title}".`)}
+                    onClick={() =>
+                      onAsk(`I'm stuck on step ${i + 1} of "${card.title}": ${step.title}.`)
+                    }
                   >
                     I'm stuck here
                   </Button>
