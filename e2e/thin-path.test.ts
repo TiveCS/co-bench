@@ -705,3 +705,47 @@ test.concurrent.each([
   },
   60_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "labels filter the library, a folder and a search (%i wide)",
+  async (width, height) => {
+    const server = start(`labels-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "How do I draw hands?");
+    await tab.getByRole("button", { name: "2 more in your inbox" }).waitFor();
+    await ask(tab, "What is my path?");
+    await tab.getByRole("button", { name: "Library, 3" }).click();
+    const library = tab.getByRole("dialog", { name: "Library" });
+    const chip = (name: string) =>
+      library.getByRole("button", { name: new RegExp(`^${name} ?\\d`) });
+    const card = (name: string) => library.getByRole("button", { name: new RegExp(`^${name}`) });
+    await chip("Path").waitFor();
+    await shot("70-labels");
+    await chip("Beginner").click();
+    // The match is inside a folder, and the folders make way for it.
+    await card("Hands built from boxes").waitFor();
+    expect(await library.getByRole("button", { name: /^My goal/ }).count()).toBe(0);
+    expect(await chip("Path").count()).toBe(0);
+    await shot("71-picked");
+    await library.getByRole("searchbox").fill("depth");
+    await library.getByText("Nothing here with Beginner").waitFor();
+    await library.getByRole("button", { name: "Clear labels" }).click();
+    await card("Path to your goal").waitFor();
+    await library.getByRole("searchbox").fill("");
+    await library.getByRole("button", { name: /^Hands/ }).click();
+    await chip("Japanese").click();
+    await card("漫画").waitFor();
+    expect(await card("Hands built from boxes").count()).toBe(0);
+    await library.getByRole("button", { name: "Clear", exact: true }).click();
+    await card("Hands built from boxes").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);

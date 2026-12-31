@@ -429,3 +429,22 @@ test("the roadmap keeps what the user finished when the agent changes it", () =>
   expect(shown).toEqual(["roadmap"]);
   expect(store.roadmap(store.createSpace("Cloud").id)).toBeNull();
 });
+
+test("labels ignore letter case, and the agent sees and fixes them", () => {
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  const a = store.saveSource(space, source({ labels: ["Beginner"] }));
+  const b = store.saveSource(
+    space,
+    source({ url: "https://example.com/b", labels: ["beginner", "BEGINNER", "Video"] }),
+  );
+  expect(b.labels).toEqual(["Beginner", "Video"]);
+  expect(tools.outline()).toContain("- Labels: Beginner 2, Video 1");
+  tools.setLabels([{ ids: [a.id, b.id], labels: ["video"] }]);
+  expect(store.sources(space).map((s) => s.labels)).toEqual([["Video"], ["Video"]]);
+  expect(() => tools.setLabels([{ ids: ["x"], labels: [] }])).toThrow("No source");
+});

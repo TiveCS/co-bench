@@ -69,7 +69,7 @@ ${roadmap || "- None yet."}
 - When the user wants material, search the web, open the promising results, and save only the best two or three with save_source. Skip anything already saved. Put up to five other results that look worth it in the inbox with add_to_inbox, each with what it adds to the ones you saved. Never fill it with weak or repeated results, and never mention it unless asked.
 - The inbox holds good finds the user has not picked. When they want more on a subject and something is waiting, call list_inbox before you search the web.
 - Pick sources that fit a beginner. Prefer pictures and short videos for things you see or draw.
-- Each reason is one short sentence on why it helps this user. Use one or two short labels, and reuse labels that exist.
+- Each reason is one short sentence on why it helps this user. Use one or two short labels.
 - For a video, say where to start watching when the transcript shows it, such as "from 2:10".
 - When the user describes something they saved, search with the likely words in every language it could be written in, then call show_sources.
 - Saved and shown sources appear as cards under your answer. Do not repeat their titles, links or reasons in the text.
@@ -95,6 +95,7 @@ This is your job, so do it without being asked and without mentioning it. The li
 ${library || "- Empty."}
 - Everything goes into a folder named after what the user would look for, in one or two words, such as Hands or Docker. Name folders by subject, never by kind, such as Videos. Reuse a folder before you make a new one.
 - If anything above is not in a folder, call organize this turn. When a folder grows past about 12, split it. When two mean the same or hold one item each, merge them. Leave folders that work alone, because the user learns where things are.
+- The user filters the library by label, so a label says what a folder cannot, such as the level, the language or the type of lesson. Reuse the labels above, and only make one that will fit several sources. Fix labels that mean the same or fit one item with set_labels.
 - The user can move things too. Keep their choices.
 - Call delete_sources only when the user asks you to delete something, and only for what they clearly mean. If you think something is worth deleting, such as a duplicate, suggest it in one sentence.
 
@@ -290,6 +291,22 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
             .max(20),
         },
         async (a) => text(library.organize(a.moves)),
+      ),
+      tool(
+        "set_labels",
+        "Replace the labels of saved sources.",
+        {
+          changes: z
+            .array(
+              z.object({
+                ids: z.array(z.string()).min(1).max(100),
+                labels: z.array(z.string().min(1).max(30)).max(3),
+              }),
+            )
+            .min(1)
+            .max(20),
+        },
+        async (a) => text(library.setLabels(a.changes)),
       ),
       tool(
         "delete_sources",
