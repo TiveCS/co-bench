@@ -2,6 +2,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { EFFORTS } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
 import type { Reader } from "./reader.ts";
+import type { Fetcher } from "./skills.ts";
 import type { Image } from "./store.ts";
 
 // Takes Claude's place so the whole app can be tried and tested without a login or the internet.
@@ -49,6 +50,31 @@ export const standInReader: Reader = async (url) => {
   return { kind: page.kind, text: page.text, image: page.image };
 };
 
+const sampleSkill = (name: string, description: string) =>
+  `---\nname: ${name}\ndescription: ${description}\n---\n\nSample instructions.\n`;
+
+export const standInFetcher: Fetcher = (repo) =>
+  new Bun.Archive({
+    [`${repo}/skills/quiz-me/SKILL.md`]: sampleSkill(
+      "quiz-me",
+      "Ask me five questions about a topic.",
+    ),
+    [`${repo}/skills/pose-sheet/SKILL.md`]: sampleSkill(
+      "pose-sheet",
+      "Make a sheet of poses to copy.",
+    ),
+    [`${repo}/skills/pose-sheet/draw.py`]: "print()",
+    [`${repo}/.claude-plugin/marketplace.json`]: JSON.stringify({
+      plugins: [
+        {
+          name: "Study tools",
+          description: "Flash cards and a weekly plan.",
+          source: { source: "github", repo: "sample/study" },
+        },
+      ],
+    }),
+  }).bytes();
+
 const DOCKERFILE = `# Build the app, then keep only what it needs to run.
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
@@ -93,7 +119,18 @@ export const standIn = (pause = 700): Agent => ({
       extraUsage: false,
     },
   }),
-  async ask({ question, attachments, choice, tools, profile, signal, onStep, onText, onUsage }) {
+  async ask({
+    question,
+    skill,
+    attachments,
+    choice,
+    tools,
+    profile,
+    signal,
+    onStep,
+    onText,
+    onUsage,
+  }) {
     const step = () => wait(pause, undefined, { signal });
     const write = async (answer: string) => {
       for (const { index } of answer.matchAll(/\s/g)) {
@@ -102,6 +139,18 @@ export const standIn = (pause = 700): Agent => ({
       }
       return answer;
     };
+    if (skill) {
+      onStep({ kind: "web", detail: question });
+      await step();
+      tools.saveNote({
+        title: `Research: ${question}`,
+        reason: "The findings, with a link for each claim.",
+        labels: ["Research"],
+        folder: "Hands",
+        text: `# ${question}\n\nStart with boxes.`,
+      });
+      return write(`I used ${skill}. Start with boxes. I am fairly sure.`);
+    }
     if (/dockerfile/i.test(question)) {
       await step();
       const code = `\`\`\`dockerfile\n${DOCKERFILE}\n\`\`\``;
@@ -130,6 +179,16 @@ export const standIn = (pause = 700): Agent => ({
     onUsage({ ...usage, tokens: null });
     if (attachments.length) {
       await step();
+      const goal = /goal/i.test(question) && attachments.find((a) => a.kind === "image");
+      if (goal)
+        await tools.saveFile({
+          id: goal.id,
+          title: "Goal: anime portrait",
+          reason: "Compare your own drawings with it.",
+          labels: ["Goal"],
+          folder: "My goal",
+          text: "A sample picture.",
+        });
       onUsage({ ...usage, tokens: { read: 5_400, cached: 3_000, written: 90 } });
       return write(`I got ${attachments.map((a) => `${a.name} (${a.kind})`).join(", ")}.`);
     }

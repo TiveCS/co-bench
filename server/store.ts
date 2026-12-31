@@ -20,6 +20,7 @@ import { excerpt, normalize, rank } from "./search.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
 export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labels" | "folder"> & {
+  attachmentId?: string;
   text: string | null;
   image: Image | null;
 };
@@ -36,7 +37,8 @@ type TurnRow = Omit<Turn, "steps" | "sources" | "usage" | "attachments"> & {
   usage: string | null;
 };
 
-const SOURCE = "id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, savedAt";
+const SOURCE =
+  "id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId, savedAt";
 const TURN =
   "id, spaceId, question, status, steps, answer, sourceIds, error, usage, startedAt, finishedAt";
 
@@ -130,6 +132,14 @@ export class Store {
         BEGIN;
         ALTER TABLE sources ADD COLUMN folder TEXT;
         PRAGMA user_version = 3;
+        COMMIT;
+      `);
+    }
+    if (version < 4) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN attachmentId TEXT;
+        PRAGMA user_version = 4;
         COMMIT;
       `);
     }
@@ -228,6 +238,18 @@ export class Store {
     return row ? toSource(row as SourceRow) : null;
   }
 
+  /** The same file sent again counts as the same source. */
+  sourceByAttachment(spaceId: string, attachmentId: string): Source | null {
+    const row = this.#db
+      .query(
+        `SELECT ${SOURCE} FROM sources WHERE spaceId = ?1 AND attachmentId IN (
+           SELECT a.id FROM attachments a JOIN attachments b ON a.name = b.name AND a.size = b.size
+           WHERE a.spaceId = ?1 AND b.id = ?2)`,
+      )
+      .get(spaceId, attachmentId);
+    return row ? toSource(row as SourceRow) : null;
+  }
+
   /** Saving a page twice keeps the first copy. */
   saveSource(spaceId: string, input: NewSource): Source {
     const existing = input.url === null ? null : this.sourceByUrl(spaceId, input.url);
@@ -242,7 +264,7 @@ export class Store {
       );
     if (input.image) writeFileSync(this.#path(spaceId, id, "image"), input.image.bytes);
     this.#db
-      .query(`INSERT INTO sources (${SOURCE}, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .query(`INSERT INTO sources (${SOURCE}, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
         id,
         spaceId,
@@ -254,6 +276,7 @@ export class Store {
         this.#folderName(spaceId, input.folder),
         Number(input.text !== null),
         input.image?.type ?? null,
+        input.attachmentId ?? null,
         new Date().toISOString(),
         input.text ?? "",
       );

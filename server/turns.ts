@@ -3,13 +3,15 @@ import { type Agent, AgentError, type Ask } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
 import type { Reader } from "./reader.ts";
+import type { Skills } from "./skills.ts";
 import type { Store } from "./store.ts";
+import type { Upload } from "./uploads.ts";
 
 type Running = { turn: Turn; abort: AbortController };
 /** Words arrive faster than anyone can see, so the page hears about them in small batches. */
 const TEXT_PAUSE = 50;
 
-export type Question = Pick<Ask, "question" | "attachments" | "choice">;
+export type Question = Pick<Ask, "question" | "choice" | "skill"> & { attachments: Upload[] };
 type Listener = (turn: Turn) => void;
 
 /** Runs one question at a time per space. A turn belongs to the server, so closing the page does not end it. */
@@ -19,15 +21,17 @@ export class Turns {
   #store: Store;
   #agent: Agent;
   #reader: Reader;
+  #skills: Skills;
 
-  constructor(store: Store, agent: Agent, reader: Reader) {
+  constructor(store: Store, agent: Agent, reader: Reader, skills: Skills) {
     this.#store = store;
     this.#agent = agent;
     this.#reader = reader;
+    this.#skills = skills;
   }
 
   /** Returns null when the space is still answering. */
-  start(space: Space, { question, attachments, choice }: Question): Turn | null {
+  start(space: Space, { question, attachments, choice, skill }: Question): Turn | null {
     if (this.#running.has(space.id)) return null;
     const history = this.#store.turns(space.id);
     const running = {
@@ -35,7 +39,15 @@ export class Turns {
       abort: new AbortController(),
     };
     this.#running.set(space.id, running);
-    void this.#run(space, running, { history, attachments, choice });
+    void this.#run(space, running, {
+      history,
+      attachments: attachments.map((file, i) => ({
+        ...file,
+        id: running.turn.attachments[i]!.id,
+      })),
+      choice,
+      skill,
+    });
     return running.turn;
   }
 
@@ -55,12 +67,13 @@ export class Turns {
   async #run(
     space: Space,
     { turn, abort }: Running,
-    asked: Pick<Ask, "history" | "attachments" | "choice">,
+    asked: Pick<Ask, "history" | "attachments" | "choice" | "skill">,
   ) {
     const onStep = (step: Step) => {
       turn.steps.push(step);
       this.#publish(turn);
     };
+    if (asked.skill) onStep({ kind: "skill", detail: asked.skill });
     const tools = new LibraryTools(this.#store, this.#reader, space.id, onStep);
     let waiting: Timer | null = null;
     const onText = (text: string) => {
@@ -76,6 +89,7 @@ export class Turns {
         spaceName: space.name,
         question: turn.question,
         ...asked,
+        skills: this.#skills,
         sessionId: this.#store.sessionId(space.id),
         tools,
         profile: new ProfileTools(this.#store, space.id, onStep),

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claude, withHistory } from "../server/claude.ts";
+import { claude, content, earlier } from "../server/claude.ts";
 import { planOnlyEnv, requirePlan, requireWithinPlan } from "../server/plan-guard.ts";
 
 test("keys and paid providers never reach Claude", () => {
@@ -51,8 +51,8 @@ test("a lost conversation is replaced by the recent answers", () => {
     startedAt: null,
     finishedAt: null,
   };
-  expect(withHistory("And now?", [])).toBe("And now?");
-  const text = withHistory("And now?", [
+  expect(earlier([])).toBeNull();
+  const text = earlier([
     { ...turn, question: "Hands?", answer: "Boxes." },
     { ...turn, question: "Lost", answer: "" },
   ]);
@@ -79,3 +79,13 @@ test("the real program ignores an API key and reports the missing login", async 
     rmSync(home, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("a question never runs one of Claude Code's own commands", () => {
+  const last = (question: string, skill: string | null) =>
+    content({ question, skill, attachments: [] }, "Before").at(-1);
+  expect(last("/clear", null)).toEqual({ type: "text", text: "The user wrote: /clear" });
+  expect(last("hands", "deep-research")).toEqual({
+    type: "text",
+    text: "/co-bench:deep-research hands",
+  });
+});

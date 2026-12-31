@@ -3,8 +3,11 @@ import type {
   Choice,
   Fact,
   LoginStatus,
+  Market,
   ModelTotal,
   SearchHit,
+  SkillList,
+  SkillText,
   Source,
   Space,
   SpaceView,
@@ -42,14 +45,31 @@ export const api = {
   spaces: () => call<Space[]>("/spaces"),
   createSpace: (name: string) => call<Space>("/spaces", { name }),
   space: (id: string) => call<SpaceView>(`/spaces/${id}`),
-  ask: (id: string, question: string, files: File[], { model, effort }: Choice) => {
+  ask: (
+    id: string,
+    question: string,
+    files: File[],
+    { model, effort }: Choice,
+    skill: string | null,
+  ) => {
     const form = new FormData();
     form.set("question", question);
     if (model) form.set("model", model);
     if (effort) form.set("effort", effort);
+    if (skill) form.set("skill", skill);
     for (const file of files) form.append("files", file);
     return call<Turn>(`/spaces/${id}/ask`, form);
   },
+  skills: () => call<SkillList>("/skills"),
+  skillText: (name: string) => call<SkillText>(`/skills/${name}/text`),
+  writeSkill: (skill: SkillText, isNew: boolean) => call<SkillList>("/skills", { ...skill, isNew }),
+  enableSkill: (name: string, enabled: boolean) =>
+    call<SkillList>("/skills/enable", { name, enabled }),
+  removeSkill: (name: string) => call<SkillList>("/skills/remove", { name }),
+  addSkill: (place: string, path: string) => call<SkillList>("/skills/add", { place, path }),
+  market: (place: string) => call<Market>(`/market?place=${encodeURIComponent(place)}`),
+  addMarket: (place: string) => call<SkillList>("/markets/add", { place }),
+  removeMarket: (place: string) => call<SkillList>("/markets/remove", { place }),
   attachment: (turn: Turn, a: Attachment) => `/api/spaces/${turn.spaceId}/attachments/${a.id}`,
   /** The files of an earlier question, to send them again. */
   files: (turn: Turn) =>
@@ -71,6 +91,7 @@ export const api = {
     if (!res.ok) throw new Error("The saved copy could not be opened.");
     return res.text();
   },
+  file: (s: Source) => `/api/spaces/${s.spaceId}/attachments/${s.attachmentId}`,
   image: (s: Source) => `/api${sourcePath(s)}/image`,
   /** Calls back with every change to the space's running turn. Returns the way to stop. */
   watch: (id: string, onTurn: (turn: Turn) => void, onConnect: () => void) => {

@@ -1,6 +1,7 @@
 import type { Source, Step } from "../shared/types.ts";
 import type { Reader } from "./reader.ts";
-import type { Store } from "./store.ts";
+import type { Image, Store } from "./store.ts";
+import { readUpload } from "./uploads.ts";
 
 const PAGE = 20_000;
 
@@ -22,6 +23,8 @@ export type SaveInput = {
   folder: string;
 };
 export type NoteInput = Omit<SaveInput, "url"> & { text: string; id?: string };
+
+export type FileInput = Omit<SaveInput, "url"> & { id: string; text: string };
 
 /** What the agent can do with one space's library during one turn. Every method returns text for the agent. */
 export class LibraryTools {
@@ -89,6 +92,36 @@ export class LibraryTools {
       : this.#store.saveSource(this.#spaceId, { ...input, url: null, kind: "note", image: null });
     this.shown.set(note.id, note);
     return `Saved with id ${note.id}.`;
+  }
+
+  /** Keeps a file the user attached, now or earlier. `text` is what the agent saw, which makes a picture searchable. */
+  async saveFile({ id, text, ...input }: FileInput): Promise<string> {
+    const attachment = this.#store.attachment(this.#spaceId, id);
+    if (!attachment) throw new Error(`No attached file with id ${id}.`);
+    const existing = this.#store.sourceByAttachment(this.#spaceId, id);
+    if (existing) {
+      this.shown.set(existing.id, existing);
+      return `Already in the library with id ${existing.id}.`;
+    }
+    this.#onStep({ kind: "save", detail: input.title });
+    const bytes = await Bun.file(attachment.path).bytes();
+    const upload = attachment.isImage ? null : await readUpload(new File([bytes], attachment.name));
+    const source = this.#store.saveSource(this.#spaceId, {
+      ...input,
+      url: null,
+      attachmentId: id,
+      kind: upload ? "file" : "image",
+      image: upload ? null : { bytes, type: "image/webp" },
+      text: upload?.kind === "text" ? upload.text : text,
+    });
+    this.shown.set(source.id, source);
+    return `Saved with id ${source.id}.`;
+  }
+
+  /** A saved picture of the user's own, so the agent can look at it again. */
+  picture(id: string): Image | null {
+    const source = this.#require(id);
+    return source.kind === "image" ? this.#store.image(source) : null;
   }
 
   organize(moves: { ids: string[]; folder: string }[]): string {

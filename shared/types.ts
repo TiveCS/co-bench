@@ -3,10 +3,10 @@ export type Space = { id: string; name: string };
 export type Source = {
   id: string;
   spaceId: string;
-  /** Null for a note, which the agent wrote itself. */
+  /** Null for a note, which the agent wrote itself, and for the user's own files. */
   url: string | null;
   title: string;
-  kind: "page" | "video" | "note";
+  kind: "page" | "video" | "note" | "image" | "file";
   /** Why the agent kept it, in one line. */
   reason: string;
   labels: string[];
@@ -15,11 +15,13 @@ export type Source = {
   /** Whether the text (or transcript) was saved, not only the link. */
   hasCopy: boolean;
   hasImage: boolean;
+  /** The attached file it was made from, when it is one of the user's own. */
+  attachmentId: string | null;
   savedAt: string;
 };
 
 export type TurnStatus = "running" | "done" | "stopped" | "failed";
-export type StepKind = "library" | "web" | "read" | "save" | "remember" | "organize";
+export type StepKind = "library" | "web" | "read" | "save" | "remember" | "organize" | "skill";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused and costs far less. */
@@ -95,3 +97,30 @@ export type LoginStatus =
 export type ModelTotal = { model: string; effort: string | null; answers: number; tokens: Tokens };
 
 export type SearchHit = { source: Source; excerpt: string };
+
+export type Skill = {
+  name: string;
+  /** When to use it. Claude reads this to decide on its own. */
+  description: string;
+  from: "co-bench" | "you" | "market";
+  url: string | null;
+  enabled: boolean;
+  /** It brings programs, which Co-Bench never runs. */
+  scripts: boolean;
+};
+export type SkillText = { name: string; description: string; instructions: string };
+export type SkillList = { skills: Skill[]; markets: string[] };
+
+export type MarketSkill = {
+  path: string;
+  name: string;
+  description: string;
+  url: string;
+  scripts: boolean;
+};
+/** What a GitHub repository offers. A plugin lives in another place, which opens the same way. */
+export type Market = {
+  place: string;
+  skills: MarketSkill[];
+  plugins: { name: string; description: string; place: string }[];
+};

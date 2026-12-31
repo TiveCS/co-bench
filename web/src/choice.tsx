@@ -44,34 +44,38 @@ export function ModelChoice({
   models,
   choice,
   onPick,
+  children,
 }: {
   models: ModelOption[];
   choice: Choice;
   onPick: (change: Partial<Choice>) => void;
+  children?: React.ReactNode;
 }) {
   const model = models.find((m) => m.id === choice.model);
-  if (!model) return null;
   const efforts = [
     { value: DEFAULT, label: "Default effort" },
-    ...model.efforts.map((e) => ({ value: e, label: `${EFFORT_NAMES[e]} effort` })),
+    ...(model?.efforts ?? []).map((e) => ({ value: e, label: `${EFFORT_NAMES[e]} effort` })),
   ];
   return (
     <div className="-mt-1 flex gap-1">
-      <Select
-        items={models.map((m) => ({ value: m.id, label: m.name }))}
-        value={model.id}
-        onValueChange={(id) => id && onPick({ model: id })}
-      >
-        <SelectTrigger size="sm" aria-label="Model" className={look} />
-        <SelectPopup side="top" alignItemWithTrigger={false} className="min-w-72">
-          {models.map((m) => (
-            <SelectItem key={m.id} value={m.id} description={m.description}>
-              {m.name}
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
-      {!!model.efforts.length && (
+      {children}
+      {model && (
+        <Select
+          items={models.map((m) => ({ value: m.id, label: m.name }))}
+          value={model.id}
+          onValueChange={(id) => id && onPick({ model: id })}
+        >
+          <SelectTrigger size="sm" aria-label="Model" className={look} />
+          <SelectPopup side="top" alignItemWithTrigger={false} className="min-w-72">
+            {models.map((m) => (
+              <SelectItem key={m.id} value={m.id} description={m.description}>
+                {m.name}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      )}
+      {!!model?.efforts.length && (
         <Select
           items={efforts}
           value={choice.effort ?? DEFAULT}

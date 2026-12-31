@@ -4,6 +4,7 @@ import { z } from "zod";
 import { EFFORTS, MAX_FACT, type Space } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
 import type { Reader } from "./reader.ts";
+import { SkillError, type Skills } from "./skills.ts";
 import type { Store } from "./store.ts";
 import { MAX_BYTES, MAX_FILES, readUpload, type Upload, UploadError } from "./uploads.ts";
 import { Turns } from "./turns.ts";
@@ -12,6 +13,7 @@ type Config = {
   store: Store;
   agent: Agent;
   reader: Reader;
+  skills: Skills;
   page: HTMLBundle;
   port: number;
   development?: boolean;
@@ -35,6 +37,14 @@ const AskInput = z.object({
     .nullable()
     .default(null),
   effort: z.enum(EFFORTS).nullable().default(null),
+  skill: z.string().nullable().default(null),
+});
+const SkillName = z.object({ name: z.string() });
+const SkillInput = z.object({
+  name: z.string().trim().min(1).max(64),
+  description: z.string().trim().min(1).max(1024),
+  instructions: z.string().trim().min(1).max(50_000),
+  isNew: z.boolean(),
 });
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
@@ -45,8 +55,8 @@ async function field(req: Request, name: string, max: number): Promise<string | 
   return typeof value === "string" && value.trim() && value.length <= max ? value.trim() : null;
 }
 
-export function serve({ store, agent, reader, page, port, development = false }: Config) {
-  const turns = new Turns(store, agent, reader);
+export function serve({ store, agent, reader, skills, page, port, development = false }: Config) {
+  const turns = new Turns(store, agent, reader, skills);
 
   /** Other websites open in the same browser must not reach this program, by any name for this computer. */
   const local =
@@ -59,6 +69,27 @@ export function serve({ store, agent, reader, page, port, development = false }:
         return new Response("Forbidden", { status: 403 });
       return handler(req);
     };
+
+  /** Reads the input, does the work, and answers with the skills as they are now. */
+  const withSkills = <T>(input: z.ZodType<T>, work: (value: T) => void | Promise<void>) =>
+    local(async (req) => {
+      const body = input.safeParse(await req.json().catch(() => null));
+      if (!body.success)
+        return Response.json({ error: "Fill in every field first." }, { status: 400 });
+      return trySkills(async () => {
+        await work(body.data);
+        return { skills: skills.list(), markets: skills.markets() };
+      });
+    });
+
+  const trySkills = async (work: () => Promise<unknown>) => {
+    try {
+      return Response.json(await work());
+    } catch (error) {
+      if (!(error instanceof SkillError)) throw error;
+      return Response.json({ error: error.message }, { status: 400 });
+    }
+  };
 
   const inSpace = (
     handler: (
@@ -93,6 +124,42 @@ export function serve({ store, agent, reader, page, port, development = false }:
       "/api/usage": {
         GET: local(() => Response.json(store.modelTotals(new Date(Date.now() - WEEK)))),
       },
+      "/api/skills": {
+        GET: local(() => Response.json({ skills: skills.list(), markets: skills.markets() })),
+        POST: withSkills(SkillInput, ({ isNew, ...skill }) => skills.write(skill, isNew)),
+      },
+      "/api/skills/enable": {
+        POST: withSkills(SkillName.extend({ enabled: z.boolean() }), ({ name, enabled }) =>
+          skills.enable(name, enabled),
+        ),
+      },
+      "/api/skills/remove": {
+        POST: withSkills(SkillName, ({ name }) => skills.remove(name)),
+      },
+      "/api/skills/add": {
+        POST: withSkills(z.object({ place: z.string(), path: z.string() }), ({ place, path }) =>
+          skills.add(place, path),
+        ),
+      },
+      "/api/skills/:name/text": {
+        GET: local((req: Bun.BunRequest<"/api/skills/:name/text">) => {
+          const text = skills.text(req.params.name);
+          return text ? Response.json(text) : notFound();
+        }),
+      },
+      "/api/markets/add": {
+        POST: withSkills(z.object({ place: z.string() }), async ({ place }) =>
+          skills.keepMarket((await skills.look(place, true)).place),
+        ),
+      },
+      "/api/markets/remove": {
+        POST: withSkills(z.object({ place: z.string() }), ({ place }) => skills.dropMarket(place)),
+      },
+      "/api/market": {
+        GET: local((req) =>
+          trySkills(() => skills.look(new URL(req.url).searchParams.get("place") ?? "")),
+        ),
+      },
       "/api/spaces": {
         GET: local(() => Response.json(store.spaces())),
         POST: local(async (req) => {
@@ -111,8 +178,10 @@ export function serve({ store, agent, reader, page, port, development = false }:
           const form = await req.formData().catch(() => null);
           const asked = AskInput.safeParse(form && Object.fromEntries(form));
           const files = form?.getAll("files").filter((f) => f instanceof File) ?? [];
-          if (!asked.success || (!asked.data.question && !files.length))
+          if (!asked.success || (!asked.data.question && !files.length && !asked.data.skill))
             return Response.json({ error: "Write a question first." }, { status: 400 });
+          if (asked.data.skill && !skills.enabled().includes(asked.data.skill))
+            return Response.json({ error: "That skill is turned off." }, { status: 400 });
           const attachments: Upload[] = [];
           try {
             if (files.length > MAX_FILES || files.reduce((sum, f) => sum + f.size, 0) > MAX_BYTES)
@@ -124,8 +193,8 @@ export function serve({ store, agent, reader, page, port, development = false }:
             if (!(error instanceof UploadError)) throw error;
             return Response.json({ error: error.message }, { status: 400 });
           }
-          const { question, ...choice } = asked.data;
-          const turn = turns.start(space, { question, attachments, choice });
+          const { question, skill, ...choice } = asked.data;
+          const turn = turns.start(space, { question, attachments, choice, skill });
           return turn
             ? Response.json(turn)
             : Response.json({ error: "This space is still answering." }, { status: 409 });

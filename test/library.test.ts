@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LibraryTools } from "../server/library-tools.ts";
 import { type NewSource, Store } from "../server/store.ts";
+import { readUpload } from "../server/uploads.ts";
 
 let dir: string;
 let store: Store;
@@ -182,4 +183,43 @@ test("folders ignore letter case, show what is loose, and refuse unknown ids", (
   expect(tools.organize([{ ids: [b.id], folder: "hands" }])).toBe("- Hands: 2");
   expect(() => tools.organize([{ ids: [a.id, "nope"], folder: "Eyes" }])).toThrow("No source");
   expect(tools.outline()).toBe("- Hands: 2");
+});
+
+test("keeps attached files once, with a picture to look at and a document to search", async () => {
+  const pixel = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const turn = store.startTurn(space, "My goal", [
+    await readUpload(new File([pixel], "goal.png")),
+    await readUpload(new File(["Week 1: boxes"], "plan.txt")),
+  ]);
+  const [goal, plan] = turn.attachments;
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  const about = { title: "T", reason: "R", labels: [], folder: "Goal" };
+  await tools.saveFile({ ...about, id: goal!.id, text: "Portrait with short hair" });
+  await tools.saveFile({ ...about, id: goal!.id, text: "Again" });
+  await tools.saveFile({ ...about, id: plan!.id, text: "A plan" });
+  expect(store.sources(space).map((s) => [s.kind, s.hasImage, s.attachmentId])).toEqual([
+    ["file", false, plan!.id],
+    ["image", true, goal!.id],
+  ]);
+  expect(store.search(space, "short hair")[0]?.source.kind).toBe("image");
+  expect(store.search(space, "boxes")[0]?.source.kind).toBe("file");
+  const picture = store.search(space, "short hair")[0]!.source.id;
+  expect(tools.picture(picture)?.type).toBe("image/webp");
+
+  const other = store.createSpace("Japanese").id;
+  const elsewhere = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    other,
+    () => {},
+  );
+  expect(elsewhere.saveFile({ ...about, id: goal!.id, text: "x" })).rejects.toThrow("No attached");
 });

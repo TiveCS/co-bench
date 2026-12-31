@@ -6,7 +6,8 @@ import page from "../web/index.html";
 import { serve } from "./app.ts";
 import { claude } from "./claude.ts";
 import { readWeb } from "./reader.ts";
-import { standIn, standInReader } from "./stand-in.ts";
+import { fromGitHub, Skills } from "./skills.ts";
+import { standIn, standInFetcher, standInReader } from "./stand-in.ts";
 import { Store } from "./store.ts";
 
 const { values } = parseArgs({
@@ -25,6 +26,7 @@ mkdirSync(agentFolder, { recursive: true });
 
 const server = serve({
   store: new Store(data),
+  skills: new Skills(join(data, "skills"), values["stand-in"] ? standInFetcher : fromGitHub),
   port: Number(values.port),
   development: values.dev,
   page,

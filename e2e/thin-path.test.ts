@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, chromium, type Page } from "playwright";
 import { serve } from "../server/app.ts";
-import { standIn, standInReader } from "../server/stand-in.ts";
+import { Skills } from "../server/skills.ts";
+import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 import page from "../web/index.html";
 
@@ -25,6 +26,7 @@ afterAll(async () => {
 const start = (name: string, pause = 60) =>
   serve({
     store: new Store(join(dir, name)),
+    skills: new Skills(join(dir, name, "skills"), standInFetcher),
     agent: standIn(pause),
     reader: standInReader,
     page,
@@ -342,3 +344,91 @@ test.concurrent("another website cannot reach the program", async () => {
   expect((await post(server.url.origin)).status).toBe(200);
   await server.stop(true);
 });
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "run deep research, manage skills, and keep an attached picture (%i wide)",
+  async (width, height) => {
+    const server = start(`skills-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    const box = tab.getByRole("textbox", { name: "Message" });
+
+    await box.press("/");
+    await tab.getByRole("option", { name: /Deep research/ }).waitFor();
+    await shot("20-skill-picker");
+    await tab.keyboard.press("Enter");
+    await tab.getByRole("button", { name: "Deep research" }).waitFor();
+    await box.fill("how to draw hands");
+    await shot("21-skill-picked");
+    await box.press("Enter");
+    await tab.getByText("I used deep-research.").waitFor();
+    expect(await tab.getByRole("button", { name: "Deep research" }).count()).toBe(0);
+    await shot("22-researched");
+
+    await tab.getByRole("button", { name: "Skills", exact: true }).click();
+    await tab.getByRole("option", { name: /Add or turn off/ }).click();
+    const panel = tab.getByRole("dialog", { name: "Skills" });
+    await panel.getByRole("textbox").fill("not a place");
+    await panel.getByRole("button", { name: "Add", exact: true }).click();
+    await panel.getByText("Use a GitHub link").waitFor();
+    await panel.getByRole("textbox").fill("https://github.com/sample/drawing");
+    await panel.getByRole("button", { name: "Add", exact: true }).click();
+    await panel.getByRole("button", { name: "sample/drawing", exact: true }).click();
+    const shop = tab.getByRole("dialog", { name: "sample/drawing" });
+    await shop.getByText("Partly works").waitFor();
+    await shot("23-marketplace");
+    await shop.getByRole("button", { name: "Add Quiz me" }).click();
+    await shop.getByText("Added", { exact: true }).waitFor();
+    await shop.getByRole("button", { name: "Back" }).click();
+    await panel.getByRole("switch", { name: "Quiz me" }).waitFor();
+
+    await panel.getByRole("button", { name: "Write a skill" }).click();
+    const form = tab.getByRole("dialog", { name: "New skill" });
+    await form.getByLabel("Name").fill("Weekly plan");
+    await form.getByLabel("When to use it").fill("When I ask what to practice this week");
+    await form.getByLabel("What the agent should do").fill("Plan seven short sessions.");
+    await shot("24-write");
+    await form.getByRole("button", { name: "Save skill" }).click();
+    await panel.getByRole("switch", { name: "Weekly plan" }).waitFor();
+    await panel.getByRole("switch", { name: "Quiz me" }).click();
+    await shot("25-skills");
+    await tab.keyboard.press("Escape");
+    await panel.waitFor({ state: "detached" });
+    await box.press("/");
+    await tab.getByRole("option", { name: /Weekly plan/ }).waitFor();
+    expect(await tab.getByRole("option", { name: /Quiz me/ }).count()).toBe(0);
+    await tab.keyboard.press("Escape");
+
+    const image = await tab.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 300;
+      canvas.height = 400;
+      const c = canvas.getContext("2d")!;
+      c.fillStyle = "#f2d6e0";
+      c.fillRect(0, 0, 300, 400);
+      c.fillStyle = "#33262b";
+      c.arc(150, 170, 80, 0, 7);
+      c.fill();
+      return canvas.toDataURL("image/png").split(",")[1]!;
+    });
+    await tab
+      .locator('input[type="file"]')
+      .setInputFiles([
+        { name: "goal.png", mimeType: "image/png", buffer: Buffer.from(image, "base64") },
+      ]);
+    await box.fill("This is my goal");
+    await box.press("Enter");
+    await tab.getByText("I got goal.png").waitFor();
+    await tab.getByRole("button", { name: /Goal: anime portrait/ }).click();
+    await tab.getByRole("button", { name: "Open picture" }).waitFor();
+    await shot("26-kept-picture");
+    expect(errors.filter((e) => !e.includes("400"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);

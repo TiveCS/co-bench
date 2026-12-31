@@ -1,6 +1,8 @@
 import { ArticleIcon } from "@phosphor-icons/react/dist/csr/Article";
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
+import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { useEffect, useState } from "react";
@@ -30,6 +32,13 @@ const KINDS = {
   page: { Icon: ArticleIcon, name: "Web page", open: "Open page", read: "Read saved copy" },
   video: { Icon: PlayCircleIcon, name: "Video", open: "Watch", read: "Read transcript" },
   note: { Icon: NotePencilIcon, name: "Note", open: "", read: "Open note" },
+  image: {
+    Icon: ImageIcon,
+    name: "Your picture",
+    open: "Open picture",
+    read: "What the agent saw",
+  },
+  file: { Icon: FileTextIcon, name: "Your file", open: "Download", read: "Read saved copy" },
 };
 
 function Subtitle({ source }: { source: Source }) {
@@ -42,6 +51,8 @@ function Subtitle({ source }: { source: Source }) {
   );
 }
 
+const opens = (source: Source) => source.url ?? (source.attachmentId ? api.file(source) : null);
+
 export function SourceCard({
   source,
   onRead,
@@ -53,6 +64,7 @@ export function SourceCard({
   mover?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const link = opens(source);
   const image = source.hasImage && (
     <MorphDialogImage aspect="8 / 5">
       <img src={api.image(source)} alt="" className="size-full object-cover" />
@@ -90,17 +102,14 @@ export function SourceCard({
               </Callout>
             )}
             <div className="flex flex-wrap gap-2">
-              {source.url && (
-                <Button
-                  variant="primary"
-                  onClick={() => window.open(source.url!, "_blank", "noopener")}
-                >
+              {link && (
+                <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
                   {KINDS[source.kind].open}
                 </Button>
               )}
               {source.hasCopy && (
                 <Button
-                  variant={source.url ? "secondary" : "primary"}
+                  variant={link ? "secondary" : "primary"}
                   onClick={() => {
                     setOpen(false);
                     onRead(source);

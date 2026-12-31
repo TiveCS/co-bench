@@ -21,6 +21,12 @@ Open http://localhost:4747. Your library is in the `Co-Bench` folder in your hom
 
 To look around without Claude, run `bun stand-in`. It gives sample answers and keeps its own library.
 
+## Skills
+
+Type `/` in the prompt box to pick a skill, such as deep research. "Add or turn off skills" in the same list lets you
+write your own or add them from a marketplace, which can be any public GitHub repository that holds skills. Only a
+skill's own folder is copied. Its programs, hooks and connectors never run.
+
 ## How it stays on your plan
 
 - API keys and settings for other providers are removed before Claude starts.

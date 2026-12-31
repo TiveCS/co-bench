@@ -1,12 +1,17 @@
 import type { AnswerUsage, Choice, LoginStatus, Step, Turn } from "../shared/types.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
+import type { Skills } from "./skills.ts";
 import type { Upload } from "./uploads.ts";
 
 export type Ask = {
   spaceName: string;
   question: string;
-  attachments: Upload[];
+  /** Each with the id it is kept under. */
+  attachments: (Upload & { id: string })[];
+  /** The skill the user picked for this question. */
+  skill: string | null;
+  skills: Skills;
   choice: Choice;
   /** Finished turns, oldest first. Used when Claude no longer has the conversation. */
   history: Turn[];

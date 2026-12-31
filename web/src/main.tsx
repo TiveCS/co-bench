@@ -1,5 +1,6 @@
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
@@ -9,6 +10,7 @@ import type {
   Account,
   LoginStatus,
   ModelOption,
+  SkillList,
   Source,
   Space,
   SpaceView,
@@ -28,6 +30,7 @@ import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
 import { ProfilePanel } from "./profile.tsx";
+import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
 import { Library, SavedCopy, SourceCard } from "./sources.tsx";
 import { AnswerFacts, UsagePanel } from "./usage.tsx";
 
@@ -40,6 +43,7 @@ function App() {
   const [login, setLogin] = useState<LoginStatus | null>(null);
   const [spaces, setSpaces] = useState<Space[] | null>(null);
   const [current, setCurrent] = useState<string | null>(() => localStorage.getItem(LAST_SPACE));
+  const [skills, setSkills] = useState<SkillList>({ skills: [], markets: [] });
   const [error, setError] = useState<string | null>(null);
 
   const checkLogin = useCallback(() => {
@@ -48,6 +52,7 @@ function App() {
   useEffect(() => {
     checkLogin();
     api.spaces().then(setSpaces, (e) => setError(message(e)));
+    api.skills().then(setSkills, (e) => setError(message(e)));
   }, [checkLogin]);
 
   const select = (id: string) => {
@@ -93,6 +98,8 @@ function App() {
       notices={notices}
       account={login?.ok ? login.account : null}
       models={login?.ok ? login.models : NO_MODELS}
+      skills={skills}
+      onSkillsChange={setSkills}
       onUsageChange={checkLogin}
       onSelect={select}
       onCreate={(name) => (name.trim() ? void create(name.trim()) : setNaming(true))}
@@ -195,6 +202,8 @@ function SpaceScreen({
   notices,
   account,
   models,
+  skills,
+  onSkillsChange,
   onUsageChange,
   onSelect,
   onCreate,
@@ -204,6 +213,8 @@ function SpaceScreen({
   notices: React.ReactNode;
   account: Account | null;
   models: ModelOption[];
+  skills: SkillList;
+  onSkillsChange: (skills: SkillList) => void;
   onUsageChange: () => void;
   onSelect: (id: string) => void;
   onCreate: (name: string) => void;
@@ -213,6 +224,9 @@ function SpaceScreen({
   const [draft, setDraft] = useState("");
   const [attached, setAttached] = useState<PromptAttachment[]>([]);
   const { choice, pick } = useChoice(models);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [palette, setPalette] = useState(false);
+  const [managing, setManaging] = useState(false);
   const [library, setLibrary] = useState(false);
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
@@ -255,15 +269,29 @@ function SpaceScreen({
     last.current?.scrollIntoView({ block: "start" });
   }, [turns.length]);
 
-  const ask = async (question: string, attachments: PromptAttachment[] = []) => {
+  // A skill that was just turned off or removed is no longer picked.
+  const skill = skills.skills.find((s) => s.enabled && s.name === picked)?.name ?? null;
+  const box = useRef<HTMLTextAreaElement>(null);
+  const pickSkill = (name: string) => {
+    setPicked(name);
+    setTimeout(() => box.current?.focus());
+  };
+
+  const ask = async (
+    question: string,
+    attachments: PromptAttachment[] = [],
+    use: string | null = null,
+  ) => {
     const files = attachments.flatMap((a) => a.file ?? []);
     if ((!question.trim() && !files.length) || busy) return;
     setDraft("");
+    setPicked(null);
     setError(null);
     try {
-      update(await api.ask(space.id, question, files, choice));
+      update(await api.ask(space.id, question, files, choice, use));
     } catch (e) {
       setDraft(question);
+      setPicked(use);
       setAttached(attachments);
       setError(message(e));
     }
@@ -285,6 +313,7 @@ function SpaceScreen({
           type: file.type,
           file,
         })),
+        turn.steps.find((s) => s.kind === "skill")?.detail ?? null,
       );
     } catch (e) {
       setError(message(e));
@@ -302,17 +331,53 @@ function SpaceScreen({
       {error && <Callout tone="danger">{error}</Callout>}
       <PromptInput
         value={draft}
-        onValueChange={setDraft}
-        onSend={(m) => void ask(m.text, m.attachments)}
+        onValueChange={(text) => {
+          if (text !== "/") return setDraft(text);
+          setDraft("");
+          setPalette(true);
+        }}
+        textareaRef={box}
+        onSend={(m) => void ask(m.text, m.attachments, skill)}
+        tools={
+          skill
+            ? [
+                {
+                  id: skill,
+                  label: skillTitle(skill),
+                  icon: <SkillIcon name={skill} />,
+                  description: "Press to leave this skill out",
+                },
+              ]
+            : []
+        }
+        activeTools={skill ? [skill] : []}
+        onActiveToolsChange={() => setPicked(null)}
         attachments={attached}
         onAttachmentsChange={setAttached}
         generating={busy}
         onStop={() => void api.stop(space.id)}
-        placeholder="Ask, or describe something you saved"
+        placeholder={skill ? "What about?" : "Ask, or type / for skills"}
         minRows={turns.length ? 1 : 2}
         className="text-[16px] [&_textarea]:text-[16px]"
       />
-      <ModelChoice models={models} choice={choice} onPick={pick} />
+      <ModelChoice models={models} choice={choice} onPick={pick}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 text-[13px] text-fg-2"
+          leadingIcon={<LightningIcon size={16} />}
+          onClick={() => setPalette(true)}
+        >
+          Skills
+        </Button>
+      </ModelChoice>
+      <SkillPalette
+        skills={skills.skills}
+        open={palette}
+        onOpenChange={setPalette}
+        onPick={pickSkill}
+        onManage={() => setManaging(true)}
+      />
       {!turns.length && !!suggestions.length && (
         <Suggestions onPick={(text) => void ask(text)}>
           {suggestions.map(({ text, Icon }) => (
@@ -391,6 +456,12 @@ function SpaceScreen({
                   className="flex scroll-mt-4 flex-col gap-4 last:min-h-[calc(100cqh-40px)]"
                 >
                   <Attachments turn={turn} />
+                  {turn.steps[0]?.kind === "skill" && (
+                    <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
+                      <SkillIcon name={turn.steps[0].detail} />
+                      {skillTitle(turn.steps[0].detail)}
+                    </p>
+                  )}
                   {turn.question && (
                     <p className="max-w-[85%] self-end rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
                       {turn.question}
@@ -436,6 +507,12 @@ function SpaceScreen({
         />
       )}
       {account && <UsagePanel account={account} open={usage} onOpenChange={setUsage} />}
+      <SkillsPanel
+        list={skills}
+        onChange={onSkillsChange}
+        open={managing}
+        onOpenChange={setManaging}
+      />
       <SavedCopy source={reading} onClose={() => setReading(null)} />
     </div>
   );
@@ -448,6 +525,7 @@ const STEP: Record<StepKind, string> = {
   save: "Saving",
   remember: "Remembering",
   organize: "Tidying your library",
+  skill: "Using a skill",
 };
 
 /** Repeated steps of one kind read as one line that keeps changing. */
@@ -479,7 +557,7 @@ function Reply({
               key={i}
               status={i === steps.length - 1 ? "active" : "done"}
               label={STEP[s.kind]}
-              description={s.detail}
+              description={s.kind === "skill" ? skillTitle(s.detail) : s.detail}
             />
           ))
         ) : (
