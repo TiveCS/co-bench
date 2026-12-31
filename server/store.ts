@@ -276,6 +276,14 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 15) {
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE signIns (key TEXT PRIMARY KEY, until TEXT NOT NULL);
+        PRAGMA user_version = 15;
+        COMMIT;
+      `);
+    }
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -286,6 +294,21 @@ export class Store {
       .run(daysAgo(KEEP_FINDS_DAYS));
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
+  }
+
+  addSignIn(key: string, until: Date) {
+    this.#db.query("DELETE FROM signIns WHERE until < ?").run(new Date().toISOString());
+    this.#db.query("INSERT INTO signIns VALUES (?, ?)").run(key, until.toISOString());
+  }
+
+  isSignedIn(key: string): boolean {
+    return !!this.#db
+      .query("SELECT 1 FROM signIns WHERE key = ? AND until > ?")
+      .get(key, new Date().toISOString());
+  }
+
+  endSignIn(key: string) {
+    this.#db.query("DELETE FROM signIns WHERE key = ?").run(key);
   }
 
   /** Grows with every change since the program started. */

@@ -1,9 +1,17 @@
+import { SignOutIcon } from "@phosphor-icons/react/dist/csr/SignOut";
 import type { Fact, Space } from "../../shared/types.ts";
 import type { Teaching } from "../../shared/teaching.ts";
 import { MAX_FACT } from "../../shared/types.ts";
 import { EmptyState } from "@/components/ui/empty-state";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
-import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { TwoStepConfirm } from "@/components/ui/two-step-confirm";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -65,6 +73,7 @@ export function ProfilePanel({
   onOpenChange,
   onChange,
   onError,
+  onSignOut,
 }: {
   space: Space;
   facts: Fact[];
@@ -74,6 +83,7 @@ export function ProfilePanel({
   onOpenChange: (open: boolean) => void;
   onChange: () => void;
   onError: (error: unknown) => void;
+  onSignOut?: () => void;
 }) {
   const groups = [
     { title: "Every space knows", facts: facts.filter((f) => f.everywhere) },
@@ -132,6 +142,13 @@ export function ProfilePanel({
             {teaching && <TeachingRules teaching={teaching} />}
           </div>
         </SheetBody>
+        {onSignOut && (
+          <SheetFooter>
+            <Button leadingIcon={<SignOutIcon size={16} />} onClick={onSignOut}>
+              Sign out on this device
+            </Button>
+          </SheetFooter>
+        )}
       </SheetContent>
     </Sheet>
   );

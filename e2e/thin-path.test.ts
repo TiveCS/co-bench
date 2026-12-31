@@ -25,7 +25,7 @@ afterAll(async () => {
 });
 
 /** A new space stays quiet here unless the test is about the interview. */
-const start = (name: string, pause = 60, interview = false) => {
+const start = (name: string, pause = 60, interview = false, password: string | null = null) => {
   const skills = new Skills(join(dir, name, "skills"), standInFetcher);
   skills.enable("interview", interview);
   return serve({
@@ -35,6 +35,7 @@ const start = (name: string, pause = 60, interview = false) => {
     reader: standInReader,
     page,
     port: 0,
+    access: { address: null, password },
   });
 };
 
@@ -1013,7 +1014,7 @@ test.concurrent(
     await tab.getByRole("textbox").fill("Hands");
     await tab.route("**/ask", (route) => route.abort());
     await tab.getByRole("button", { name: "Send", exact: true }).click();
-    await tab.getByText("Co-Bench is not running.").waitFor();
+    await tab.getByText("Co-Bench cannot be reached.").waitFor();
     expect(await tab.getByRole("textbox").inputValue()).toBe("Hands");
     expect(await tab.getByRole("checkbox", { name: "Clean lines" }).isChecked()).toBe(true);
     await tab.unroute("**/ask");
@@ -1022,7 +1023,7 @@ test.concurrent(
       .getByText("have? 1 hour, only on Sunday / What do you want first? Clean lines, Hands")
       .waitFor();
     await tab.getByText("plan.txt").first().waitFor();
-    expect(await tab.getByText("Co-Bench is not running.").count()).toBe(0);
+    expect(await tab.getByText("Co-Bench cannot be reached.").count()).toBe(0);
     await tab.close();
     await server.stop(true);
   },
@@ -1095,7 +1096,7 @@ test.concurrent(
     await tab.getByRole("button", { name: "Roadmap, draft" }).waitFor();
     await tab.getByText("It takes 10 minutes.").waitFor();
     await server.stop(true);
-    await tab.getByText("This page then connects").waitFor();
+    await tab.getByText("This page connects again").waitFor();
     await tab.getByRole("button", { name: "Roadmap, draft" }).click();
     await tab
       .getByRole("dialog", { name: "Roadmap" })
@@ -1412,6 +1413,70 @@ test.concurrent(
     await tab.close();
     await server.stop(true);
     await store.files.stop();
+  },
+  60_000,
+);
+
+test.concurrent(
+  "sign in with a password, keep a draft when the sign in ends, and sign out",
+  async () => {
+    const server = start("locked", 60, false, "a-long-password-1");
+    const { tab, errors, shot } = await open(server.url, 390, 844);
+    const password = tab.getByLabel("Password", { exact: true });
+    const signIn = tab.getByRole("button", { name: "Sign in" });
+    await password.waitFor();
+    await signIn.click();
+    await tab.getByText("Type your password first.").waitFor();
+    await password.fill("not-the-password");
+    await signIn.click();
+    await tab.getByText("That password is not right.").waitFor();
+    await shot("lock-1-wrong");
+    await password.fill("a-long-password-1");
+    await tab.keyboard.press("Enter");
+    await create(tab, "Drawing");
+    await ask(tab, "I can't draw hands");
+    await tab.getByText("A hand is one flat box").waitFor();
+    await shot("lock-2-chat");
+
+    // Reloading and a second tab need no password. When the sign in ends elsewhere, what was typed stays.
+    await tab.reload();
+    await tab.getByRole("textbox").fill("half a question");
+    const cookies = await tab.context().cookies();
+    await tab.context().clearCookies();
+    await tab.getByRole("textbox").press("Enter");
+    await password.waitFor();
+    await password.fill("a-long-password-1");
+    await signIn.click();
+    await tab.getByRole("textbox").waitFor();
+    expect(await tab.getByRole("textbox").inputValue()).toBe("half a question");
+    expect(cookies).toHaveLength(1);
+
+    await tab.getByRole("button", { name: "About you" }).click();
+    await shot("lock-3-sign-out");
+    await tab.getByRole("button", { name: "Sign out on this device" }).click();
+    await password.waitFor();
+    expect(await tab.evaluate(() => localStorage.length)).toBe(0);
+    expect(errors.filter((e) => !/40[13]/.test(e))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "an error page from the web server in front does not end the live answers",
+  async () => {
+    const server = start("behind-proxy");
+    const { tab } = await open(server.url, 1280, 800);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await tab.route("**/events", (route) => route.fulfill({ status: 502, body: "Bad gateway" }));
+    await tab.reload();
+    await tab.getByText("No connection to Co-Bench").waitFor();
+    await tab.unroute("**/events");
+    await tab.getByText("No connection to Co-Bench").waitFor({ state: "detached" });
+    await tab.close();
+    await server.stop(true);
   },
   60_000,
 );

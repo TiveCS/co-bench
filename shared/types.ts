@@ -148,6 +148,9 @@ export type Account = {
   extraUsage: boolean | null;
 };
 
+/** Whether Co-Bench asks for a password, and whether this browser gave it. */
+export type Session = { locked: boolean; signedIn: boolean };
+
 export type LoginStatus =
   | { ok: true; standIn: boolean; account: Account; models: ModelOption[] }
   | { ok: false; reason: string };

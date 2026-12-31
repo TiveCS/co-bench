@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import page from "../web/index.html";
 import { serve } from "./app.ts";
 import { claude } from "./claude.ts";
+import { type Access, AccessError, accessFrom } from "./lock.ts";
 import { readWeb } from "./reader.ts";
 import { fromGitHub, Skills } from "./skills.ts";
 import { standIn, standInFetcher, standInReader } from "./stand-in.ts";
@@ -25,12 +26,14 @@ const { values } = parseArgs({
 // Sample answers never mix with the real library.
 const data = values["stand-in"] ? join(values.data, "stand-in") : values.data;
 const fail = (error: unknown): never => {
-  if (!(error instanceof StorageError)) throw error;
+  if (!(error instanceof StorageError || error instanceof AccessError)) throw error;
   console.error(error.message);
   process.exit(1);
 };
 let bucket: Bucket | null = null;
+let access: Access | undefined;
 try {
+  access = accessFrom(process.env);
   if (!values["stand-in"]) bucket = bucketFrom(process.env);
   if (values.restore) {
     if (!bucket) throw new StorageError("Set up S3 in your .env file before you restore.");
@@ -50,6 +53,7 @@ const server = serve({
   skills: new Skills(skillsFolder, values["stand-in"] ? standInFetcher : fromGitHub),
   port: Number(values.port),
   development: values.dev,
+  access,
   page,
   ...(values["stand-in"]
     ? { agent: standIn(), reader: standInReader }
@@ -67,5 +71,5 @@ if (bucket) {
     });
 }
 console.log(
-  `Co-Bench is running at ${server.url}\nYour library is in ${data}${bucket ? `, and its files are in the S3 bucket ${bucket.name}` : ""}`,
+  `Co-Bench is running at ${access?.address ?? server.url}\nYour library is in ${data}${bucket ? `, and its files are in the S3 bucket ${bucket.name}` : ""}`,
 );

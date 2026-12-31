@@ -49,6 +49,7 @@ import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
 import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
 import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
+import { Gate } from "./gate.tsx";
 import { AnswerFacts, LimitsNow, UsagePanel } from "./usage.tsx";
 
 const NO_MODELS: ModelOption[] = [];
@@ -60,7 +61,7 @@ const canInterview = ({ skills }: SkillList) =>
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong.";
 
-function App() {
+function App({ onSignOut }: { onSignOut?: () => void }) {
   const [login, setLogin] = useState<LoginStatus | null>(null);
   const [spaces, setSpaces] = useState<Space[] | null>(null);
   const [current, setCurrent] = useState<string | null>(() => localStorage.getItem(LAST_SPACE));
@@ -184,6 +185,7 @@ function App() {
       onSelect={select}
       onCreate={(name) => setNaming(name.trim())}
       onDelete={() => remove(space)}
+      onSignOut={onSignOut}
     />
   );
 }
@@ -344,6 +346,7 @@ function SpaceScreen({
   onSelect,
   onCreate,
   onDelete,
+  onSignOut,
 }: {
   space: Space;
   spaces: Space[];
@@ -358,6 +361,8 @@ function SpaceScreen({
   onSelect: (id: string) => void;
   onCreate: (name: string) => void;
   onDelete: () => Promise<void>;
+  /** Only when Co-Bench has a password. */
+  onSignOut?: () => void;
 }) {
   const [view, setView] = useState<SpaceView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -561,15 +566,17 @@ function SpaceScreen({
       ? []
       : PURPOSE_TEXT[purpose].starts.map((text) => ({ text, Icon: CompassIcon, use: null }))),
   ];
+  const problem = connected ? (
+    error && <Callout tone="danger">{error}</Callout>
+  ) : (
+    <Callout tone="danger" title="No connection to Co-Bench">
+      This page connects again by itself, and nothing you wrote is lost. If it stays like this,
+      start Co-Bench again with <code className="font-mono">bun start</code>.
+    </Callout>
+  );
   const prompt = (
     <div className="flex w-full flex-col gap-3">
-      {error && connected && <Callout tone="danger">{error}</Callout>}
-      {!connected && (
-        <Callout tone="danger" title="Co-Bench is not running">
-          Start it again with <code className="font-mono">bun start</code>. This page then connects
-          by itself, and nothing you wrote is lost.
-        </Callout>
-      )}
+      {problem}
       <PromptInput
         value={draft}
         onValueChange={(text) => {
@@ -733,6 +740,7 @@ function SpaceScreen({
           </Button>
         </div>
       </header>
+      {!view && <div className="mx-auto w-full max-w-[680px] p-4">{problem}</div>}
       {view && !turns.length && (
         <Home title={PURPOSE_TEXT[purpose].title} notices={notices}>
           {prompt}
@@ -754,7 +762,7 @@ function SpaceScreen({
                   key={turn.id}
                   ref={i === turns.length - 1 ? last : undefined}
                   // The newest question fills the screen, so it stays at the top while its answer grows.
-                  className="flex scroll-mt-4 flex-col gap-4 pb-2 last:min-h-[calc(100cqh-var(--dock)-16px)]"
+                  className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
                 >
                   <Attachments turn={turn} />
                   {turn.steps[0]?.kind === "skill" && (
@@ -800,13 +808,11 @@ function SpaceScreen({
               ))}
             </div>
           </main>
-          <footer ref={measureDock} className="sticky bottom-0 z-10 bg-page px-4 pb-4">
-            {/* What scrolls under the prompt fades out instead of being cut. */}
-            <div
-              aria-hidden
-              className="pointer-events-none absolute inset-x-0 bottom-full h-6 bg-linear-to-t from-page to-transparent"
-            />
-            <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 pt-2">
+          <footer
+            ref={measureDock}
+            className="sticky bottom-0 z-10 border-t border-line bg-page px-4 pb-4"
+          >
+            <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 pt-3">
               {notices}
               {prompt}
             </div>
@@ -838,6 +844,7 @@ function SpaceScreen({
           onOpenChange={setProfile}
           onChange={() => void load()}
           onError={complain}
+          onSignOut={onSignOut}
         />
       )}
       {roadmap && (
@@ -1033,7 +1040,7 @@ createRoot(document.getElementById("root")!).render(
   <>
     {japanese}
     <ToastProvider>
-      <App />
+      <Gate>{(onSignOut) => <App onSignOut={onSignOut} />}</Gate>
       <Toaster position="bottom-left" />
     </ToastProvider>
   </>,

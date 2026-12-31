@@ -10,6 +10,7 @@ import type {
   SearchHit,
   SkillList,
   SkillText,
+  Session,
   Source,
   Space,
   SpaceView,
@@ -18,8 +19,21 @@ import type {
 } from "../../shared/types.ts";
 import type { SpacePurpose } from "../../shared/space-purpose.ts";
 
+/** Set by the page. Runs when the server no longer knows this browser. */
+export const access = { onSignedOut: () => {} };
+
+async function send(url: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(url, init).catch(() => {
+    throw new Error(
+      "Co-Bench cannot be reached. Check your connection, or start it with bun start.",
+    );
+  });
+  if (res.status === 401) access.onSignedOut();
+  return res;
+}
+
 async function call<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(
+  const res = await send(
     `/api${path}`,
     body === undefined
       ? undefined
@@ -32,9 +46,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
                 body: JSON.stringify(body),
               }),
         },
-  ).catch(() => {
-    throw new Error("Co-Bench is not running. Start it again with bun start.");
-  });
+  );
   if (!res.ok)
     throw new Error(
       ((await res.json().catch(() => null)) as { error?: string } | null)?.error ??
@@ -46,6 +58,9 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 const sourcePath = (s: Source) => `/spaces/${s.spaceId}/sources/${s.id}`;
 
 export const api = {
+  session: () => call<Session>("/session"),
+  signIn: (password: string) => call<void>("/session", { password }),
+  signOut: () => call<void>("/session/end", {}),
   login: () => call<LoginStatus>("/login"),
   usage: () => call<ModelTotal[]>("/usage"),
   storage: () => call<StorageStatus>("/storage"),
@@ -87,7 +102,7 @@ export const api = {
   files: (turn: Turn) =>
     Promise.all(
       turn.attachments.map(async (a) => {
-        const res = await fetch(api.attachment(turn, a));
+        const res = await send(api.attachment(turn, a));
         if (!res.ok) throw new Error(`${a.name} could not be opened again.`);
         return new File([await res.blob()], a.name);
       }),
@@ -113,7 +128,7 @@ export const api = {
     call<void>(`/spaces/${turn.spaceId}/cards/${turn.id}:${at}/keep`, {}),
   card: (s: Source) => call<KeptCard>(`${sourcePath(s)}/card`),
   text: async (s: Source) => {
-    const res = await fetch(`/api${sourcePath(s)}/text`);
+    const res = await send(`/api${sourcePath(s)}/text`);
     if (!res.ok) throw new Error("The saved copy could not be opened.");
     return res.text();
   },
@@ -125,11 +140,27 @@ export const api = {
       : `/api/spaces/${spaceId}/sources/${sourceId}/image`,
   /** Calls back with every change to the space's running turn. Returns the way to stop. */
   watch: (id: string, onTurn: (turn: Turn) => void, onConnection: (on: boolean) => void) => {
-    const events = new EventSource(`/api/spaces/${id}/events`);
-    events.addEventListener("open", () => onConnection(true));
-    // The browser keeps trying to connect again by itself.
-    events.addEventListener("error", () => onConnection(false));
-    events.addEventListener("message", (e) => onTurn(JSON.parse(e.data)));
-    return () => events.close();
+    let events: EventSource;
+    let again: Timer;
+    const connect = () => {
+      events = new EventSource(`/api/spaces/${id}/events`);
+      events.addEventListener("open", () => onConnection(true));
+      events.addEventListener("message", (e) => onTurn(JSON.parse(e.data)));
+      events.addEventListener("error", () => {
+        onConnection(false);
+        // The browser tries again by itself, except after an error page, such as from the web server in front.
+        if (events.readyState !== EventSource.CLOSED) return;
+        again = setTimeout(connect, 3000);
+        void api.session().then(
+          ({ signedIn }) => signedIn || access.onSignedOut(),
+          () => {},
+        );
+      });
+    };
+    connect();
+    return () => {
+      clearTimeout(again);
+      events.close();
+    };
   },
 };
