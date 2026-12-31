@@ -1,4 +1,6 @@
 import type {
+  Attachment,
+  Choice,
   Fact,
   LoginStatus,
   ModelTotal,
@@ -16,8 +18,12 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
       ? undefined
       : {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
+          ...(body instanceof FormData
+            ? { body }
+            : {
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(body),
+              }),
         },
   );
   if (!res.ok)
@@ -36,7 +42,24 @@ export const api = {
   spaces: () => call<Space[]>("/spaces"),
   createSpace: (name: string) => call<Space>("/spaces", { name }),
   space: (id: string) => call<SpaceView>(`/spaces/${id}`),
-  ask: (id: string, question: string) => call<Turn>(`/spaces/${id}/ask`, { question }),
+  ask: (id: string, question: string, files: File[], { model, effort }: Choice) => {
+    const form = new FormData();
+    form.set("question", question);
+    if (model) form.set("model", model);
+    if (effort) form.set("effort", effort);
+    for (const file of files) form.append("files", file);
+    return call<Turn>(`/spaces/${id}/ask`, form);
+  },
+  attachment: (turn: Turn, a: Attachment) => `/api/spaces/${turn.spaceId}/attachments/${a.id}`,
+  /** The files of an earlier question, to send them again. */
+  files: (turn: Turn) =>
+    Promise.all(
+      turn.attachments.map(async (a) => {
+        const res = await fetch(api.attachment(turn, a));
+        if (!res.ok) throw new Error(`${a.name} could not be opened again.`);
+        return new File([await res.blob()], a.name);
+      }),
+    ),
   stop: (id: string) => call<void>(`/spaces/${id}/stop`, {}),
   saveFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts`, fact),
   removeFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts/remove`, fact),

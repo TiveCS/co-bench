@@ -1,5 +1,5 @@
 import type { Space, Step, Turn, TurnStatus } from "../shared/types.ts";
-import { type Agent, AgentError } from "./agent.ts";
+import { type Agent, AgentError, type Ask } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
 import type { Reader } from "./reader.ts";
@@ -9,6 +9,7 @@ type Running = { turn: Turn; abort: AbortController };
 /** Words arrive faster than anyone can see, so the page hears about them in small batches. */
 const TEXT_PAUSE = 50;
 
+export type Question = Pick<Ask, "question" | "attachments" | "choice">;
 type Listener = (turn: Turn) => void;
 
 /** Runs one question at a time per space. A turn belongs to the server, so closing the page does not end it. */
@@ -26,15 +27,15 @@ export class Turns {
   }
 
   /** Returns null when the space is still answering. */
-  start(space: Space, question: string): Turn | null {
+  start(space: Space, { question, attachments, choice }: Question): Turn | null {
     if (this.#running.has(space.id)) return null;
     const history = this.#store.turns(space.id);
     const running = {
-      turn: this.#store.startTurn(space.id, question),
+      turn: this.#store.startTurn(space.id, question, attachments),
       abort: new AbortController(),
     };
     this.#running.set(space.id, running);
-    void this.#run(space, running, history);
+    void this.#run(space, running, { history, attachments, choice });
     return running.turn;
   }
 
@@ -51,7 +52,11 @@ export class Turns {
     return () => listeners.delete(listener);
   }
 
-  async #run(space: Space, { turn, abort }: Running, history: Turn[]) {
+  async #run(
+    space: Space,
+    { turn, abort }: Running,
+    asked: Pick<Ask, "history" | "attachments" | "choice">,
+  ) {
     const onStep = (step: Step) => {
       turn.steps.push(step);
       this.#publish(turn);
@@ -70,7 +75,7 @@ export class Turns {
       turn.answer = await this.#agent.ask({
         spaceName: space.name,
         question: turn.question,
-        history,
+        ...asked,
         sessionId: this.#store.sessionId(space.id),
         tools,
         profile: new ProfileTools(this.#store, space.id, onStep),

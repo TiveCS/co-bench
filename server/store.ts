@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
+  Attachment,
   Fact,
   AnswerUsage,
   ModelTotal,
@@ -14,6 +15,7 @@ import type {
   Turn,
   TurnStatus,
 } from "../shared/types.ts";
+import type { Upload } from "./uploads.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
@@ -27,7 +29,8 @@ type SourceRow = Omit<Source, "labels" | "hasCopy" | "hasImage"> & {
   hasCopy: number;
   imageType: string | null;
 };
-type TurnRow = Omit<Turn, "steps" | "sources" | "usage"> & {
+type AttachmentRow = Omit<Attachment, "image"> & { width: number | null; height: number | null };
+type TurnRow = Omit<Turn, "steps" | "sources" | "usage" | "attachments"> & {
   steps: string;
   sourceIds: string;
   usage: string | null;
@@ -85,6 +88,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS turns (
         id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), question TEXT NOT NULL, status TEXT NOT NULL,
         steps TEXT NOT NULL DEFAULT '[]', answer TEXT NOT NULL DEFAULT '', sourceIds TEXT NOT NULL DEFAULT '[]', error TEXT);
+      CREATE TABLE IF NOT EXISTS attachments (
+        id TEXT PRIMARY KEY, turnId TEXT NOT NULL REFERENCES turns(id), spaceId TEXT NOT NULL, name TEXT NOT NULL,
+        size INTEGER NOT NULL, width INTEGER, height INTEGER);
       -- An empty spaceId means every space knows it.
       CREATE TABLE IF NOT EXISTS facts (
         spaceId TEXT NOT NULL, topic TEXT NOT NULL COLLATE NOCASE, text TEXT NOT NULL, updatedAt TEXT NOT NULL,
@@ -266,17 +272,57 @@ export class Store {
       .all(spaceId) as TurnRow[];
     return rows.map(({ steps, sourceIds, usage, ...row }) => ({
       ...row,
+      attachments: this.#attachments(row.id),
       steps: JSON.parse(steps) as Step[],
       usage: usage === null ? null : (JSON.parse(usage) as AnswerUsage),
       sources: (JSON.parse(sourceIds) as string[]).flatMap((id) => this.source(spaceId, id) ?? []),
     }));
   }
 
-  startTurn(spaceId: string, question: string): Turn {
+  #attachments(turnId: string): Attachment[] {
+    const rows = this.#db
+      .query(
+        "SELECT id, name, size, width, height FROM attachments WHERE turnId = ? ORDER BY rowid",
+      )
+      .all(turnId) as AttachmentRow[];
+    return rows.map(({ width, height, ...row }) => ({
+      ...row,
+      image: width && height ? { width, height } : null,
+    }));
+  }
+
+  attachment(spaceId: string, id: string): { name: string; isImage: boolean; path: string } | null {
+    const row = this.#db
+      .query("SELECT name, width FROM attachments WHERE id = ? AND spaceId = ?")
+      .get(id, spaceId) as { name: string; width: number | null } | null;
+    return (
+      row && {
+        name: row.name,
+        isImage: row.width !== null,
+        path: join(this.#dir, "attachments", spaceId, id),
+      }
+    );
+  }
+
+  #saveAttachment(turnId: string, spaceId: string, upload: Upload) {
+    const id = randomUUID();
+    const folder = join(this.#dir, "attachments", spaceId);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, id), upload.bytes);
+    const [width, height] = upload.kind === "image" ? [upload.width, upload.height] : [null, null];
+    this.#db
+      .query(
+        "INSERT INTO attachments (id, turnId, spaceId, name, size, width, height) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(id, turnId, spaceId, upload.name, upload.bytes.length, width, height);
+  }
+
+  startTurn(spaceId: string, question: string, uploads: Upload[] = []): Turn {
     const turn: Turn = {
       id: randomUUID(),
       spaceId,
       question,
+      attachments: [],
       status: "running",
       steps: [],
       answer: "",
@@ -291,7 +337,8 @@ export class Store {
         "INSERT INTO turns (id, spaceId, question, status, startedAt) VALUES (?, ?, ?, 'running', ?)",
       )
       .run(turn.id, spaceId, question, turn.startedAt);
-    return turn;
+    for (const upload of uploads) this.#saveAttachment(turn.id, spaceId, upload);
+    return { ...turn, attachments: this.#attachments(turn.id) };
   }
 
   finishTurn(turn: Turn & { status: Exclude<TurnStatus, "running"> }) {

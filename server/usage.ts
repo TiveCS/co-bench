@@ -1,5 +1,10 @@
-import type { AccountInfo, Query, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Account, PlanLimit, Tokens } from "../shared/types.ts";
+import type {
+  AccountInfo,
+  ModelInfo,
+  Query,
+  SDKResultMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import type { Account, ModelOption, PlanLimit, Tokens } from "../shared/types.ts";
 
 type PlanUsage = Awaited<
   ReturnType<Query["usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET"]>
@@ -49,6 +54,18 @@ export async function readAccount(run: Query, info: AccountInfo, plan: string): 
     extraUsage: limits?.extra_usage?.is_enabled ?? null,
   };
 }
+
+/** The names and prices come from Claude Code. Prices are left out because a plan does not pay per token. */
+export const modelOptions = (models: ModelInfo[]): ModelOption[] =>
+  models.map((m) => ({
+    id: m.value,
+    name: m.displayName.replace(" (recommended)", ""),
+    description: m.description
+      .split(" · ")
+      .filter((part) => !part.includes("$"))
+      .join(" · "),
+    efforts: m.supportedEffortLevels ?? [],
+  }));
 
 /** Uses `usage` and not `modelUsage`, which also counts earlier answers when a conversation continues. */
 export function answerTokens({ usage }: Pick<SDKResultMessage, "usage">): Tokens {

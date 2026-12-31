@@ -24,6 +24,7 @@
     "bun-plugin-tailwind": "^0.1.2",
     "dompurify": "^3.5.2",
     "linkedom": "^0.18.15",
+    "mammoth": "^1.13.1",
     "marked": "^18.4.5",
     "motion": "^15.0.4",
     "react": "^19.3.1",

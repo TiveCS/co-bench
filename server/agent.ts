@@ -1,10 +1,13 @@
-import type { AnswerUsage, LoginStatus, Step, Turn } from "../shared/types.ts";
+import type { AnswerUsage, Choice, LoginStatus, Step, Turn } from "../shared/types.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
+import type { Upload } from "./uploads.ts";
 
 export type Ask = {
   spaceName: string;
   question: string;
+  attachments: Upload[];
+  choice: Choice;
   /** Finished turns, oldest first. Used when Claude no longer has the conversation. */
   history: Turn[];
   sessionId: string | null;

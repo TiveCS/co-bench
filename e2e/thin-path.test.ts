@@ -227,6 +227,62 @@ test.concurrent(
   60_000,
 );
 
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "files and the chosen model go with the question (%i wide)",
+  async (width, height) => {
+    const server = start(`files-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await tab.getByRole("combobox", { name: "Model" }).click();
+    await tab.getByRole("option", { name: /Haiku/ }).waitFor();
+    await shot("11-models");
+    await tab.getByRole("option", { name: /Haiku/ }).click();
+    await tab.getByRole("combobox", { name: "Effort" }).waitFor({ state: "detached" });
+    await tab.getByRole("combobox", { name: "Model" }).click();
+    await tab.getByRole("option", { name: /Opus/ }).click();
+    await tab.getByRole("combobox", { name: "Effort" }).click();
+    await tab.getByRole("option", { name: "High effort", exact: true }).click();
+
+    const attach = (files: { name: string; mimeType: string; buffer: Buffer }[]) =>
+      tab.locator('input[type="file"]').setInputFiles(files);
+    await attach([{ name: "app.exe", mimeType: "", buffer: Buffer.from([0x4d, 0x5a, 0, 0xff]) }]);
+    await ask(tab, "What is this?");
+    await tab.getByText(/app\.exe can't be read/).waitFor();
+    expect(await tab.getByRole("textbox").inputValue()).toBe("What is this?");
+    await tab.getByRole("button", { name: /remove app/i }).click();
+
+    const drawing = await tab.screenshot();
+    await attach([
+      { name: "my-hand.png", mimeType: "image/png", buffer: drawing },
+      { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Palm first") },
+    ]);
+    await shot("12-attached");
+    await ask(tab, "How is my drawing?");
+    await tab.getByText("I got my-hand.png (image), notes.txt (text).").waitFor();
+    await tab.getByText(/Opus 5\.6, high effort/).waitFor();
+    await tab.getByText("Library, 0").waitFor();
+    await shot("13-sent");
+
+    await tab.reload();
+    await tab.getByText("How is my drawing?").waitFor();
+    await tab.waitForFunction(() =>
+      [...document.querySelectorAll("section img")].some(
+        (i) => (i as HTMLImageElement).naturalWidth > 0,
+      ),
+    );
+    await tab.getByRole("combobox", { name: "Model" }).getByText("Opus").first().waitFor();
+    // The refused file makes the browser log one failed request.
+    expect(errors.filter((e) => !e.includes("status of 400"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
 test.concurrent("another website cannot reach the program", async () => {
   const server = start("guard");
   const spaces = new URL("/api/spaces", server.url);

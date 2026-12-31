@@ -1,4 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
+import { EFFORTS } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
 import type { Reader } from "./reader.ts";
 import type { Image } from "./store.ts";
@@ -50,6 +51,21 @@ const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toIS
 
 export const standIn = (pause = 700): Agent => ({
   login: async () => ({
+    models: [
+      {
+        id: "default",
+        name: "Default",
+        description: "Currently Sonnet 5.6",
+        efforts: [...EFFORTS],
+      },
+      {
+        id: "opus",
+        name: "Opus",
+        description: "Opus 5.6 · For complex work",
+        efforts: [...EFFORTS],
+      },
+      { id: "haiku", name: "Haiku", description: "Haiku 5.5 · Fastest", efforts: [] },
+    ],
     ok: true,
     standIn: true,
     account: {
@@ -64,7 +80,7 @@ export const standIn = (pause = 700): Agent => ({
       extraUsage: false,
     },
   }),
-  async ask({ question, tools, profile, signal, onStep, onText, onUsage }) {
+  async ask({ question, attachments, choice, tools, profile, signal, onStep, onText, onUsage }) {
     const step = () => wait(pause, undefined, { signal });
     const write = async (answer: string) => {
       for (const { index } of answer.matchAll(/\s/g)) {
@@ -82,8 +98,14 @@ export const standIn = (pause = 700): Agent => ({
       );
     }
     const found = tools.search(question);
-    const usage = { model: "claude-sonnet-5-6", effort: "medium" };
+    const model = { opus: "claude-opus-5-6", haiku: "claude-haiku-5-5" }[choice.model ?? ""];
+    const usage = { model: model ?? "claude-sonnet-5-6", effort: choice.effort ?? "medium" };
     onUsage({ ...usage, tokens: null });
+    if (attachments.length) {
+      await step();
+      onUsage({ ...usage, tokens: { read: 5_400, cached: 3_000, written: 90 } });
+      return write(`I got ${attachments.map((a) => `${a.name} (${a.kind})`).join(", ")}.`);
+    }
     await step();
     if (found.startsWith("[")) {
       tools.show([JSON.parse(found)[0].id]);

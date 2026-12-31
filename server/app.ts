@@ -1,10 +1,11 @@
 import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { z } from "zod";
-import { MAX_FACT, type Space } from "../shared/types.ts";
+import { EFFORTS, MAX_FACT, type Space } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
 import type { Reader } from "./reader.ts";
 import type { Store } from "./store.ts";
+import { MAX_BYTES, MAX_FILES, readUpload, type Upload, UploadError } from "./uploads.ts";
 import { Turns } from "./turns.ts";
 
 type Config = {
@@ -24,6 +25,16 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 
 const FactKey = z.object({ topic: z.string().min(1), everywhere: z.boolean() });
 const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) });
+
+const AskInput = z.object({
+  question: z.string().trim().max(20_000),
+  model: z
+    .string()
+    .regex(/^[\w.[\]-]{1,80}$/)
+    .nullable()
+    .default(null),
+  effort: z.enum(EFFORTS).nullable().default(null),
+});
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 
@@ -96,10 +107,24 @@ export function serve({ store, agent, reader, page, port, development = false }:
       "/api/spaces/:id": { GET: inSpace((space) => Response.json(store.view(space))) },
       "/api/spaces/:id/ask": {
         POST: inSpace(async (space, req) => {
-          const question = await field(req, "question", 20_000);
-          if (!question)
+          const form = await req.formData().catch(() => null);
+          const asked = AskInput.safeParse(form && Object.fromEntries(form));
+          const files = form?.getAll("files").filter((f) => f instanceof File) ?? [];
+          if (!asked.success || (!asked.data.question && !files.length))
             return Response.json({ error: "Write a question first." }, { status: 400 });
-          const turn = turns.start(space, question);
+          const attachments: Upload[] = [];
+          try {
+            if (files.length > MAX_FILES || files.reduce((sum, f) => sum + f.size, 0) > MAX_BYTES)
+              throw new UploadError(
+                `Send up to ${MAX_FILES} files and ${MAX_BYTES / 1e6} MB at a time.`,
+              );
+            for (const file of files) attachments.push(await readUpload(file));
+          } catch (error) {
+            if (!(error instanceof UploadError)) throw error;
+            return Response.json({ error: error.message }, { status: 400 });
+          }
+          const { question, ...choice } = asked.data;
+          const turn = turns.start(space, { question, attachments, choice });
           return turn
             ? Response.json(turn)
             : Response.json({ error: "This space is still answering." }, { status: 409 });
@@ -156,6 +181,23 @@ export function serve({ store, agent, reader, page, port, development = false }:
                 },
               })
             : notFound();
+        }),
+      },
+      "/api/spaces/:id/attachments/:attachment": {
+        GET: inSpace((space, _req, params) => {
+          const attachment = store.attachment(space.id, params.attachment);
+          if (!attachment) return notFound();
+          // Pictures were re-encoded here. Anything else is only ever downloaded, never opened as a page.
+          return new Response(Bun.file(attachment.path), {
+            headers: {
+              "content-type": attachment.isImage ? "image/webp" : "application/octet-stream",
+              "x-content-type-options": "nosniff",
+              "cache-control": "max-age=31536000, immutable",
+              ...(!attachment.isImage && {
+                "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name)}`,
+              }),
+            },
+          });
         }),
       },
       "/api/spaces/:id/events": {

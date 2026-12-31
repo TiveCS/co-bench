@@ -112,14 +112,7 @@ export function extract(html: string, base: URL): { text: string; image: string 
       ?.getAttribute("content"),
   );
   const article = new Readability(document as unknown as Document).parse();
-  const text = article?.content
-    ? new TurndownService({ headingStyle: "atx" })
-        .turndown(
-          parseHTML(`<html><body>${article.content}</body></html>`).document
-            .body as unknown as HTMLElement,
-        )
-        .trim()
-    : "";
+  const text = article?.content ? htmlToMarkdown(article.content) : "";
   return {
     text,
     image: image ?? article?.content?.match(/<img[^>]+src="(https?:[^"]+)"/)?.[1] ?? null,
@@ -218,3 +211,10 @@ export const readWeb: Reader = async (address) => {
     throw new Error("This page has almost no readable text. Choose another source.");
   return { kind: "page", text, image: await downloadImage(image) };
 };
+
+export const htmlToMarkdown = (html: string) =>
+  new TurndownService({ headingStyle: "atx" })
+    .turndown(
+      parseHTML(`<html><body>${html}</body></html>`).document.body as unknown as HTMLElement,
+    )
+    .trim();

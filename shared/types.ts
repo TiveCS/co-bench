@@ -25,11 +25,29 @@ export type Tokens = { read: number; cached: number; written: number };
 /** Tokens are null when an answer ended before Claude reported them. */
 export type AnswerUsage = { model: string; effort: string | null; tokens: Tokens | null };
 
+/** A file the user sent with a question. Pictures carry their size so the page can hold their place. */
+export type Attachment = {
+  id: string;
+  name: string;
+  size: number;
+  image: { width: number; height: number } | null;
+};
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+/** A model the signed-in account can use, with the effort levels it takes. */
+export type ModelOption = { id: string; name: string; description: string; efforts: Effort[] };
+
+/** Null leaves it to Claude's own default. */
+export type Choice = { model: string | null; effort: Effort | null };
+
 /** One question and everything the agent did to answer it. */
 export type Turn = {
   id: string;
   spaceId: string;
   question: string;
+  attachments: Attachment[];
   status: TurnStatus;
   steps: Step[];
   answer: string;
@@ -67,7 +85,8 @@ export type Account = {
 };
 
 export type LoginStatus =
-  { ok: true; standIn: boolean; account: Account } | { ok: false; reason: string };
+  | { ok: true; standIn: boolean; account: Account; models: ModelOption[] }
+  | { ok: false; reason: string };
 
 /** What one model did for Co-Bench in the last seven days, across all spaces. */
 export type ModelTotal = { model: string; effort: string | null; answers: number; tokens: Tokens };

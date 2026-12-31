@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import type {
   Account,
   LoginStatus,
+  ModelOption,
   Source,
   Space,
   SpaceView,
@@ -18,16 +19,19 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { IconButton } from "@/components/ui/icon-button";
-import { PromptInput } from "@/components/ui/prompt-input";
+import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
 import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { api } from "./api.ts";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
+import { Attachments } from "./attachments.tsx";
+import { ModelChoice, useChoice } from "./choice.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { Library, SavedCopy, SourceCard } from "./sources.tsx";
 import { AnswerFacts, UsagePanel } from "./usage.tsx";
 
+const NO_MODELS: ModelOption[] = [];
 const LAST_SPACE = "co-bench:space";
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong.";
@@ -88,6 +92,7 @@ function App() {
       spaces={spaces}
       notices={notices}
       account={login?.ok ? login.account : null}
+      models={login?.ok ? login.models : NO_MODELS}
       onUsageChange={checkLogin}
       onSelect={select}
       onCreate={(name) => (name.trim() ? void create(name.trim()) : setNaming(true))}
@@ -189,6 +194,7 @@ function SpaceScreen({
   spaces,
   notices,
   account,
+  models,
   onUsageChange,
   onSelect,
   onCreate,
@@ -197,6 +203,7 @@ function SpaceScreen({
   spaces: Space[];
   notices: React.ReactNode;
   account: Account | null;
+  models: ModelOption[];
   onUsageChange: () => void;
   onSelect: (id: string) => void;
   onCreate: (name: string) => void;
@@ -204,6 +211,8 @@ function SpaceScreen({
   const [view, setView] = useState<SpaceView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [attached, setAttached] = useState<PromptAttachment[]>([]);
+  const { choice, pick } = useChoice(models);
   const [library, setLibrary] = useState(false);
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
@@ -246,14 +255,16 @@ function SpaceScreen({
     last.current?.scrollIntoView({ block: "start" });
   }, [turns.length]);
 
-  const ask = async (question: string) => {
-    if (!question.trim() || busy) return;
+  const ask = async (question: string, attachments: PromptAttachment[] = []) => {
+    const files = attachments.flatMap((a) => a.file ?? []);
+    if ((!question.trim() && !files.length) || busy) return;
     setDraft("");
     setError(null);
     try {
-      update(await api.ask(space.id, question));
+      update(await api.ask(space.id, question, files, choice));
     } catch (e) {
       setDraft(question);
+      setAttached(attachments);
       setError(message(e));
     }
   };
@@ -262,6 +273,24 @@ function SpaceScreen({
   const fullest = account?.limits?.length
     ? Math.max(...account.limits.map((l) => l.usedPercent))
     : null;
+  const askAgain = async (turn: Turn) => {
+    try {
+      const files = await api.files(turn);
+      await ask(
+        turn.question,
+        files.map((file) => ({
+          id: file.name,
+          name: file.name,
+          size: file.size,
+          type: file.type,
+          file,
+        })),
+      );
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+
   const suggestions = view?.sources.length
     ? []
     : [
@@ -274,14 +303,16 @@ function SpaceScreen({
       <PromptInput
         value={draft}
         onValueChange={setDraft}
-        onSend={(m) => void ask(m.text)}
+        onSend={(m) => void ask(m.text, m.attachments)}
+        attachments={attached}
+        onAttachmentsChange={setAttached}
         generating={busy}
         onStop={() => void api.stop(space.id)}
-        allowAttachments={false}
         placeholder="Ask, or describe something you saved"
         minRows={turns.length ? 1 : 2}
         className="text-[16px] [&_textarea]:text-[16px]"
       />
+      <ModelChoice models={models} choice={choice} onPick={pick} />
       {!turns.length && !!suggestions.length && (
         <Suggestions onPick={(text) => void ask(text)}>
           {suggestions.map(({ text, Icon }) => (
@@ -359,14 +390,17 @@ function SpaceScreen({
                   // The newest question fills the screen, so it stays at the top while its answer grows.
                   className="flex scroll-mt-4 flex-col gap-4 last:min-h-[calc(100cqh-40px)]"
                 >
-                  <p className="max-w-[85%] self-end rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
-                    {turn.question}
-                  </p>
+                  <Attachments turn={turn} />
+                  {turn.question && (
+                    <p className="max-w-[85%] self-end rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
+                      {turn.question}
+                    </p>
+                  )}
                   <Reply
                     turn={turn}
                     onRead={setReading}
                     onProfile={() => setProfile(true)}
-                    onRetry={i === turns.length - 1 ? () => void ask(turn.question) : undefined}
+                    onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
                   />
                 </section>
               ))}
