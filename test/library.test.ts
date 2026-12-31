@@ -133,3 +133,24 @@ test("the preview shows plain words around the match", () => {
     "Hands Start with one box, then see fingers.",
   );
 });
+
+test("keeps notes without a link, finds them by their code, and changes only notes", () => {
+  const tools = new LibraryTools(
+    store,
+    async () => {
+      throw new Error("not used");
+    },
+    space,
+    () => {},
+  );
+  const note = { reason: "Copy it later", labels: ["Docker"], text: "```\nFROM nginx\n```" };
+  tools.saveNote({ title: "First", ...note });
+  tools.saveNote({ title: "Second", ...note, text: "FROM redis" });
+  expect(titles("nginx")).toEqual(["First"]);
+  const id = store.sources(space).find((s) => s.title === "First")!.id;
+  tools.saveNote({ id, title: "First, updated", ...note, text: "FROM caddy" });
+  expect(titles("nginx")).toEqual([]);
+  expect(titles("caddy")).toEqual(["First, updated"]);
+  const page = store.saveSource(space, source({}));
+  expect(() => tools.saveNote({ id: page.id, title: "X", ...note })).toThrow("Only notes");
+});

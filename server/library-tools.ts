@@ -14,6 +14,7 @@ const describe = (s: Source) => ({
 });
 
 export type SaveInput = { url: string; title: string; reason: string; labels: string[] };
+export type NoteInput = Omit<SaveInput, "url"> & { text: string; id?: string };
 
 /** What the agent can do with one space's library during one turn. Every method returns text for the agent. */
 export class LibraryTools {
@@ -69,6 +70,18 @@ export class LibraryTools {
     return source.hasCopy
       ? `Saved with id ${source.id}. It starts: ${page.text!.slice(0, 600)}`
       : `Saved the link only, with id ${source.id}. No transcript was available, so say you have not checked what is inside.`;
+  }
+
+  saveNote({ id, ...input }: NoteInput): string {
+    const existing = id === undefined ? null : this.#require(id);
+    if (existing && existing.kind !== "note")
+      throw new Error("Only notes can be changed. That is a saved page or video.");
+    this.#onStep({ kind: "save", detail: input.title });
+    const note = existing
+      ? this.#store.updateNote(existing, input)
+      : this.#store.saveSource(this.#spaceId, { ...input, url: null, kind: "note", image: null });
+    this.shown.set(note.id, note);
+    return `Saved with id ${note.id}.`;
   }
 
   show(ids: string[]): string {

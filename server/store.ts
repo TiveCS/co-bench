@@ -109,6 +109,22 @@ export class Store {
         COMMIT;
       `);
     }
+    // Notes have no link. SQLite can only drop NOT NULL by building the table again.
+    if (version < 2) {
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE newSources (
+          id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), url TEXT, title TEXT NOT NULL,
+          kind TEXT NOT NULL, reason TEXT NOT NULL, labels TEXT NOT NULL, hasCopy INTEGER NOT NULL, imageType TEXT,
+          savedAt TEXT NOT NULL, body TEXT NOT NULL, UNIQUE (spaceId, url));
+        INSERT INTO newSources SELECT id, spaceId, url, title, kind, reason, labels, hasCopy, imageType, savedAt, body
+          FROM sources ORDER BY rowid;
+        DROP TABLE sources;
+        ALTER TABLE newSources RENAME TO sources;
+        PRAGMA user_version = 2;
+        COMMIT;
+      `);
+    }
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
   }
@@ -206,13 +222,16 @@ export class Store {
 
   /** Saving a page twice keeps the first copy. */
   saveSource(spaceId: string, input: NewSource): Source {
-    const existing = this.sourceByUrl(spaceId, input.url);
+    const existing = input.url === null ? null : this.sourceByUrl(spaceId, input.url);
     if (existing) return existing;
     const id = randomUUID();
-    const url = canonicalUrl(input.url);
+    const url = input.url === null ? null : canonicalUrl(input.url);
     mkdirSync(join(this.#dir, "sources", spaceId), { recursive: true });
     if (input.text !== null)
-      writeFileSync(this.#path(spaceId, id, "md"), `# ${input.title}\n\n${url}\n\n${input.text}\n`);
+      writeFileSync(
+        this.#path(spaceId, id, "md"),
+        [`# ${input.title}`, url, input.text].filter(Boolean).join("\n\n") + "\n",
+      );
     if (input.image) writeFileSync(this.#path(spaceId, id, "image"), input.image.bytes);
     this.#db
       .query(`INSERT INTO sources (${SOURCE}, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -230,6 +249,17 @@ export class Store {
         input.text ?? "",
       );
     return this.source(spaceId, id)!;
+  }
+
+  updateNote(
+    note: Source,
+    input: Pick<NewSource, "title" | "reason" | "labels"> & { text: string },
+  ) {
+    writeFileSync(this.#path(note.spaceId, note.id, "md"), `# ${input.title}\n\n${input.text}\n`);
+    this.#db
+      .query("UPDATE sources SET title = ?, reason = ?, labels = ?, body = ? WHERE id = ?")
+      .run(input.title, input.reason, JSON.stringify(input.labels), input.text, note.id);
+    return this.source(note.spaceId, note.id)!;
   }
 
   text(source: Source): string | null {

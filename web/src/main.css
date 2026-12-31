@@ -15,3 +15,22 @@ body {
   font-size: 16px;
   line-height: 1.5;
 }
+
+/* stealth.pm's code colors are gray only. These use its own status colors, so keywords and text stand apart. */
+.sh-keyword {
+  color: var(--info);
+}
+.sh-string {
+  color: var(--success);
+}
+.sh-class,
+.sh-entity {
+  color: var(--warning);
+}
+.sh-sign {
+  color: var(--fg-2);
+}
+.sh-comment {
+  color: var(--fg-3);
+  font-style: italic;
+}

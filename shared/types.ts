@@ -3,9 +3,10 @@ export type Space = { id: string; name: string };
 export type Source = {
   id: string;
   spaceId: string;
-  url: string;
+  /** Null for a note, which the agent wrote itself. */
+  url: string | null;
   title: string;
-  kind: "page" | "video";
+  kind: "page" | "video" | "note";
   /** Why the agent kept it, in one line. */
   reason: string;
   labels: string[];

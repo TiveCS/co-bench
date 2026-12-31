@@ -1,4 +1,5 @@
 import { ArticleIcon } from "@phosphor-icons/react/dist/csr/Article";
+import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { useEffect, useState } from "react";
 import type { SearchHit, Source } from "../../shared/types.ts";
@@ -20,13 +21,18 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 import { api } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
 
+const KINDS = {
+  page: { Icon: ArticleIcon, name: "Web page", open: "Open page", read: "Read saved copy" },
+  video: { Icon: PlayCircleIcon, name: "Video", open: "Watch", read: "Read transcript" },
+  note: { Icon: NotePencilIcon, name: "Note", open: "", read: "Open note" },
+};
+
 function Subtitle({ source }: { source: Source }) {
-  const [Icon, kind] =
-    source.kind === "video" ? [PlayCircleIcon, "Video"] : [ArticleIcon, "Web page"];
+  const { Icon, name } = KINDS[source.kind];
   return (
     <>
       <Icon size={16} className="me-1.5 inline-block align-[-3px]" aria-hidden />
-      {[kind, ...source.labels].join(" · ")}
+      {[name, ...source.labels].join(" · ")}
     </>
   );
 }
@@ -76,21 +82,23 @@ export function SourceCard({
               </Callout>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button
-                variant="primary"
-                onClick={() => window.open(source.url, "_blank", "noopener")}
-              >
-                {source.kind === "video" ? "Watch" : "Open page"}
-              </Button>
+              {source.url && (
+                <Button
+                  variant="primary"
+                  onClick={() => window.open(source.url!, "_blank", "noopener")}
+                >
+                  {KINDS[source.kind].open}
+                </Button>
+              )}
               {source.hasCopy && (
                 <Button
-                  variant="secondary"
+                  variant={source.url ? "secondary" : "primary"}
                   onClick={() => {
                     setOpen(false);
                     onRead(source);
                   }}
                 >
-                  {source.kind === "video" ? "Read transcript" : "Read saved copy"}
+                  {KINDS[source.kind].read}
                 </Button>
               )}
             </div>

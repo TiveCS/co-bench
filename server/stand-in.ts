@@ -47,6 +47,17 @@ export const standInReader: Reader = async (url) => {
   return { kind: page.kind, text: page.text, image: page.image };
 };
 
+const DOCKERFILE = `# Build the app, then keep only what it needs to run.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY . .
+RUN dotnet publish -c Release -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /app
+COPY --from=build /app .
+ENTRYPOINT ["dotnet", "CloudApi.dll"]`;
+
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 export const standIn = (pause = 700): Agent => ({
@@ -89,6 +100,19 @@ export const standIn = (pause = 700): Agent => ({
       }
       return answer;
     };
+    if (/dockerfile/i.test(question)) {
+      await step();
+      const code = `\`\`\`dockerfile\n${DOCKERFILE}\n\`\`\``;
+      tools.saveNote({
+        title: "Dockerfile for a .NET API",
+        reason: "Copy it when you start a new API.",
+        labels: ["Docker"],
+        text: code,
+      });
+      return write(
+        `Put this in a file named \`Dockerfile\`:\n\n${code}\n\nThen run:\n\n\`\`\`bash\ndocker build -t cloud-api . # the dot matters\n\`\`\``,
+      );
+    }
     if (/^i am /i.test(question)) {
       await step();
       profile.remember({ topic: "Work", text: question, everywhere: true });

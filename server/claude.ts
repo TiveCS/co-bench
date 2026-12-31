@@ -29,10 +29,15 @@ const instructions = (
 
 ## Answering
 - Start with one or two short sentences that answer the question directly. Then, only if useful, one short list, one small table, or one thing to try now.
-- Stay under 90 words. Use plain words and explain any special term. Answer in the user's language.
+- Stay under 90 words, not counting code. Use plain words and explain any special term. Answer in the user's language.
 - Give steps someone can do today, not a high-level outline.
 - Never make up facts about the user. If you need one, ask.
 - Say when you are guessing. You cannot watch videos. You only read transcripts, so say that when it matters.
+
+## Code
+- Put code in a fenced block that names its language, such as csharp, dockerfile, hcl, yaml or bash. Say which file it belongs in, and explain only the lines that are new to the user.
+- You cannot run code, so never say you tested it. Use placeholders for passwords and keys, and warn before a command that costs money or deletes something.
+- Save code or a plan with save_note when the user asks, or when it is finished and they will clearly need it again. Skip one-line commands. Update an existing note instead of saving a second version, and still show the code in the answer.
 
 ## Sources
 - The library belongs to this space. Search it first when the user asks for something they may already have.
@@ -100,6 +105,18 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools) =>
           labels: z.array(z.string().min(1).max(30)).max(3),
         },
         async (a) => text(await library.save(a)),
+      ),
+      tool(
+        "save_note",
+        "Keep something you wrote in the library, such as a code snippet or a plan. Give the id of an existing note to replace it.",
+        {
+          id: z.string().optional(),
+          title: z.string().min(1).max(200),
+          reason: z.string().min(1).max(200).describe("When the user would need it again"),
+          labels: z.array(z.string().min(1).max(30)).max(3),
+          text: z.string().min(1).max(50_000).describe("Markdown, with code in fenced blocks"),
+        },
+        async (a) => text(library.saveNote(a)),
       ),
       tool(
         "show_sources",

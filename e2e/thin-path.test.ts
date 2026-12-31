@@ -283,6 +283,39 @@ test.concurrent.each([
   60_000,
 );
 
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "code is colored, and a snippet lands in the library (%i wide)",
+  async (width, height) => {
+    const server = start(`code-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Cloud");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "Give me a Dockerfile");
+    await tab.getByRole("button", { name: "Library, 1" }).waitFor();
+    const colorOf = (text: string) =>
+      tab
+        .locator("pre span", { hasText: text })
+        .first()
+        .evaluate((el) => getComputedStyle(el).color);
+    expect(await colorOf("FROM")).not.toBe(await colorOf("# Build the app"));
+    await shot("14-code");
+    await tab.getByRole("button", { name: "Library, 1" }).click();
+    await tab.getByLabel("Search the library").first().fill("ENTRYPOINT");
+    const library = tab.getByRole("dialog");
+    await library.getByRole("button", { name: /Dockerfile for a .NET API/ }).click();
+    await tab.getByRole("button", { name: "Open note" }).click();
+    await tab.getByRole("dialog").locator("pre", { hasText: "ENTRYPOINT" }).waitFor();
+    await shot("15-note");
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
 test.concurrent("another website cannot reach the program", async () => {
   const server = start("guard");
   const spaces = new URL("/api/spaces", server.url);

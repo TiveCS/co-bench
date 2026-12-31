@@ -13,18 +13,23 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true }));
 
-test("a library from before usage was recorded opens and keeps its answers", () => {
+test("a library from before usage was recorded opens and keeps its answers and sources", () => {
   const old = new Database(join(dir, "library.db"), { create: true });
   old.exec(`
     CREATE TABLE spaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, createdAt TEXT NOT NULL, sessionId TEXT);
     CREATE TABLE turns (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL, question TEXT NOT NULL, status TEXT NOT NULL,
       steps TEXT NOT NULL DEFAULT '[]', answer TEXT NOT NULL DEFAULT '', sourceIds TEXT NOT NULL DEFAULT '[]', error TEXT);
+    CREATE TABLE sources (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,
+      reason TEXT NOT NULL, labels TEXT NOT NULL, hasCopy INTEGER NOT NULL, imageType TEXT, savedAt TEXT NOT NULL, body TEXT NOT NULL,
+      UNIQUE (spaceId, url));
+    INSERT INTO sources VALUES ('x', 's', 'https://example.com', 'Hands', 'page', 'Good', '[]', 1, NULL, '2026', 'Palm');
     INSERT INTO turns (id, spaceId, question, status, answer) VALUES ('t', 's', 'Hands?', 'done', 'Boxes.');
   `);
   old.close();
   for (const _ of ["first start", "second start"]) {
     const store = new Store(dir);
     expect(store.turns("s")).toMatchObject([{ answer: "Boxes.", usage: null, startedAt: null }]);
+    expect(store.search("s", "palm").map((h) => h.source.title)).toEqual(["Hands"]);
     store.close();
   }
 });
