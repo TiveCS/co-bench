@@ -3,6 +3,7 @@ import type {
   StorageStatus,
   Account,
   GeminiStatus,
+  Tokens,
   AnswerUsage,
   ModelTotal,
   PlanLimit,
@@ -87,6 +88,13 @@ export function LimitsNow({ limits }: { limits: PlanLimit[] }) {
 /** The meter has one warning color, so close to the limit that color becomes red. */
 const RED = { "--warning": "var(--danger)" } as React.CSSProperties;
 
+/** Every step reads the conversation again, so one total would make a short answer look huge. */
+export const tokenText = ({ read, cached, written }: Tokens) =>
+  [
+    `${count.format(read - cached + written)} new tokens`,
+    ...(cached ? [`${count.format(cached)} reread`] : []),
+  ].join(", ");
+
 export function AnswerFacts({ turn }: { turn: Turn }) {
   if (!turn.usage) return null;
   const { tokens } = turn.usage;
@@ -98,7 +106,7 @@ export function AnswerFacts({ turn }: { turn: Turn }) {
     !!opened && `Opened ${opened} ${opened === 1 ? "page" : "pages"}`,
     !!kept && `Saved ${kept} new`,
     modelAndEffort(turn.usage),
-    tokens && `${count.format(tokens.read + tokens.written)} tokens`,
+    tokens && tokenText(tokens),
     duration(turn),
   ];
   return (
@@ -177,11 +185,21 @@ export function UsagePanel({
               {Array.isArray(totals) && !!totals.length && (
                 <KeyValueList className="text-[14px]" labelWidth={190}>
                   {totals.map((t) => (
-                    <KeyValue key={`${t.model} ${t.effort}`} label={modelAndEffort(t)}>
-                      {`${t.answers} ${t.answers === 1 ? "answer" : "answers"}, ${count.format(t.tokens.read + t.tokens.written)} tokens`}
+                    <KeyValue
+                      key={`${t.model} ${t.effort}`}
+                      label={modelAndEffort(t)}
+                      truncate="none"
+                    >
+                      {`${t.answers} ${t.answers === 1 ? "answer" : "answers"}, ${tokenText(t.tokens)}`}
                     </KeyValue>
                   ))}
                 </KeyValueList>
+              )}
+              {Array.isArray(totals) && !!totals.length && (
+                <p className="text-[14px] leading-5 text-fg-2">
+                  Reread is the conversation so far. Claude reads it again at each step of an
+                  answer, so it grows the longer you talk in one space.
+                </p>
               )}
             </Section>
             {storage && (

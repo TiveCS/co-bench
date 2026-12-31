@@ -113,13 +113,15 @@ test.concurrent.each([
       ).length;
     });
     expect(font).toBeGreaterThan(0);
-    await tab.getByText(/Sonnet 5\.6, medium effort · 49\.6K tokens · \d+ s/).waitFor();
+    await tab
+      .getByText(/Sonnet 5\.6, medium effort · 18\.6K new tokens, 31K reread · \d+ s/)
+      .waitFor();
     await shot("3-found");
 
     await tab.getByRole("button", { name: "Usage, 5 hours 42%, Week 83%" }).click();
     const usage = tab.getByRole("dialog");
     await usage.getByRole("meter", { name: "5 hours" }).waitFor();
-    await usage.getByText("1 answer, 49.6K tokens").waitFor();
+    await usage.getByText("1 answer, 18.6K new tokens, 31K reread").waitFor();
     await usage.getByText("sample@example.com").waitFor();
     await shot("3-usage");
     await tab.keyboard.press("Escape");
@@ -1981,7 +1983,7 @@ test.concurrent.each([
 ])(
   "research goes to workers while the user keeps talking (%i wide)",
   async (width, height) => {
-    const server = start(`workers-${width}`, 400);
+    const server = start(`workers-${width}`, 700);
     const { tab, errors, shot } = await open(server.url, width, height);
     await create(tab, "Drawing");
     await ask(tab, "Look into hands and broken faces and feet");

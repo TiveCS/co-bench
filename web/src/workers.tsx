@@ -18,7 +18,7 @@ import { api } from "./api.ts";
 import { EFFORT_NAMES } from "./choice.tsx";
 import { Markdown } from "./markdown.tsx";
 import { STEP } from "./steps.ts";
-import { count, modelAndEffort } from "./usage.tsx";
+import { modelAndEffort, tokenText } from "./usage.tsx";
 
 const modelName = (id: string | null, models: ModelOption[]) =>
   models.find((m) => m.id === id)?.name ??
@@ -102,9 +102,7 @@ function WorkerRow({
         <p>
           {[
             usage ? modelAndEffort(usage) : modelName(worker.model, models),
-            ...(usage?.tokens
-              ? [`${count.format(usage.tokens.read + usage.tokens.written)} tokens`]
-              : []),
+            ...(usage?.tokens ? [tokenText(usage.tokens)] : []),
           ].join(" · ")}
         </p>
       </div>

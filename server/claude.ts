@@ -120,6 +120,7 @@ How to ask well:
 - When only typing or attaching can answer it, such as a name, an error message or a picture, ask for that one thing in the text, without a card. Never ask one thing in the text and another in the card, because a tap answers only the card.
 - When the user answers, use it, and do not ask it again.
 Do not ask when every answer would lead to the same reply, when you already know it, when you can look it up, or for permission to do something harmless. A clear question gets an answer right away.
+When you are asked to summarize this conversation so it can go on shorter, keep what is written down nowhere else: what the user decided and turned down and why, what they tried and how it went, what you saw in their work, what they find hard, what you promised, and the question that is still open. The library, the roadmap and the remembered facts stay available, so do not repeat them.
 Before you remember a fact, change the roadmap or delete something, be sure the user meant it. If not, ask.
 
 ## Advice needs its reason
@@ -626,7 +627,13 @@ const options = (cwd: string, abortController: AbortController, skills?: Skills)
   cwd,
   abortController,
   env: planOnlyEnv(process.env),
-  settings: { forceLoginMethod: "claudeai", disableSkillShellExecution: true },
+  settings: {
+    forceLoginMethod: "claudeai",
+    disableSkillShellExecution: true,
+    // Every step reads the whole conversation again. Without this it grows to about 400,000 tokens first.
+    // This is the lowest that Claude Code takes.
+    autoCompactWindow: 100_000,
+  },
   settingSources: [],
   strictMcpConfig: true,
   tools: [...WEB_TOOLS, "Skill"],
@@ -797,6 +804,8 @@ async function readAnswer(
         throw new AgentError("Claude switched to an API key, so this was stopped.");
       ask.onSession(message.session_id);
       used.report({ model: message.model });
+    } else if (message.type === "system" && message.subtype === "compact_boundary") {
+      ask.onStep({ kind: "shorten", detail: "" });
     } else if (message.type === "stream_event") {
       const { event } = message;
       const before = written;
