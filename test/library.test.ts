@@ -12,6 +12,7 @@ import { READY_SUBJECTS, readyTeaching } from "../server/ready-teaching.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { type NewSource, Store } from "../server/store.ts";
 import { readUpload } from "../server/uploads.ts";
+import { startTurn } from "./start-turn.ts";
 
 let dir: string;
 let store: Store;
@@ -181,7 +182,7 @@ test("the agent borrows from another space instead of downloading again", async 
 });
 
 test("a card is kept once, found by its words, and replaced by a newer one", () => {
-  const turn = store.startTurn(space, "path?", []);
+  const turn = startTurn(store, space, "path?", []);
   const map = (here: string): Card => ({
     kind: "map",
     title: "Path",
@@ -218,7 +219,7 @@ test("a card is kept once, found by its words, and replaced by a newer one", () 
 
 test("the library survives a restart, and an unfinished answer is marked as stopped", () => {
   store.saveSource(space, source({}));
-  store.startTurn(space, "Hello?");
+  startTurn(store, space, "Hello?");
   store.close();
   store = new Store(dir);
   expect(store.sources(space)).toHaveLength(1);
@@ -323,7 +324,7 @@ test("keeps attached files once, with a picture to look at and a document to sea
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
     "base64",
   );
-  const turn = store.startTurn(space, "My goal", [
+  const turn = startTurn(store, space, "My goal", [
     await readUpload(new File([pixel], "goal.png")),
     await readUpload(new File(["Week 1: boxes"], "plan.txt")),
   ]);
@@ -454,13 +455,53 @@ test("labels ignore letter case, and the agent sees and fixes them", () => {
   expect(() => tools.setLabels([{ ids: ["x"], labels: [] }])).toThrow("No source");
 });
 
+test("a renamed picture keeps its file, labels and folder, and is found by its new name", async () => {
+  const steps: string[] = [];
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    (step) => steps.push(step.detail),
+  );
+  const image = { bytes: new Uint8Array([1, 2, 3]), type: "image/webp" };
+  const before = store.saveSource(
+    space,
+    source({
+      url: null,
+      kind: "image",
+      title: "IMG_2031",
+      labels: ["Mine"],
+      folder: "Hands",
+      image,
+    }),
+  );
+  const other = store.createSpace("Anatomy", "learn").id;
+  store.share(other, before, null);
+  tools.rename([{ id: before.id, title: "My work: praying hands" }]);
+  const after = store.source(space, before.id)!;
+  expect(after).toEqual({ ...before, title: "My work: praying hands" });
+  expect((await store.image(after))?.bytes).toEqual(image.bytes);
+  expect(store.search(space, "praying").map((h) => h.source.id)).toEqual([before.id]);
+  expect(store.source(other, before.id)?.title).toBe("My work: praying hands");
+  expect(tools.shown.get(before.id)?.title).toBe("My work: praying hands");
+  expect(steps).toEqual(["My work: praying hands"]);
+  // One wrong id changes nothing at all.
+  expect(() =>
+    tools.rename([
+      { id: before.id, title: "Half" },
+      { id: "x", title: "Done" },
+    ]),
+  ).toThrow("No source");
+  expect(store.source(space, before.id)?.title).toBe("My work: praying hands");
+});
+
 test("a deleted space comes back whole, and another space keeps what it uses", () => {
   const other = store.createSpace("Cloud", "learn").id;
   const kept = store.saveSource(space, source({ title: "Kept" }));
   store.saveSource(space, source({ url: "https://example.com/b", title: "Left" }));
   store.share(other, kept, null);
   store.saveFact(space, { topic: "Goal", text: "Hands", everywhere: false });
-  store.startTurn(space, "Hands?");
+  startTurn(store, space, "Hands?");
   store.deleteSpace(space);
   expect(store.spaces().map((s) => s.name)).toEqual(["Cloud"]);
   expect(store.deletedSpaces()).toEqual([{ id: space, name: "Drawing", purpose: "learn" }]);
@@ -479,7 +520,7 @@ test("a deleted space comes back whole, and another space keeps what it uses", (
 test("after 30 days a deleted space is gone, except for what another space uses", async () => {
   const other = store.createSpace("Cloud", "learn").id;
   const file = await readUpload(new File(["My goal"], "goal.txt"));
-  const turn = store.startTurn(space, "Hands?", [file, file]);
+  const turn = startTurn(store, space, "Hands?", [file, file]);
   const [used, unused] = turn.attachments;
   const attached = store.saveSource(
     space,
@@ -572,12 +613,132 @@ test("a space keeps its purpose through deleting, and the agent can change it", 
   expect(store.space(id)?.purpose).toBe("research");
 });
 
+test("a task that stays open for a week is asked about once", () => {
+  const home = mkdtempSync(join(tmpdir(), "co-bench-stuck-"));
+  const own = new Store(home);
+  const { id } = own.createSpace("Drawing", "learn");
+  const tools = new LibraryTools(
+    own,
+    () => Promise.reject(new Error("no web")),
+    id,
+    () => {},
+  );
+  const db = new Database(join(home, "library.db"));
+  const wait = (days: number) =>
+    db.run("UPDATE roadmaps SET movedAt = ?", [
+      new Date(Date.now() - days * 86_400_000).toISOString(),
+    ]);
+  const task = (title: string, known?: string) => ({ title, how: "H", minutes: 10, id: known });
+  const plan = (...tasks: ReturnType<typeof task>[]) => ({
+    goal: "Draw",
+    stages: [
+      { name: "Lines", result: "R", tasks },
+      { name: "Heads", result: "R", tasks: [task("Circle")] },
+    ],
+  });
+  expect(own.stuck(id)).toBeNull();
+  tools.setRoadmap(plan(task("Line"), task("Box")), { withoutResearch: true });
+  wait(9);
+  // A draft is not a plan the user follows yet.
+  expect(own.stuck(id)).toBeNull();
+  own.settleRoadmap(id, "new");
+  const [line, box] = own.roadmap(id)!.stages[0]!.tasks;
+  wait(6.9);
+  expect(own.stuck(id)).toBeNull();
+  wait(8.5);
+  expect(own.stuck(id)).toMatchObject({ task: { title: "Line" }, days: 8 });
+  // An id that does not exist is no progress. A tick on any task is.
+  own.tickTasks(id, ["nope"], true);
+  expect(own.stuck(id)).not.toBeNull();
+  own.tickTasks(id, [box!.id], true);
+  expect(own.stuck(id)).toBeNull();
+  wait(8);
+  expect(own.stopAsking(id, "nope")).toBe(false);
+  expect(own.stopAsking(id, line!.id)).toBe(true);
+  wait(30);
+  expect(own.stuck(id)).toBeNull();
+  // The agent changing the roadmap does not bring the question back.
+  tools.setRoadmap(plan(task("Short line", line!.id), task("Box", box!.id)));
+  wait(30);
+  expect(own.stuck(id)).toBeNull();
+  own.tickTasks(id, [line!.id], true);
+  wait(7);
+  expect(own.stuck(id)).toMatchObject({ task: { title: "Circle" }, days: 7 });
+  own.tickTasks(id, [own.stuck(id)!.task.id], true);
+  wait(30);
+  expect(own.stuck(id)).toBeNull();
+  db.close();
+  own.close();
+  rmSync(home, { recursive: true, force: true });
+});
+
+test("a review stays on its task, says both sides, and leaves the tick to the user", async () => {
+  const work: { kind: "image"; name: string; bytes: Uint8Array; width: number; height: number } = {
+    kind: "image",
+    name: "boxes.webp",
+    bytes: new Uint8Array([1, 2, 3]),
+    width: 1,
+    height: 1,
+  };
+  const turn = startTurn(store, space, "Review my work: Box", [work]);
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+    (card) => store.addCard(turn, card),
+  );
+  const task = (title: string, id?: string) => ({ title, how: "H", minutes: 10, id });
+  const plan = (...tasks: ReturnType<typeof task>[]) => ({
+    goal: "Draw",
+    stages: [
+      { name: "Lines", result: "R", tasks },
+      { name: "Heads", result: "R", tasks: [task("Circle")] },
+    ],
+  });
+  tools.setRoadmap(plan(task("Box")), { withoutResearch: true });
+  store.settleRoadmap(space, "new");
+  const { id } = tasksOf(store.roadmap(space)!)[0]!;
+  const point = { what: "The far edges spread apart.", where: "Top left box" };
+  const base = { taskId: id, title: "Box", next: "Draw 5 boxes." };
+  expect((await tools.lastWork(id)).text).toContain("not reviewed before");
+
+  // One side alone is only allowed at the ends.
+  const partly = { ...base, result: "partly there" } as const;
+  expect(() => tools.review({ ...partly, good: [point], missing: [] })).toThrow("missing");
+  expect(() => tools.review({ ...partly, good: [], missing: [point] })).toThrow("good");
+  expect(() =>
+    tools.review({ ...base, result: "good enough", good: [], missing: [point] }),
+  ).toThrow("not yet");
+  expect(() =>
+    tools.review({ ...base, taskId: "nope", result: "not yet", good: [], missing: [point] }),
+  ).toThrow("read_roadmap");
+  expect(store.turns(space)[0]!.cards.filter((c) => c.kind === "review")).toEqual([]);
+
+  tools.review({ ...base, result: "not yet", good: [], missing: [point] });
+  expect(tools.roadmapNow()).toContain(`[to do] Box, id ${id}, last review: not yet`);
+  const last = await tools.lastWork(id);
+  expect(last.text).toContain("The far edges spread apart.");
+  expect(last.pictures).toEqual([work.bytes]);
+
+  tools.review({ ...base, result: "good enough", good: [point], missing: [] });
+  expect(tasksOf(store.roadmap(space)!)[0]!.done).toBe(false);
+  tools.setRoadmap(plan(task("Bigger box", id)));
+  expect(store.lastReview(space, id)?.review.result).toBe("good enough");
+  // Work outside the roadmap can be reviewed too, and a review is not kept as a card.
+  tools.review({ title: "A poem", next: "N", result: "not yet", good: [], missing: [point] });
+  const at = store.turns(space)[0]!.cards.length - 1;
+  expect(() =>
+    tools.saveCard({ id: `${turn.id}:${at}`, reason: "R", labels: [], folder: null }),
+  ).toThrow("can be kept");
+});
+
 test("a space made before purposes existed is for learning", () => {
   const old = mkdtempSync(join(tmpdir(), "co-bench-old-"));
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();

@@ -12,6 +12,10 @@ export type ChecklistTask = {
   id: string;
   title: string;
   description?: React.ReactNode;
+  /** Longer content under the description. */
+  details?: React.ReactNode;
+  /** Shown beside the title in place of the minutes. */
+  tag?: React.ReactNode;
   /** What does the task, shown in the open row. */
   action?: React.ReactNode;
   /** Rough minutes to finish, summed into “about N min left”. */
@@ -155,7 +159,8 @@ function TaskRow({ task, done, setTask }: { task: ChecklistTask; done: boolean; 
             {task.optional && (
               <span className="shrink-0 rounded-full border border-line-2 px-1.5 py-px text-[10.5px] leading-[14px] text-fg-3">Optional</span>
             )}
-            {task.minutes != null && !done && (
+            {!done && task.tag}
+            {task.minutes != null && !done && !task.tag && (
               <span className="tabular shrink-0 text-[11.5px] text-fg-4 max-[360px]:hidden">{task.minutes} min</span>
             )}
             <ChevronDown
@@ -172,6 +177,7 @@ function TaskRow({ task, done, setTask }: { task: ChecklistTask; done: boolean; 
         >
           <div className="pb-3.5 pl-12 pr-4">
             {task.description && <p className="text-[15px] leading-[1.5] text-fg-2 text-pretty">{task.description}</p>}
+            {task.details}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {!done && task.action}
               <button

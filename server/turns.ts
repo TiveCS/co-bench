@@ -1,22 +1,24 @@
-import type { Space, Step, Turn, TurnStatus } from "../shared/types.ts";
+import type { Space, SpaceEvent, Step, Turn, TurnStatus } from "../shared/types.ts";
 import { type Agent, AgentError, type Ask } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
 import type { Reader } from "./reader.ts";
 import type { Skills } from "./skills.ts";
-import type { Store } from "./store.ts";
+import type { NewPrompt, Store } from "./store.ts";
 import type { Upload } from "./uploads.ts";
 
 type Running = { turn: Turn; abort: AbortController };
 /** Words arrive faster than anyone can see, so the page hears about them in small batches. */
 const TEXT_PAUSE = 50;
 
-export type Question = Pick<Ask, "question" | "choice" | "skill"> & { attachments: Upload[] };
-type Listener = (turn: Turn) => void;
+type Listener = (event: SpaceEvent) => void;
+/** The page says again that it is editing well before this ends, so a closed page never blocks the queue. */
+const HOLD = 90_000;
 
-/** Runs one question at a time per space. A turn belongs to the server, so closing the page does not end it. */
+/** Runs one question at a time per space, and the waiting ones after it. A turn belongs to the server, so closing the page does not end it. */
 export class Turns {
   #running = new Map<string, Running>();
+  #held = new Map<string, { id: string; end: Timer }>();
   #listeners = new Map<string, Set<Listener>>();
   #store: Store;
   #agent: Agent;
@@ -30,25 +32,71 @@ export class Turns {
     this.#skills = skills;
   }
 
-  /** Returns null when the space is still answering. */
-  start(space: Space, { question, attachments, choice, skill }: Question): Turn | null {
-    if (this.#running.has(space.id)) return null;
-    const history = this.#store.turns(space.id);
-    const running = {
-      turn: this.#store.startTurn(space.id, question, attachments),
-      abort: new AbortController(),
-    };
-    this.#running.set(space.id, running);
-    void this.#run(space, running, {
-      history,
-      attachments: attachments.map((file, i) => ({
-        ...file,
-        id: running.turn.attachments[i]!.id,
-      })),
-      choice,
-      skill,
-    });
-    return running.turn;
+  /** Starts at once, or waits in line while the space is answering. Returns the turn when it started. */
+  ask(space: Space, asked: NewPrompt): Turn | null {
+    const { waiting, paused } = this.#store.queue(space.id);
+    const busy = this.#running.has(space.id);
+    // An old pause must not hold back a new queue. And whoever answers the agent wants to go on.
+    if (!waiting.length || (paused === "asked" && !busy)) this.#store.pauseQueue(space.id, null);
+    const id = this.#store.addWaiting(space.id, asked);
+    if (!busy) return this.#start(space.id, id);
+    this.#publishQueue(space.id);
+    return null;
+  }
+
+  /** Returns false when the prompt already started, so it can no longer change. */
+  edit(spaceId: string, id: string, question: string, keep: string[], more: Upload[]): boolean {
+    if (!this.#store.isWaiting(spaceId, id)) return false;
+    this.#store.editWaiting(spaceId, id, question, keep, more);
+    this.hold(spaceId, id, false);
+    return true;
+  }
+
+  cancel(spaceId: string, id: string, canceled: boolean): boolean {
+    if (!this.#store.cancelWaiting(spaceId, id, canceled)) return false;
+    this.hold(spaceId, id, false);
+    return true;
+  }
+
+  /** While the user edits a prompt it does not start, and neither do the ones behind it. */
+  hold(spaceId: string, id: string, on: boolean) {
+    const held = this.#held.get(spaceId);
+    // Another tab may be editing another prompt.
+    if (on || held?.id === id) {
+      clearTimeout(held?.end);
+      this.#held.delete(spaceId);
+    }
+    if (on)
+      this.#held.set(spaceId, { id, end: setTimeout(() => this.hold(spaceId, id, false), HOLD) });
+    this.#publishQueue(spaceId);
+    this.#next(spaceId);
+  }
+
+  goOn(spaceId: string) {
+    this.#store.pauseQueue(spaceId, null);
+    this.#publishQueue(spaceId);
+    this.#next(spaceId);
+  }
+
+  #next(spaceId: string) {
+    const { waiting, paused } = this.#store.queue(spaceId);
+    const first = waiting[0];
+    if (!first || paused || this.#running.has(spaceId)) return;
+    if (this.#held.get(spaceId)?.id === first.id) return;
+    if (!this.#store.spaces().some((s) => s.id === spaceId)) return;
+    this.#start(spaceId, first.id);
+  }
+
+  #start(spaceId: string, id: string): Turn {
+    const history = this.#store.turns(spaceId);
+    const { turn, skill, choice } = this.#store.startWaiting(spaceId, id);
+    const running = { turn, abort: new AbortController() };
+    this.#running.set(spaceId, running);
+    this.#publish(turn);
+    this.#publishQueue(spaceId);
+    // Its purpose may have changed while the prompt waited.
+    void this.#run(this.#store.space(spaceId)!, running, { history, choice, skill });
+    return turn;
   }
 
   stop(spaceId: string) {
@@ -60,14 +108,15 @@ export class Turns {
     const listeners = this.#listeners.get(spaceId) ?? new Set();
     this.#listeners.set(spaceId, listeners.add(listener));
     const running = this.#running.get(spaceId);
-    if (running) listener(running.turn);
+    if (running) listener({ turn: running.turn });
+    listener({ queue: this.#store.queue(spaceId) });
     return () => listeners.delete(listener);
   }
 
   async #run(
     space: Space,
     { turn, abort }: Running,
-    asked: Pick<Ask, "history" | "attachments" | "choice" | "skill">,
+    asked: Pick<Ask, "history" | "choice" | "skill">,
   ) {
     const onStep = (step: Step) => {
       turn.steps.push(step);
@@ -89,9 +138,14 @@ export class Turns {
     };
     let status: Exclude<TurnStatus, "running">;
     try {
+      if (asked.skill && !this.#skills.enabled().includes(asked.skill))
+        throw new AgentError(`The skill "${asked.skill}" was turned off. Turn it on to use it.`);
+      const attachments = await this.#store.uploads(turn);
+      abort.signal.throwIfAborted();
       turn.answer = await this.#agent.ask({
         space,
         question: turn.question,
+        attachments,
         ...asked,
         skills: this.#skills,
         sessionId: this.#store.sessionId(space.id),
@@ -124,10 +178,26 @@ export class Turns {
     });
     this.#store.finishTurn(finished);
     this.#running.delete(space.id);
+    if (status !== "done") this.#store.pauseQueue(space.id, status);
+    else if (
+      !this.#store.queue(space.id).paused &&
+      turn.cards.some((card) => card.kind === "questions")
+    )
+      this.#store.pauseQueue(space.id, "asked");
     this.#publish(turn);
+    this.#publishQueue(space.id);
+    this.#next(space.id);
   }
 
   #publish(turn: Turn) {
-    for (const listener of this.#listeners.get(turn.spaceId) ?? []) listener(turn);
+    this.#tell(turn.spaceId, { turn });
+  }
+
+  #publishQueue(spaceId: string) {
+    this.#tell(spaceId, { queue: this.#store.queue(spaceId) });
+  }
+
+  #tell(spaceId: string, event: SpaceEvent) {
+    for (const listener of this.#listeners.get(spaceId) ?? []) listener(event);
   }
 }

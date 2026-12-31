@@ -8,7 +8,10 @@ import type {
   Fact,
   Find,
   AnswerUsage,
+  Choice,
   ModelTotal,
+  Pause,
+  Queue,
   SearchHit,
   Source,
   Space,
@@ -16,15 +19,23 @@ import type {
   Step,
   Turn,
   TurnStatus,
+  Waiting,
 } from "../shared/types.ts";
-import { type Roadmap, type Task, tasksOf } from "../shared/roadmap.ts";
+import {
+  currentStage,
+  type Roadmap,
+  STUCK_DAYS,
+  type Stuck,
+  type Task,
+  tasksOf,
+} from "../shared/roadmap.ts";
 import type { Teaching } from "../shared/teaching.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
-import { asText, type Card, type KeptCard } from "../shared/cards.ts";
+import { asText, type Card, type CardOf, type KeptCard } from "../shared/cards.ts";
 import type { Bucket } from "./bucket.ts";
 import { Files } from "./files.ts";
-import type { Upload } from "./uploads.ts";
+import { readUpload, type Upload } from "./uploads.ts";
 import type { NewPicture } from "./reader.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
@@ -37,6 +48,8 @@ export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labe
   image: Image | null;
   pictures?: NewPicture[];
 };
+
+export type NewPrompt = Pick<Waiting, "question" | "skill" | "choice"> & { attachments: Upload[] };
 
 type About = Pick<Source, "reason" | "labels" | "folder">;
 
@@ -284,6 +297,27 @@ export class Store {
         COMMIT;
       `);
     }
+    // A prompt waits as a turn that has not started. Its files are already kept like those of any turn.
+    if (version < 16) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE turns ADD COLUMN skill TEXT;
+        ALTER TABLE turns ADD COLUMN choice TEXT;
+        ALTER TABLE spaces ADD COLUMN queuePause TEXT;
+        PRAGMA user_version = 16;
+        COMMIT;
+      `);
+    }
+    // When a roadmap last moved. For older ones nobody knows, so they count from this update.
+    if (version < 17) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE roadmaps ADD COLUMN movedAt TEXT;
+        UPDATE roadmaps SET movedAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
+        PRAGMA user_version = 17;
+        COMMIT;
+      `);
+    }
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -294,6 +328,17 @@ export class Store {
       .run(daysAgo(KEEP_FINDS_DAYS));
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
+    this.#db.exec(
+      "UPDATE spaces SET queuePause = 'restarted' WHERE id IN (SELECT spaceId FROM turns WHERE status = 'waiting')",
+    );
+    // Canceled prompts were only kept for Undo.
+    const canceled = this.#db
+      .query("SELECT id, spaceId FROM turns WHERE status = 'canceled'")
+      .all();
+    for (const { id: turnId, spaceId } of canceled as { id: string; spaceId: string }[]) {
+      this.#dropAttachments(turnId, spaceId);
+      this.#db.query("DELETE FROM turns WHERE id = ?").run(turnId);
+    }
   }
 
   addSignIn(key: string, until: Date) {
@@ -418,8 +463,10 @@ export class Store {
       deleted: this.deleted(space.id),
       inbox: this.inbox(space.id),
       roadmap: this.roadmap(space.id),
+      stuck: this.stuck(space.id),
       teaching: this.teaching(space.id),
       turns: this.turns(space.id),
+      queue: this.queue(space.id),
       facts: this.facts(space.id),
     };
   }
@@ -522,10 +569,32 @@ export class Store {
     return true;
   }
 
+  /** Every change counts as movement, so the days until Co-Bench asks start again. */
   saveRoadmap(spaceId: string, roadmap: Roadmap) {
     this.#db
-      .query("INSERT OR REPLACE INTO roadmaps (spaceId, roadmap) VALUES (?, ?)")
-      .run(spaceId, JSON.stringify(roadmap));
+      .query("INSERT OR REPLACE INTO roadmaps (spaceId, roadmap, movedAt) VALUES (?, ?, ?)")
+      .run(spaceId, JSON.stringify(roadmap), new Date().toISOString());
+  }
+
+  stuck(spaceId: string): Stuck | null {
+    const roadmap = this.roadmap(spaceId);
+    const task = roadmap && !roadmap.draft && currentStage(roadmap)?.tasks.find((t) => !t.done);
+    if (!task || task.asked) return null;
+    const { movedAt } = this.#db
+      .query("SELECT movedAt FROM roadmaps WHERE spaceId = ?")
+      .get(spaceId) as { movedAt: string };
+    const days = Math.floor((Date.now() - Date.parse(movedAt)) / 86_400_000);
+    return days >= STUCK_DAYS ? { task, days } : null;
+  }
+
+  /** The user answered or closed the question about this task. */
+  stopAsking(spaceId: string, id: string): boolean {
+    const roadmap = this.roadmap(spaceId);
+    const task = roadmap && tasksOf(roadmap).find((t) => t.id === id);
+    if (!task) return false;
+    task.asked = true;
+    this.saveRoadmap(spaceId, roadmap);
+    return true;
   }
 
   /** Returns the tasks it found. */
@@ -533,9 +602,18 @@ export class Store {
     const roadmap = this.roadmap(spaceId);
     if (!roadmap) return [];
     const found = tasksOf(roadmap).filter((t) => ids.includes(t.id));
+    if (!found.length) return [];
     for (const task of found) task.done = done;
     this.saveRoadmap(spaceId, roadmap);
     return found;
+  }
+
+  /** The newest review of a task, and the message that held the work. */
+  lastReview(spaceId: string, taskId: string): { turn: Turn; review: CardOf<"review"> } | null {
+    for (const turn of this.turns(spaceId).toReversed())
+      for (const card of turn.cards.toReversed())
+        if (card.kind === "review" && card.taskId === taskId) return { turn, review: card };
+    return null;
   }
 
   inbox(spaceId: string): Find[] {
@@ -726,6 +804,10 @@ export class Store {
     for (const id of ids) for (const move of [own, shared]) move.run(name, id, spaceId);
   }
 
+  rename(id: string, title: string) {
+    this.#db.query("UPDATE sources SET title = ? WHERE id = ?").run(title, id);
+  }
+
   setLabels(spaceId: string, ids: string[], labels: string[]) {
     const known = JSON.stringify(this.#labelNames(spaceId, labels));
     const change = this.#db.query("UPDATE sources SET labels = ? WHERE id = ?");
@@ -782,7 +864,8 @@ export class Store {
   /** Keeps a card from the conversation, or puts it in place of an older one. Null when there is no such card. */
   keepCard(spaceId: string, cardId: string, about: About, older?: Source): Source | null {
     const card = this.#card(spaceId, cardId);
-    if (!card || card.kind === "questions" || card.kind === "roadmap") return null;
+    if (!card || card.kind === "questions" || card.kind === "roadmap" || card.kind === "review")
+      return null;
     const kept = this.#find(spaceId, "shelves.sourceId IS NOT NULL AND s.cardId = $value", cardId);
     if (kept[0]) return kept[0];
     const input = { ...about, title: card.title, text: asText(card), cardId, card };
@@ -869,7 +952,9 @@ export class Store {
 
   turns(spaceId: string): Turn[] {
     const rows = this.#db
-      .query(`SELECT ${TURN} FROM turns WHERE spaceId = ? ORDER BY rowid`)
+      .query(
+        `SELECT ${TURN} FROM turns WHERE spaceId = ? AND status NOT IN ('waiting', 'canceled') ORDER BY rowid`,
+      )
       .all(spaceId) as TurnRow[];
     return rows.map(({ steps, cards, sourceIds, usage, ...row }) => ({
       ...row,
@@ -917,12 +1002,80 @@ export class Store {
       .run(id, turnId, spaceId, upload.name, upload.bytes.length, width, height);
   }
 
-  startTurn(spaceId: string, question: string, uploads: Upload[] = []): Turn {
+  /** What waits in this space, first in line first. */
+  queue(spaceId: string): Queue {
+    const rows = this.#db
+      .query(
+        "SELECT id, question, skill, choice FROM turns WHERE spaceId = ? AND status = 'waiting' ORDER BY rowid",
+      )
+      .all(spaceId) as (Pick<Waiting, "id" | "question" | "skill"> & { choice: string })[];
+    const { paused } = this.#db
+      .query("SELECT queuePause AS paused FROM spaces WHERE id = ?")
+      .get(spaceId) as { paused: Pause | null };
+    return {
+      waiting: rows.map((row) => ({
+        ...row,
+        choice: JSON.parse(row.choice) as Choice,
+        attachments: this.#attachments(row.id),
+      })),
+      paused,
+    };
+  }
+
+  pauseQueue(spaceId: string, why: Pause | null) {
+    this.#db.query("UPDATE spaces SET queuePause = ? WHERE id = ?").run(why, spaceId);
+  }
+
+  addWaiting(spaceId: string, asked: NewPrompt): string {
+    const id = randomUUID();
+    this.#db
+      .query(
+        "INSERT INTO turns (id, spaceId, question, status, skill, choice) VALUES (?, ?, ?, 'waiting', ?, ?)",
+      )
+      .run(id, spaceId, asked.question, asked.skill, JSON.stringify(asked.choice));
+    for (const upload of asked.attachments) this.#saveAttachment(id, spaceId, upload);
+    return id;
+  }
+
+  isWaiting(spaceId: string, id: string): boolean {
+    return !!this.#db
+      .query("SELECT 1 FROM turns WHERE id = ? AND spaceId = ? AND status = 'waiting'")
+      .get(id, spaceId);
+  }
+
+  /** `keep` names the files that stay. */
+  editWaiting(spaceId: string, id: string, question: string, keep: string[], more: Upload[]) {
+    this.#db.query("UPDATE turns SET question = ? WHERE id = ?").run(question, id);
+    this.#dropAttachments(id, spaceId, keep);
+    for (const upload of more) this.#saveAttachment(id, spaceId, upload);
+  }
+
+  /** Returns false when it is too late, because the prompt already started. */
+  cancelWaiting(spaceId: string, id: string, canceled: boolean): boolean {
+    const [from, to] = canceled ? ["waiting", "canceled"] : ["canceled", "waiting"];
+    return (
+      this.#db
+        .query("UPDATE turns SET status = ? WHERE id = ? AND spaceId = ? AND status = ?")
+        .run(to, id, spaceId, from).changes > 0
+    );
+  }
+
+  /** It moves behind every earlier turn, so the conversation reads in the order it happened. */
+  startWaiting(spaceId: string, id: string): { turn: Turn; skill: string | null; choice: Choice } {
+    const { question, attachments, skill, choice } = this.queue(spaceId).waiting.find(
+      (w) => w.id === id,
+    )!;
+    const startedAt = new Date().toISOString();
+    this.#db
+      .query(
+        "UPDATE turns SET status = 'running', startedAt = ?, rowid = (SELECT MAX(rowid) + 1 FROM turns) WHERE id = ?",
+      )
+      .run(startedAt, id);
     const turn: Turn = {
-      id: randomUUID(),
+      id,
       spaceId,
       question,
-      attachments: [],
+      attachments,
       status: "running",
       steps: [],
       answer: "",
@@ -930,16 +1083,33 @@ export class Store {
       sources: [],
       error: null,
       usage: null,
-      startedAt: new Date().toISOString(),
+      startedAt,
       finishedAt: null,
     };
-    this.#db
-      .query(
-        "INSERT INTO turns (id, spaceId, question, status, startedAt) VALUES (?, ?, ?, 'running', ?)",
-      )
-      .run(turn.id, spaceId, question, turn.startedAt);
-    for (const upload of uploads) this.#saveAttachment(turn.id, spaceId, upload);
-    return { ...turn, attachments: this.#attachments(turn.id) };
+    return { turn, skill, choice };
+  }
+
+  /** The files of a turn, in the form the agent gets them. */
+  uploads(turn: Turn): Promise<(Upload & { id: string })[]> {
+    return Promise.all(
+      turn.attachments.map(async ({ id, name, image }) => {
+        const bytes = await this.files.read(attachmentKey(turn.spaceId, id));
+        if (!bytes) throw new Error(`The file "${name}" is no longer there.`);
+        // Pictures were already made ready when they came in.
+        const upload: Upload = image
+          ? { name, bytes, kind: "image", ...image }
+          : await readUpload(new File([bytes as BlobPart], name));
+        return { ...upload, id };
+      }),
+    );
+  }
+
+  #dropAttachments(turnId: string, spaceId: string, keep: string[] = []) {
+    for (const { id } of this.#attachments(turnId)) {
+      if (keep.includes(id)) continue;
+      this.#db.query("DELETE FROM attachments WHERE id = ?").run(id);
+      this.files.remove(attachmentKey(spaceId, id));
+    }
   }
 
   finishTurn(turn: Turn & { status: Exclude<TurnStatus, "running"> }) {

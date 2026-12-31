@@ -1,5 +1,5 @@
 import type { Card } from "./cards.ts";
-import type { Roadmap } from "./roadmap.ts";
+import type { Roadmap, Stuck } from "./roadmap.ts";
 import type { Teaching } from "./teaching.ts";
 import type { SpacePurpose } from "./space-purpose.ts";
 
@@ -98,6 +98,23 @@ export type Turn = {
   finishedAt: string | null;
 };
 
+/** A prompt that is sent once the answers before it are finished. It becomes the turn with the same id. */
+export type Waiting = {
+  id: string;
+  question: string;
+  attachments: Attachment[];
+  skill: string | null;
+  choice: Choice;
+};
+
+/** Why the next prompt does not start by itself. */
+export type Pause = "stopped" | "failed" | "asked" | "restarted";
+export type Queue = { waiting: Waiting[]; paused: Pause | null };
+export const MAX_WAITING = 20;
+
+/** What the page hears while it is open. */
+export type SpaceEvent = { turn: Turn } | { queue: Queue };
+
 export const MAX_FACT = 200;
 
 /** One thing known about the user. A topic holds one fact, so newer news replaces the older. */
@@ -123,8 +140,11 @@ export type SpaceView = {
   /** Extra finds that wait for the user, newest first. */
   inbox: Find[];
   roadmap: Roadmap | null;
+  /** Set when it is time to ask whether the user is stuck. */
+  stuck: Stuck | null;
   teaching: Teaching | null;
   turns: Turn[];
+  queue: Queue;
   facts: Fact[];
 };
 

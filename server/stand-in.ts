@@ -412,7 +412,11 @@ export const standIn = (pause = 700): Agent => ({
       }
       return answer;
     };
-    if (/^(I'm stuck|Help me with|Tell me more|How much time)/.test(question)) {
+    if (
+      /^(I'm stuck|This task is|I had no time|Help me with|Tell me more|How much time)/.test(
+        question,
+      )
+    ) {
       await step();
       return write(`You said: ${question.replaceAll("\n", " / ")}`);
     }
@@ -492,6 +496,32 @@ export const standIn = (pause = 700): Agent => ({
       const { stages } = JSON.parse(tools.roadmap()) as Roadmap;
       tools.tickTasks([stages[0]!.tasks[0]!.id], true);
       return write("Nice. Boxes are next.");
+    }
+    if (question.startsWith("Review my work")) {
+      await step();
+      const roadmap = JSON.parse(tools.roadmap()) as Roadmap | null;
+      const task = roadmap?.stages.flatMap((s) => s.tasks).find((t) => question.includes(t.title));
+      if (!attachments.length)
+        return write("Send me a photo of it. I can't judge what I don't see.");
+      const before = task && (await tools.lastWork(task.id));
+      const again = !!before?.pictures.length;
+      const far = {
+        what: "The far edges spread apart. They should lean toward each other.",
+        where: "The two boxes at the top right",
+      };
+      tools.review({
+        taskId: task?.id,
+        title: task?.title ?? "Your work",
+        result: again ? "good enough" : "not yet",
+        good: again ? [{ what: "Your far edges now lean together.", where: "All five boxes" }] : [],
+        missing: again ? [] : [far],
+        next: again
+          ? "Turn the box and draw it from below."
+          : "Draw 5 boxes. Check only the far edges.",
+        change: again ? "Better. Last time the far edges spread apart." : undefined,
+        unseen: again ? "The lower left corner is too dark." : undefined,
+      });
+      return write(again ? "This is good enough." : "This does not work yet. The boxes look bent.");
     }
     const card = SAMPLE_CARDS.find((c) => c.when.test(skill ?? question));
     if (card) {

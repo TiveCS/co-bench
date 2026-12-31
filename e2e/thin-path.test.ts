@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1479,4 +1480,322 @@ test.concurrent(
     await server.stop(true);
   },
   60_000,
+);
+
+test.concurrent(
+  "several pasted pictures arrive together and stay one group",
+  async () => {
+    const server = start("paste");
+    const { tab, errors, shot } = await open(server.url, 1280, 800);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    const paste = (sizes: [number, number][]) =>
+      tab.evaluate(async (all) => {
+        const data = new DataTransfer();
+        for (const [i, [width, height]] of all.entries()) {
+          const canvas = Object.assign(document.createElement("canvas"), { width, height });
+          const draw = canvas.getContext("2d")!;
+          draw.fillStyle = `hsl(${i * 50} 60% 60%)`;
+          draw.fillRect(0, 0, width, height);
+          draw.fillStyle = "white";
+          draw.beginPath();
+          draw.arc(width / 2, height * 0.3, 60, 0, 7);
+          draw.fill();
+          const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!)));
+          data.items.add(new File([blob], `picture-${i}.png`, { type: "image/png" }));
+        }
+        document
+          .querySelector("textarea")!
+          .dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+      }, sizes);
+    const chips = tab.getByRole("list", { name: "Attachments" }).getByRole("listitem");
+    const send = async (count: number, end: string) => {
+      expect(await chips.count()).toBe(count);
+      await tab.getByRole("textbox").fill("Which one is easier?");
+      await tab.keyboard.press("Enter");
+      await tab.getByRole("group", { name: `${count} pictures` }).waitFor();
+      await tab.getByText(`${end} (image).`).waitFor();
+    };
+    const wide: [number, number] = [800, 450];
+    const tall: [number, number] = [400, 800];
+    await paste([wide, tall]);
+    await send(2, "picture-1.png");
+    const group = await tab.getByRole("group", { name: "2 pictures" }).boundingBox();
+    expect(group!.height).toBeLessThan(200);
+    await shot("101-two-pictures");
+    await paste([wide, tall, wide, tall]);
+    await paste([tall, wide, wide, tall]);
+    await send(8, "picture-3.png");
+    await shot("102-eight-pictures");
+    // The pictures behind "+2" are reached from there.
+    await tab.getByRole("button", { name: "View picture-1.png and 2 more" }).click();
+    await tab.getByRole("dialog").waitFor();
+    // Keys count once the picture has landed.
+    await tab.waitForTimeout(700);
+    await tab.keyboard.press("ArrowRight");
+    await tab.getByRole("dialog", { name: "Photo 7 of 8" }).waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.getByRole("dialog").waitFor({ state: "detached" });
+
+    // Firefox hides the other files, so the page says how to add them.
+    await tab.evaluate(() =>
+      Object.defineProperty(navigator, "userAgent", { value: "Gecko/20100101 Firefox/147.0" }),
+    );
+    await paste([wide]);
+    await tab.getByText("Firefox pastes one file at a time.").waitFor();
+    await shot("103-firefox");
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "queue prompts with files, edit and cancel them, and go on after Stop (%i wide)",
+  async (width, height) => {
+    const server = start(`queue-${width}`, 900);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    const box = tab.getByRole("textbox", { name: "Message" });
+    const list = tab.getByRole("region", { name: "Waiting prompts" });
+    const send = async (text: string) => {
+      await box.fill(text);
+      await tab.keyboard.press("Enter");
+    };
+    const picture = await tab.screenshot();
+    // Long enough that it still runs when Stop is pressed, also on a busy computer.
+    await send(`Help me with ${"hands and ".repeat(150)}feet`);
+    await tab.getByRole("button", { name: "Stop generating" }).waitFor();
+    // Sending with the button while an answer runs, with a picture.
+    await tab
+      .locator('input[type="file"]')
+      .setInputFiles([{ name: "sketch.png", mimeType: "image/png", buffer: picture }]);
+    await box.fill("Tell me more about my sketch");
+    await tab.getByRole("button", { name: "Add to the queue" }).click();
+    await list.getByRole("img", { name: "sketch.png" }).waitFor();
+    expect(await box.inputValue()).toBe("");
+    const long = `Tell me more ${"about every finger ".repeat(40)}`.trim();
+    await send(long);
+    await send("Help me with feet");
+    await list.getByText("3 waiting").waitFor();
+    await shot("110-queue");
+    await tab.getByRole("button", { name: "Stop generating" }).click();
+    await list.getByText("Paused, because you stopped the answer.").waitFor();
+
+    // Another tab shows the same list, and so does this one after a reload.
+    const other = await browser.newPage();
+    await other.goto(server.url.href);
+    await other.getByText("Paused, because you stopped the answer.").waitFor();
+    await list.getByRole("button", { name: `Cancel: ${long.slice(0, 60)}` }).click();
+    await tab.getByText("Prompt canceled").waitFor();
+    await other.getByText(long).waitFor({ state: "detached" });
+    await tab.getByRole("button", { name: "Undo" }).click();
+    await other.getByText(long).waitFor();
+    await list.getByRole("button", { name: `Cancel: ${long.slice(0, 60)}` }).click();
+    await other.getByText(long).waitFor({ state: "detached" });
+    await other.close();
+
+    await list.getByRole("button", { name: "Edit: Tell me more about my sketch" }).click();
+    const editor = tab.getByRole("textbox", { name: "Edit the waiting prompt" });
+    await editor.fill("Tell me more about my hand");
+    await tab.reload();
+    await list.getByRole("button", { name: "Edit: Tell me more about my sketch" }).click();
+    expect(await editor.inputValue()).toBe("Tell me more about my hand");
+    await list
+      .locator('input[type="file"]')
+      .setInputFiles([
+        { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Palm first") },
+      ]);
+    await shot("111-edit");
+    const save = tab.getByRole("button", { name: "Save" });
+    expect(await save.innerText()).toBe("");
+    await save.click();
+    await list.getByText("Tell me more about my hand").waitFor();
+    await list.getByText("plan.txt").waitFor();
+    await shot("112-paused");
+    await list.getByRole("button", { name: "Continue" }).click();
+    await tab.getByText("You said: Tell me more about my hand").waitFor();
+    await tab.getByText("You said: Help me with feet").waitFor();
+    await list.waitFor({ state: "detached" });
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "a waiting prompt starts without moving the page away from the answer being read",
+  async () => {
+    const server = start("reading", 60);
+    const { tab } = await open(server.url, 1280, 800);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, `Tell me more\n${"one finger at a time\n".repeat(60)}`);
+    await tab.getByRole("button", { name: "Stop generating" }).waitFor();
+    await ask(tab, "Help me with feet");
+    const scroller = tab.locator("[data-conversation]");
+    const before = await scroller.evaluate((e) => e.scrollTop);
+    const next = tab.getByRole("button", { name: "See the next answer" });
+    await next.waitFor();
+    expect(await scroller.evaluate((e) => e.scrollTop)).toBe(before);
+    await next.click();
+    await next.waitFor({ state: "detached" });
+    expect(await scroller.evaluate((e) => e.scrollTop)).toBeGreaterThan(before);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "a task that stays open is asked about when the space opens (%i wide)",
+  async (width, height) => {
+    const name = `stuck-${width}`;
+    const server = start(name, 60, true);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    await skip.click();
+    await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
+    await skip.click();
+    await tab.getByRole("button", { name: "Use this roadmap" }).click();
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    const question = tab.getByRole("region", { name: "Are you stuck?" });
+    const comeBack = async (days: number) => {
+      const db = new Database(join(dir, name, "library.db"));
+      db.run("UPDATE roadmaps SET movedAt = ?", [
+        new Date(Date.now() - days * 86_400_000).toISOString(),
+      ]);
+      db.close();
+      await tab.reload();
+      await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).waitFor();
+    };
+    await comeBack(6);
+    expect(await question.count()).toBe(0);
+    await comeBack(8);
+    await question.getByText("You ticked nothing for 8 days.").waitFor();
+    await shot("120-stuck");
+
+    // Asking something else first puts it off until the next visit. It is not lost.
+    await ask(tab, "Tell me more about pens");
+    await tab.getByText("You said: Tell me more about pens").waitFor();
+    expect(await question.count()).toBe(0);
+    await tab.reload();
+    await question.waitFor();
+
+    // A second window that answered already takes the question away here too.
+    const second = await browser.newPage();
+    await second.goto(server.url.href);
+    await second.getByRole("region", { name: "Are you stuck?" }).waitFor();
+    await question.getByRole("button", { name: "Too hard" }).click();
+    await tab.getByText(/You said: This task is too hard for me: Draw 20/).waitFor();
+    await second.getByText(/You said: This task is too hard for me: Draw 20/).waitFor();
+    expect(await second.getByRole("region", { name: "Are you stuck?" }).count()).toBe(0);
+    await second.close();
+    await comeBack(20);
+    expect(await question.count()).toBe(0);
+
+    await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).click();
+    const panel = tab.getByRole("dialog", { name: "Roadmap" });
+    await shot("121-stuck-button");
+    await panel.getByRole("checkbox", { name: /Draw 20/ }).click();
+    await panel.getByRole("button", { name: "I'm stuck" }).click();
+    await tab.getByText("You said: I'm stuck on this task: Draw 10 boxes").waitFor();
+
+    await comeBack(8);
+    await question.getByText(/Draw 10 boxes/).waitFor();
+    await question.getByRole("button", { name: "I did it" }).click();
+    await question.waitFor({ state: "detached" });
+    await comeBack(8);
+    await question.getByRole("button", { name: "Do not ask about this task again" }).click();
+    await question.waitFor({ state: "detached" });
+    await comeBack(8);
+    expect(await question.count()).toBe(0);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  40_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "work is reviewed on its task, and the user ticks it (%i wide)",
+  async (width, height) => {
+    const server = start(`review-${width}`, 60, true);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    await skip.click();
+    await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
+    await skip.click();
+    await tab.getByRole("button", { name: "Use this roadmap" }).click();
+    const openRoadmap = tab.getByRole("button", { name: /^Roadmap, \d+%/ });
+    await openRoadmap.click();
+    const panel = tab.getByRole("dialog", { name: "Roadmap" });
+    // What was typed before stays, and picking another task does not pile up.
+    await panel.getByRole("button", { name: "Review my work" }).click();
+    await panel.waitFor({ state: "hidden" });
+    await openRoadmap.click();
+    await panel.getByRole("button", { name: "Review my work" }).click();
+    await tab.getByText("Attach a photo, or paste your text or code.").first().waitFor();
+    const box = tab.getByRole("textbox");
+    expect(await box.inputValue()).toBe("Review my work: Draw 20 straight lines. ");
+    await box.press("Enter");
+    await tab.getByText("I can't judge what I don't see.").waitFor();
+
+    const picture = { mimeType: "image/png", buffer: await tab.screenshot() };
+    const review = async (name: string) => {
+      await tab
+        .locator('input[type="file"]')
+        .first()
+        .setInputFiles({ name, ...picture });
+      await tab.getByRole("button", { name: /^Remove/ }).waitFor();
+      await ask(tab, "Review my work: Draw 20 straight lines. Is it good?");
+    };
+    await review("first.png");
+    const card = tab.locator('section[aria-label="Draw 20 straight lines"]');
+    await card.getByText("Not yet", { exact: true }).waitFor();
+    await card.getByText("Nothing yet.").waitFor();
+    await tab.getByText("The boxes look bent.").waitFor();
+    expect(await card.getByRole("button", { name: "Tick this task" }).count()).toBe(0);
+    await shot("130-not-yet");
+
+    await tab.reload();
+    await review("second.png");
+    await tab.getByText("This is good enough.").waitFor();
+    await card.last().getByText("Better. Last time the far edges spread apart.").waitFor();
+    await shot("131-good-enough");
+    await openRoadmap.click();
+    await panel.getByText("Good enough", { exact: true }).first().waitFor();
+    await panel.getByRole("button", { name: /^See .*Not yet$/ }).click();
+    await panel.getByText("Nothing yet.").waitFor();
+    await shot("132-on-the-task");
+    await panel.getByRole("button", { name: "View second.png" }).click();
+    await tab.waitForTimeout(400);
+    await shot("133-picture");
+    await tab.keyboard.press("Escape");
+    await panel.getByRole("button", { name: "Close" }).click();
+    await panel.waitFor({ state: "hidden" });
+    // The agent never ticks after a review.
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await card.last().getByRole("button", { name: "Tick this task" }).click();
+    await card.last().getByText("Ticked on your roadmap.").waitFor();
+    await tab.getByRole("button", { name: "Roadmap, 25%" }).waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  40_000,
 );

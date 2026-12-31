@@ -25,6 +25,7 @@ import { Stepper, StepperStep } from "@/components/ui/stepper";
 import { api } from "./api.ts";
 import { depths } from "./depths.ts";
 import { Markdown } from "./markdown.tsx";
+import { ResultBadge, ReviewPoints } from "./review.tsx";
 
 type Ask = ((question: string) => void) | undefined;
 
@@ -35,6 +36,7 @@ export function Cards({
   kept,
   onKeep,
   roadmap,
+  tick,
 }: {
   turn: Turn;
   /** The cards came in while the page was open. */
@@ -45,6 +47,8 @@ export function Cards({
   /** Missing while the answer is still being written. */
   onKeep?: (at: number) => void;
   roadmap: React.ReactNode;
+  /** What a review offers to do with its task. */
+  tick: (card: CardOf<"review">) => React.ReactNode;
 }) {
   return turn.cards.map((card, i) => {
     const id = `${turn.id}:${i}`;
@@ -55,6 +59,15 @@ export function Cards({
         </Arrive>
       );
     if (card.kind === "questions") return null;
+    if (card.kind === "review")
+      return (
+        <Arrive key={id} fresh={fresh}>
+          <Panel title={card.title} action={<ResultBadge result={card.result} />}>
+            <ReviewPoints card={card} />
+            {tick(card)}
+          </Panel>
+        </Arrive>
+      );
     const keep = kept.has(id) ? (
       <span className="flex h-8 shrink-0 items-center gap-1.5 text-[14px] text-fg-2">
         <CheckIcon size={16} aria-hidden />

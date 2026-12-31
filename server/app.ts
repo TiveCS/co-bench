@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { SPACE_PURPOSES } from "../shared/space-purpose.ts";
 import { z } from "zod";
-import { EFFORTS, MAX_FACT, type Session, type Space } from "../shared/types.ts";
+import { EFFORTS, MAX_FACT, MAX_WAITING, type Session, type Space } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { type Access, Lock } from "./lock.ts";
@@ -45,6 +45,7 @@ const SpaceInput = z.object({
   purpose: z.enum(SPACE_PURPOSES),
 });
 const SettleInput = z.object({ use: z.enum(["new", "old"]) });
+const AskedInput = z.object({ id: z.string() });
 const TickInput = z.object({ id: z.string(), done: z.boolean() });
 const ShelfInput = z.object({ on: z.boolean() });
 const AskInput = z.object({
@@ -57,6 +58,13 @@ const AskInput = z.object({
   effort: z.enum(EFFORTS).nullable().default(null),
   skill: z.string().nullable().default(null),
 });
+const EditInput = z.object({
+  id: z.string(),
+  question: z.string().trim().max(20_000),
+  keep: z.array(z.string()),
+});
+const CancelInput = z.object({ id: z.string(), canceled: z.boolean() });
+const HoldInput = z.object({ id: z.string(), on: z.boolean() });
 const SkillName = z.object({ name: z.string() });
 const SkillInput = z.object({
   name: z.string().trim().min(1).max(64),
@@ -66,6 +74,27 @@ const SkillInput = z.object({
 });
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
+
+const tooLate = () =>
+  Response.json({ error: "This prompt is already being answered." }, { status: 409 });
+
+/** `kept` are files that are already there and count for the limits too. */
+async function readFiles(
+  files: File[],
+  kept: { size: number }[] = [],
+): Promise<Upload[] | Response> {
+  const all = [...files, ...kept];
+  try {
+    if (all.length > MAX_FILES || all.reduce((sum, f) => sum + f.size, 0) > MAX_BYTES)
+      throw new UploadError(`Send up to ${MAX_FILES} files and ${MAX_BYTES / 1e6} MB at a time.`);
+    const uploads: Upload[] = [];
+    for (const file of files) uploads.push(await readUpload(file));
+    return uploads;
+  } catch (error) {
+    if (!(error instanceof UploadError)) throw error;
+    return Response.json({ error: error.message }, { status: 400 });
+  }
+}
 
 async function field(req: Request, name: string, max: number): Promise<string | null> {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -290,22 +319,60 @@ export function serve({
             return Response.json({ error: "Write a question first." }, { status: 400 });
           if (asked.data.skill && !skills.enabled().includes(asked.data.skill))
             return Response.json({ error: "That skill is turned off." }, { status: 400 });
-          const attachments: Upload[] = [];
-          try {
-            if (files.length > MAX_FILES || files.reduce((sum, f) => sum + f.size, 0) > MAX_BYTES)
-              throw new UploadError(
-                `Send up to ${MAX_FILES} files and ${MAX_BYTES / 1e6} MB at a time.`,
-              );
-            for (const file of files) attachments.push(await readUpload(file));
-          } catch (error) {
-            if (!(error instanceof UploadError)) throw error;
-            return Response.json({ error: error.message }, { status: 400 });
-          }
+          const attachments = await readFiles(files);
+          if (attachments instanceof Response) return attachments;
+          if (store.queue(space.id).waiting.length >= MAX_WAITING)
+            return Response.json(
+              { error: `Up to ${MAX_WAITING} prompts can wait. Cancel one first.` },
+              { status: 409 },
+            );
           const { question, skill, ...choice } = asked.data;
-          const turn = turns.start(space, { question, attachments, choice, skill });
-          return turn
-            ? Response.json(turn)
-            : Response.json({ error: "This space is still answering." }, { status: 409 });
+          return Response.json(turns.ask(space, { question, attachments, choice, skill }));
+        }),
+      },
+      "/api/spaces/:id/queue/edit": {
+        POST: inSpace(async (space, req) => {
+          const form = await req.formData().catch(() => null);
+          const edit = EditInput.safeParse(
+            form && { ...Object.fromEntries(form), keep: form.getAll("keep") },
+          );
+          if (!edit.success) return notFound();
+          const { id, question, keep } = edit.data;
+          const waiting = store.queue(space.id).waiting.find((w) => w.id === id);
+          const kept = (waiting?.attachments ?? []).filter((a) => keep.includes(a.id));
+          const more = await readFiles(
+            form?.getAll("files").filter((f) => f instanceof File) ?? [],
+            kept,
+          );
+          if (more instanceof Response) return more;
+          if (!question && !kept.length && !more.length && !waiting?.skill)
+            return Response.json({ error: "Write something, or cancel it." }, { status: 400 });
+          return turns.edit(space.id, id, question, keep, more)
+            ? new Response(null, { status: 204 })
+            : tooLate();
+        }),
+      },
+      "/api/spaces/:id/queue/cancel": {
+        POST: inSpace(async (space, req) => {
+          const input = CancelInput.safeParse(await req.json().catch(() => null));
+          if (!input.success) return notFound();
+          return turns.cancel(space.id, input.data.id, input.data.canceled)
+            ? new Response(null, { status: 204 })
+            : tooLate();
+        }),
+      },
+      "/api/spaces/:id/queue/hold": {
+        POST: inSpace(async (space, req) => {
+          const input = HoldInput.safeParse(await req.json().catch(() => null));
+          if (!input.success) return notFound();
+          turns.hold(space.id, input.data.id, input.data.on);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/queue/continue": {
+        POST: inSpace((space) => {
+          turns.goOn(space.id);
+          return new Response(null, { status: 204 });
         }),
       },
       "/api/spaces/:id/stop": {
@@ -354,6 +421,14 @@ export function serve({
         POST: inSpace(async (space, req) => {
           const tick = TickInput.safeParse(await req.json().catch(() => null));
           return tick.success && store.tickTasks(space.id, [tick.data.id], tick.data.done).length
+            ? new Response(null, { status: 204 })
+            : notFound();
+        }),
+      },
+      "/api/spaces/:id/roadmap/asked": {
+        POST: inSpace(async (space, req) => {
+          const input = AskedInput.safeParse(await req.json().catch(() => null));
+          return input.success && store.stopAsking(space.id, input.data.id)
             ? new Response(null, { status: 204 })
             : notFound();
         }),
@@ -462,8 +537,8 @@ export function serve({
           const stream = new ReadableStream({
             start(controller) {
               controller.enqueue(": open\n\n");
-              end = turns.listen(space.id, (turn) =>
-                controller.enqueue(`data: ${JSON.stringify(turn)}\n\n`),
+              end = turns.listen(space.id, (event) =>
+                controller.enqueue(`data: ${JSON.stringify(event)}\n\n`),
               );
               beat = setInterval(() => {
                 if (lock.allows(req)) return controller.enqueue(": still here\n\n");

@@ -119,17 +119,60 @@ export const QuestionsInput = {
     .max(4),
 };
 
+/** In the order of getting better. */
+export const RESULTS = {
+  "not yet": "Not yet",
+  "partly there": "Partly there",
+  "good enough": "Good enough",
+} as const;
+export type Result = keyof typeof RESULTS;
+
+const Point = z.object({
+  what: z.string().min(1).max(200).describe("Plain and direct, in the user's words"),
+  where: z
+    .string()
+    .min(1)
+    .max(140)
+    .describe(
+      "The exact place in the work where they can see it, such as: the box at the top left",
+    ),
+});
+
+export const ReviewInput = {
+  taskId: z.string().optional().describe("The roadmap task this work is for, if there is one"),
+  title: z.string().min(1).max(80).describe("What you reviewed, such as: 20 boxes"),
+  result: z
+    .enum(Object.keys(RESULTS) as [Result, ...Result[]])
+    .describe(
+      "good enough: it does what the task trains. partly there: some of that works and some does not. not yet: the main thing does not work",
+    ),
+  good: z.array(Point).max(4).describe("Leave it empty when nothing is good yet"),
+  missing: z.array(Point).max(4).describe("The one that matters most first"),
+  next: z.string().min(1).max(300).describe("One thing to do now, for the first missing point"),
+  change: z
+    .string()
+    .max(200)
+    .optional()
+    .describe("What is better, the same or worse than in their last try. Only when you saw both"),
+  unseen: z
+    .string()
+    .max(200)
+    .optional()
+    .describe("What you could not judge, such as a blurry or dark part"),
+};
+
 type Filled<T extends z.ZodRawShape> = z.infer<z.ZodObject<T>>;
 export type Card =
   | ({ kind: "steps" } & Filled<typeof StepsInput>)
   | ({ kind: "map" } & Filled<typeof MapInput>)
   | ({ kind: "comparison" } & Filled<typeof ComparisonInput>)
   | ({ kind: "questions" } & Filled<typeof QuestionsInput>)
+  | ({ kind: "review" } & Filled<typeof ReviewInput>)
   /** Marks where the roadmap was shown. The page draws it as it is now. */
   | { kind: "roadmap"; title: string };
 export type CardOf<K extends Card["kind"]> = Extract<Card, { kind: K }>;
-/** Questions end with their answer, and the roadmap has its own place. */
-export type KeptCard = Exclude<Card, { kind: "questions" | "roadmap" }>;
+/** Questions end with their answer. The roadmap has its own place, and reviews stay on its tasks. */
+export type KeptCard = Exclude<Card, { kind: "questions" | "roadmap" | "review" }>;
 
 /** The card in words, for searching and for the agent to read again. */
 export function asText(card: KeptCard): string {
@@ -178,6 +221,12 @@ export function problem(
     if (uneven) return `"${uneven.name}" needs exactly ${card.options.length} values.`;
     if (card.pick && !card.options.includes(card.pick))
       return "pick must be one of the options, word for word.";
+  }
+  if (card.kind === "review") {
+    if (card.result !== "good enough" && !card.missing.length)
+      return `"${card.result}" needs at least one point in missing. If nothing is missing, it is good enough.`;
+    if (card.result !== "not yet" && !card.good.length)
+      return `"${card.result}" needs at least one point in good. If nothing is good, it is not yet.`;
   }
   if (card.kind === "questions") {
     const lost = card.questions.find((q) =>

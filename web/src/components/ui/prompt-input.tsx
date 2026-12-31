@@ -133,6 +133,14 @@ export type PromptInputProps = Omit<React.ComponentProps<"form">, "onSubmit" | "
   onSend: (message: PromptMessage) => void;
   /** A reply is being generated. The send button becomes Stop and Escape stops it. */
   generating?: boolean;
+  /** Messages can be sent while generating too. With something in the box, Send joins Stop. */
+  queues?: boolean;
+  /** Send works with an empty box. */
+  allowEmpty?: boolean;
+  /** The name of the send button. */
+  sendLabel?: string;
+  /** Replaces its arrow, when the button does something else than send. */
+  sendIcon?: React.ReactNode;
   onStop?: () => void;
   placeholder?: string;
   /** The textarea's accessible name. */
@@ -178,6 +186,10 @@ export function PromptInput({
   onValueChange,
   onSend,
   generating = false,
+  queues = false,
+  allowEmpty = false,
+  sendLabel = "Send message",
+  sendIcon,
   onStop,
   placeholder = "Ask anything",
   label = "Message",
@@ -221,13 +233,15 @@ export function PromptInput({
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // Advice about files that were taken, in the quiet color. A rejected file wins over it.
+  const [tip, setTip] = useState<string | null>(null);
 
   const length = value.length;
   const over = maxLength != null && length > maxLength;
   const nearLimit = maxLength != null && length >= maxLength * 0.9;
   const uploading = attachments.some((a) => a.progress != null && a.progress < 1 && !a.error);
   const hasContent = value.trim().length > 0 || attachments.some((a) => !a.error);
-  const canSend = !disabled && !generating && hasContent && !uploading && !over;
+  const canSend = !disabled && (!generating || queues) && (hasContent || allowEmpty) && !uploading && !over;
 
   // Restore an unsent draft once, after hydration, so server and client render the same first frame.
   useEffect(() => {
@@ -254,6 +268,11 @@ export function PromptInput({
     const t = window.setTimeout(() => setNotice(null), 5000);
     return () => window.clearTimeout(t);
   }, [notice]);
+  useEffect(() => {
+    if (!tip) return;
+    const t = window.setTimeout(() => setTip(null), 10_000);
+    return () => window.clearTimeout(t);
+  }, [tip]);
 
   const focus = () => area.current?.focus({ preventScroll: true });
 
@@ -273,7 +292,7 @@ export function PromptInput({
   }, [attachments.length, reduce]);
 
   const addFiles = useCallback(
-    (files: File[]) => {
+    (files: File[], hint: string | null = null) => {
       if (!allowAttachments || disabled || !files.length) return;
       const room = Math.max(0, maxFiles - attachments.length);
       const accepted: PromptAttachment[] = [];
@@ -293,6 +312,7 @@ export function PromptInput({
       }
       if (accepted.length) setAttachments((prev) => [...prev, ...accepted]);
       setNotice(problems.length ? (problems.length > 1 && !problems.every((p) => p === problems[0]) ? `${problems[0]}, and ${problems.length - 1} more` : problems[0]) : null);
+      setTip(hint);
     },
     [accept, allowAttachments, attachments.length, disabled, maxFileSize, maxFiles, setAttachments],
   );
@@ -315,6 +335,7 @@ export function PromptInput({
     setValue("");
     setAttachments(EMPTY);
     setNotice(null);
+    setTip(null);
     if (persistKey) draft.write(persistKey, "");
     focus();
   };
@@ -454,7 +475,9 @@ export function PromptInput({
               const files = Array.from(e.clipboardData.files);
               if (files.length && allowAttachments) {
                 e.preventDefault();
-                addFiles(files);
+                // https://bugzilla.mozilla.org/show_bug.cgi?id=864052
+                const mayMiss = files.length === 1 && navigator.userAgent.includes("Firefox");
+                addFiles(files, mayMiss ? "Firefox pastes one file at a time. For more, drag them in or use the paperclip." : null);
               }
             }}
             rows={minRows}
@@ -475,7 +498,7 @@ export function PromptInput({
         </div>
 
         {/* Rejected files */}
-        <div className={cn("grid transition-[grid-template-rows] duration-200 ease-in-out-quart motion-reduce:transition-none", notice ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+        <div className={cn("grid transition-[grid-template-rows] duration-200 ease-in-out-quart motion-reduce:transition-none", notice || tip ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
           <div className="min-h-0 overflow-hidden">
             <p id={noticeId} role="alert" className="flex items-center gap-1.5 px-3.5 pt-1.5 text-[12px] leading-4 text-danger">
               {notice && (
@@ -484,6 +507,9 @@ export function PromptInput({
                   <span className="min-w-0 truncate">{notice}</span>
                 </>
               )}
+            </p>
+            <p role="status" className="px-3.5 text-[13px] leading-5 text-fg-2">
+              {!notice && tip}
             </p>
           </div>
         </div>
@@ -532,7 +558,22 @@ export function PromptInput({
               </span>
             )}
             {models && models.length > 0 && <ModelMenu models={models} value={model} onValueChange={setModel} disabled={disabled} reduce={!!reduce} />}
+            {generating && queues && hasContent && (
+              <SendButton
+                mode="send"
+                label={sendLabel}
+              icon={sendIcon}
+                ready={canSend}
+                disabled={!canSend}
+                onSend={send}
+                onStop={stop}
+                reduce={!!reduce}
+                hint={{ label: over ? "Shorten your message to send it" : sendLabel, keys: over ? undefined : shortcut }}
+              />
+            )}
             <SendButton
+              label={sendLabel}
+              icon={sendIcon}
               mode={generating ? "stop" : "send"}
               ready={canSend}
               disabled={disabled || (!generating && !canSend)}
@@ -546,7 +587,7 @@ export function PromptInput({
                     ? { label: "Waiting for uploads to finish" }
                     : over
                       ? { label: "Shorten your message to send it" }
-                      : { label: "Send", keys: shortcut }
+                      : { label: sendLabel === "Send message" ? "Send" : sendLabel, keys: shortcut }
               }
             />
           </div>
@@ -779,6 +820,8 @@ function ModelMenu({ models, value, onValueChange, disabled, reduce }: { models:
 
 function SendButton({
   mode,
+  label,
+  icon,
   ready,
   disabled,
   onSend,
@@ -787,6 +830,8 @@ function SendButton({
   hint,
 }: {
   mode: "send" | "stop";
+  label: string;
+  icon?: React.ReactNode;
   ready: boolean;
   disabled: boolean;
   onSend: () => void;
@@ -811,7 +856,7 @@ function SendButton({
     <Hint label={hint.label} keys={hint.keys}>
       <button
         type={stop ? "button" : "submit"}
-        aria-label={stop ? "Stop generating" : "Send message"}
+        aria-label={stop ? "Stop generating" : label}
         aria-disabled={disabled || undefined}
         data-mode={mode}
         data-ready={ready || undefined}
@@ -859,7 +904,7 @@ function SendButton({
             ) : (
               // The arrow lifts a couple of pixels the moment there is something to send.
               <motion.span key={arms} initial={arms > 0 && !reduce ? { y: 3 } : false} animate={{ y: 0 }} transition={spring.pop} className="grid place-items-center">
-                <ArrowUp size={16} strokeWidth={1.8} />
+                {icon ?? <ArrowUp size={16} strokeWidth={1.8} />}
               </motion.span>
             )}
           </motion.span>

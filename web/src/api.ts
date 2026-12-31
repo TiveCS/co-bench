@@ -13,10 +13,12 @@ import type {
   Session,
   Source,
   Space,
+  SpaceEvent,
   SpaceView,
   StorageStatus,
   Turn,
 } from "../../shared/types.ts";
+import type { PromptAttachment } from "@/components/ui/prompt-input";
 import type { SpacePurpose } from "../../shared/space-purpose.ts";
 
 /** Set by the page. Runs when the server no longer knows this browser. */
@@ -72,6 +74,7 @@ export const api = {
   deleteSpace: (id: string) => call<void>(`/spaces/${id}/delete`, {}),
   restoreSpace: (id: string) => call<void>(`/spaces/${id}/restore`, {}),
   space: (id: string) => call<SpaceView>(`/spaces/${id}`),
+  /** Returns null when the prompt waits behind a running answer. */
   ask: (
     id: string,
     question: string,
@@ -85,8 +88,23 @@ export const api = {
     if (effort) form.set("effort", effort);
     if (skill) form.set("skill", skill);
     for (const file of files) form.append("files", file);
-    return call<Turn>(`/spaces/${id}/ask`, form);
+    return call<Turn | null>(`/spaces/${id}/ask`, form);
   },
+  /** Attachments without a file are the ones that were there before. */
+  editWaiting: (id: string, prompt: string, question: string, attachments: PromptAttachment[]) => {
+    const form = new FormData();
+    form.set("id", prompt);
+    form.set("question", question);
+    for (const { id: file, file: added } of attachments)
+      if (added) form.append("files", added);
+      else form.append("keep", file);
+    return call<void>(`/spaces/${id}/queue/edit`, form);
+  },
+  cancelWaiting: (id: string, prompt: string, canceled: boolean) =>
+    call<void>(`/spaces/${id}/queue/cancel`, { id: prompt, canceled }),
+  hold: (id: string, prompt: string, on: boolean) =>
+    call<void>(`/spaces/${id}/queue/hold`, { id: prompt, on }),
+  goOn: (id: string) => call<void>(`/spaces/${id}/queue/continue`, {}),
   skills: () => call<SkillList>("/skills"),
   skillText: (name: string) => call<SkillText>(`/skills/${name}/text`),
   writeSkill: (skill: SkillText, isNew: boolean) => call<SkillList>("/skills", { ...skill, isNew }),
@@ -119,6 +137,8 @@ export const api = {
     call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),
   tick: (id: string, task: string, done: boolean) =>
     call<void>(`/spaces/${id}/roadmap/tick`, { id: task, done }),
+  /** Co-Bench does not ask again whether the user is stuck on this task. */
+  stopAsking: (id: string, task: string) => call<void>(`/spaces/${id}/roadmap/asked`, { id: task }),
   settleRoadmap: (id: string, use: "new" | "old") =>
     call<void>(`/spaces/${id}/roadmap/settle`, { use }),
   saveFind: (id: string, find: Find) => call<void>(`/spaces/${id}/inbox/${find.id}/save`, {}),
@@ -132,20 +152,24 @@ export const api = {
     if (!res.ok) throw new Error("The saved copy could not be opened.");
     return res.text();
   },
-  file: (s: Source) => `/api/spaces/${s.spaceId}/attachments/${s.attachmentId}`,
+  file: (spaceId: string, attachment: string) => `/api/spaces/${spaceId}/attachments/${attachment}`,
   image: (s: Source) => api.picture(s.spaceId, s.id),
   picture: (spaceId: string, sourceId: string, number?: number) =>
     number
       ? `/api/spaces/${spaceId}/sources/${sourceId}/pictures/${number}`
       : `/api/spaces/${spaceId}/sources/${sourceId}/image`,
-  /** Calls back with every change to the space's running turn. Returns the way to stop. */
-  watch: (id: string, onTurn: (turn: Turn) => void, onConnection: (on: boolean) => void) => {
+  /** Calls back with every change to the space's running turn and its queue. Returns the way to stop. */
+  watch: (
+    id: string,
+    onEvent: (event: SpaceEvent) => void,
+    onConnection: (on: boolean) => void,
+  ) => {
     let events: EventSource;
     let again: Timer;
     const connect = () => {
       events = new EventSource(`/api/spaces/${id}/events`);
       events.addEventListener("open", () => onConnection(true));
-      events.addEventListener("message", (e) => onTurn(JSON.parse(e.data)));
+      events.addEventListener("message", (e) => onEvent(JSON.parse(e.data)));
       events.addEventListener("error", () => {
         onConnection(false);
         // The browser tries again by itself, except after an error page, such as from the web server in front.
