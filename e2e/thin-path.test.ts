@@ -1549,3 +1549,105 @@ test.concurrent(
   },
   60_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "queue prompts with files, edit and cancel them, and go on after Stop (%i wide)",
+  async (width, height) => {
+    const server = start(`queue-${width}`, 900);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    const box = tab.getByRole("textbox", { name: "Message" });
+    const list = tab.getByRole("region", { name: "Waiting prompts" });
+    const send = async (text: string) => {
+      await box.fill(text);
+      await tab.keyboard.press("Enter");
+    };
+    const picture = await tab.screenshot();
+    // Long enough that it still runs when Stop is pressed, also on a busy computer.
+    await send(`Help me with ${"hands and ".repeat(150)}feet`);
+    await tab.getByRole("button", { name: "Stop generating" }).waitFor();
+    // Sending with the button while an answer runs, with a picture.
+    await tab
+      .locator('input[type="file"]')
+      .setInputFiles([{ name: "sketch.png", mimeType: "image/png", buffer: picture }]);
+    await box.fill("Tell me more about my sketch");
+    await tab.getByRole("button", { name: "Add to the queue" }).click();
+    await list.getByRole("img", { name: "sketch.png" }).waitFor();
+    expect(await box.inputValue()).toBe("");
+    const long = `Tell me more ${"about every finger ".repeat(40)}`.trim();
+    await send(long);
+    await send("Help me with feet");
+    await list.getByText("3 waiting").waitFor();
+    await shot("110-queue");
+    await tab.getByRole("button", { name: "Stop generating" }).click();
+    await list.getByText("Paused, because you stopped the answer.").waitFor();
+
+    // Another tab shows the same list, and so does this one after a reload.
+    const other = await browser.newPage();
+    await other.goto(server.url.href);
+    await other.getByText("Paused, because you stopped the answer.").waitFor();
+    await list.getByRole("button", { name: `Cancel: ${long.slice(0, 60)}` }).click();
+    await tab.getByText("Prompt canceled").waitFor();
+    await other.getByText(long).waitFor({ state: "detached" });
+    await tab.getByRole("button", { name: "Undo" }).click();
+    await other.getByText(long).waitFor();
+    await list.getByRole("button", { name: `Cancel: ${long.slice(0, 60)}` }).click();
+    await other.getByText(long).waitFor({ state: "detached" });
+    await other.close();
+
+    await list.getByRole("button", { name: "Edit: Tell me more about my sketch" }).click();
+    const editor = tab.getByRole("textbox", { name: "Edit the waiting prompt" });
+    await editor.fill("Tell me more about my hand");
+    await tab.reload();
+    await list.getByRole("button", { name: "Edit: Tell me more about my sketch" }).click();
+    expect(await editor.inputValue()).toBe("Tell me more about my hand");
+    await list
+      .locator('input[type="file"]')
+      .setInputFiles([
+        { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Palm first") },
+      ]);
+    await shot("111-edit");
+    const save = tab.getByRole("button", { name: "Save" });
+    expect(await save.innerText()).toBe("");
+    await save.click();
+    await list.getByText("Tell me more about my hand").waitFor();
+    await list.getByText("plan.txt").waitFor();
+    await shot("112-paused");
+    await list.getByRole("button", { name: "Continue" }).click();
+    await tab.getByText("You said: Tell me more about my hand").waitFor();
+    await tab.getByText("You said: Help me with feet").waitFor();
+    await list.waitFor({ state: "detached" });
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "a waiting prompt starts without moving the page away from the answer being read",
+  async () => {
+    const server = start("reading", 60);
+    const { tab } = await open(server.url, 1280, 800);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, `Tell me more\n${"one finger at a time\n".repeat(60)}`);
+    await tab.getByRole("button", { name: "Stop generating" }).waitFor();
+    await ask(tab, "Help me with feet");
+    const scroller = tab.locator("[data-conversation]");
+    const before = await scroller.evaluate((e) => e.scrollTop);
+    const next = tab.getByRole("button", { name: "See the next answer" });
+    await next.waitFor();
+    expect(await scroller.evaluate((e) => e.scrollTop)).toBe(before);
+    await next.click();
+    await next.waitFor({ state: "detached" });
+    expect(await scroller.evaluate((e) => e.scrollTop)).toBeGreaterThan(before);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);

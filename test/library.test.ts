@@ -12,6 +12,7 @@ import { READY_SUBJECTS, readyTeaching } from "../server/ready-teaching.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { type NewSource, Store } from "../server/store.ts";
 import { readUpload } from "../server/uploads.ts";
+import { startTurn } from "./start-turn.ts";
 
 let dir: string;
 let store: Store;
@@ -181,7 +182,7 @@ test("the agent borrows from another space instead of downloading again", async 
 });
 
 test("a card is kept once, found by its words, and replaced by a newer one", () => {
-  const turn = store.startTurn(space, "path?", []);
+  const turn = startTurn(store, space, "path?", []);
   const map = (here: string): Card => ({
     kind: "map",
     title: "Path",
@@ -218,7 +219,7 @@ test("a card is kept once, found by its words, and replaced by a newer one", () 
 
 test("the library survives a restart, and an unfinished answer is marked as stopped", () => {
   store.saveSource(space, source({}));
-  store.startTurn(space, "Hello?");
+  startTurn(store, space, "Hello?");
   store.close();
   store = new Store(dir);
   expect(store.sources(space)).toHaveLength(1);
@@ -323,7 +324,7 @@ test("keeps attached files once, with a picture to look at and a document to sea
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
     "base64",
   );
-  const turn = store.startTurn(space, "My goal", [
+  const turn = startTurn(store, space, "My goal", [
     await readUpload(new File([pixel], "goal.png")),
     await readUpload(new File(["Week 1: boxes"], "plan.txt")),
   ]);
@@ -500,7 +501,7 @@ test("a deleted space comes back whole, and another space keeps what it uses", (
   store.saveSource(space, source({ url: "https://example.com/b", title: "Left" }));
   store.share(other, kept, null);
   store.saveFact(space, { topic: "Goal", text: "Hands", everywhere: false });
-  store.startTurn(space, "Hands?");
+  startTurn(store, space, "Hands?");
   store.deleteSpace(space);
   expect(store.spaces().map((s) => s.name)).toEqual(["Cloud"]);
   expect(store.deletedSpaces()).toEqual([{ id: space, name: "Drawing", purpose: "learn" }]);
@@ -519,7 +520,7 @@ test("a deleted space comes back whole, and another space keeps what it uses", (
 test("after 30 days a deleted space is gone, except for what another space uses", async () => {
   const other = store.createSpace("Cloud", "learn").id;
   const file = await readUpload(new File(["My goal"], "goal.txt"));
-  const turn = store.startTurn(space, "Hands?", [file, file]);
+  const turn = startTurn(store, space, "Hands?", [file, file]);
   const [used, unused] = turn.attachments;
   const attached = store.saveSource(
     space,
@@ -617,7 +618,7 @@ test("a space made before purposes existed is for learning", () => {
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();

@@ -1,3 +1,4 @@
+import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
@@ -25,6 +26,7 @@ import {
   type StepKind,
   type StorageStatus,
   type Turn,
+  type Waiting,
 } from "../../shared/types.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../../shared/space-purpose.ts";
 import { Button } from "@/components/ui/button";
@@ -45,6 +47,7 @@ import { PurposeChoice, PurposeList } from "./space-purpose.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
 import { useDraft } from "./draft.ts";
 import { Questions, useQuestions } from "./questions.tsx";
+import { Queue } from "./queue.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
 import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
@@ -52,6 +55,8 @@ import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sourc
 import { Gate } from "./gate.tsx";
 import { AnswerFacts, LimitsNow, UsagePanel } from "./usage.tsx";
 
+/** About as much of the conversation as the prompt box covers. */
+const UNDER_PROMPT = "35%";
 const NO_MODELS: ModelOption[] = [];
 const LAST_SPACE = "co-bench:space";
 /** The built-in skill that gets to know the user when a space starts. */
@@ -378,6 +383,9 @@ function SpaceScreen({
   const [reading, setReading] = useState<Source | null>(null);
   const toast = useToast();
   const last = useRef<HTMLElement>(null);
+  /** Prompts that waited here. They start by themselves, maybe while the user still reads. */
+  const queued = useRef(new Set<string>());
+  const [unseen, setUnseen] = useState(false);
   const [dock, setDock] = useState(0);
   // The prompt grows with its text, and the newest question fills exactly what is left above it.
   const measureDock = useCallback((footer: HTMLElement | null) => {
@@ -409,7 +417,13 @@ function SpaceScreen({
     () =>
       api.watch(
         space.id,
-        (turn) => {
+        (event) => {
+          if ("queue" in event) {
+            const { queue } = event;
+            for (const { id } of queue.waiting) queued.current.add(id);
+            return setView((v) => v && { ...v, queue });
+          }
+          const { turn } = event;
           if (turn.status === "running") return update(turn);
           void load();
           onUsageChange();
@@ -430,12 +444,30 @@ function SpaceScreen({
   const newest = turns.at(-1)?.id;
   const fresh = !!newest && !!before && !before.has(newest);
   const reduce = useReducedMotion();
+  const showNewest = useCallback(
+    (smooth: boolean) =>
+      last.current?.scrollIntoView({
+        block: "start",
+        behavior: smooth && !reduce ? "smooth" : "instant",
+      }),
+    [reduce],
+  );
   useEffect(() => {
-    last.current?.scrollIntoView({
-      block: "start",
-      behavior: fresh && !reduce ? "smooth" : "instant",
+    // The user may still be reading the answer before it.
+    const waited = !!newest && fresh && queued.current.has(newest);
+    if (!waited) showNewest(fresh);
+    if (!waited || !last.current) return;
+    const seen = new IntersectionObserver(([entry]) => setUnseen(!entry?.isIntersecting), {
+      root: last.current.closest("[data-conversation]"),
+      // Behind the prompt box does not count as seen.
+      rootMargin: `0px 0px -${UNDER_PROMPT} 0px`,
     });
-  }, [newest, fresh, reduce]);
+    seen.observe(last.current);
+    return () => {
+      seen.disconnect();
+      setUnseen(false);
+    };
+  }, [newest, fresh, showNewest]);
 
   // A skill that was just turned off or removed is no longer picked.
   const skill = skills.skills.find((s) => s.enabled && s.name === picked)?.name ?? null;
@@ -447,7 +479,9 @@ function SpaceScreen({
 
   const send = async (question: string, files: File[], use: string | null = null) => {
     setError(null);
-    update(await api.ask(space.id, question, files, choice, use));
+    const turn = await api.ask(space.id, question, files, choice, use);
+    if (turn) update(turn);
+    else await load();
   };
   const ask = async (
     question: string,
@@ -455,7 +489,7 @@ function SpaceScreen({
     use: string | null = null,
   ) => {
     const files = attachments.flatMap((a) => a.file ?? []);
-    if ((!question.trim() && !files.length && !use) || busy) return;
+    if (!question.trim() && !files.length && !use) return;
     setDraft("");
     setPicked(null);
     try {
@@ -574,9 +608,41 @@ function SpaceScreen({
       start Co-Bench again with <code className="font-mono">bun start</code>.
     </Callout>
   );
+  const cancel = (prompt: Waiting) => {
+    const move = async () => {
+      await api.cancelWaiting(space.id, prompt.id, true);
+      toast.add({
+        title: "Prompt canceled",
+        description: prompt.question || prompt.attachments[0]?.name,
+        action: {
+          label: "Undo",
+          onClick: () => change(api.cancelWaiting(space.id, prompt.id, false)),
+        },
+      });
+    };
+    change(move());
+  };
   const prompt = (
     <div className="flex w-full flex-col gap-3">
       {problem}
+      {unseen && (
+        <Button
+          className="self-center"
+          trailingIcon={<ArrowDownIcon size={16} />}
+          onClick={() => showNewest(true)}
+        >
+          See the next answer
+        </Button>
+      )}
+      {view && (
+        <Queue
+          spaceId={space.id}
+          queue={view.queue}
+          busy={busy}
+          onCancel={cancel}
+          onError={complain}
+        />
+      )}
       <PromptInput
         value={draft}
         onValueChange={(text) => {
@@ -609,9 +675,17 @@ function SpaceScreen({
         attachments={attached}
         onAttachmentsChange={setAttached}
         generating={busy}
+        queues
+        sendLabel={busy ? "Add to the queue" : undefined}
         onStop={() => void api.stop(space.id).catch(complain)}
         placeholder={
-          skill ? "What about?" : answering ? "Type your own answer" : "Ask, or type / for skills"
+          skill
+            ? "What about?"
+            : answering
+              ? "Type your own answer"
+              : busy
+                ? "Type what comes next"
+                : "Ask, or type / for skills"
         }
         minRows={turns.length ? 2 : 3}
       />
@@ -1041,7 +1115,8 @@ createRoot(document.getElementById("root")!).render(
     {japanese}
     <ToastProvider>
       <Gate>{(onSignOut) => <App onSignOut={onSignOut} />}</Gate>
-      <Toaster position="bottom-left" />
+      {/* At the bottom it would cover the prompt box and what waits above it. */}
+      <Toaster position="top-center" />
     </ToastProvider>
   </>,
 );

@@ -65,7 +65,7 @@ function Subtitle({ source }: { source: Source }) {
 }
 
 export const opens = (source: Source) =>
-  source.url ?? (source.attachmentId ? api.file(source) : null);
+  source.url ?? (source.attachmentId ? api.file(source.spaceId, source.attachmentId) : null);
 
 export function SourceCard({
   source,

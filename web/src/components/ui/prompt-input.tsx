@@ -133,6 +133,14 @@ export type PromptInputProps = Omit<React.ComponentProps<"form">, "onSubmit" | "
   onSend: (message: PromptMessage) => void;
   /** A reply is being generated. The send button becomes Stop and Escape stops it. */
   generating?: boolean;
+  /** Messages can be sent while generating too. With something in the box, Send joins Stop. */
+  queues?: boolean;
+  /** Send works with an empty box. */
+  allowEmpty?: boolean;
+  /** The name of the send button. */
+  sendLabel?: string;
+  /** Replaces its arrow, when the button does something else than send. */
+  sendIcon?: React.ReactNode;
   onStop?: () => void;
   placeholder?: string;
   /** The textarea's accessible name. */
@@ -178,6 +186,10 @@ export function PromptInput({
   onValueChange,
   onSend,
   generating = false,
+  queues = false,
+  allowEmpty = false,
+  sendLabel = "Send message",
+  sendIcon,
   onStop,
   placeholder = "Ask anything",
   label = "Message",
@@ -229,7 +241,7 @@ export function PromptInput({
   const nearLimit = maxLength != null && length >= maxLength * 0.9;
   const uploading = attachments.some((a) => a.progress != null && a.progress < 1 && !a.error);
   const hasContent = value.trim().length > 0 || attachments.some((a) => !a.error);
-  const canSend = !disabled && !generating && hasContent && !uploading && !over;
+  const canSend = !disabled && (!generating || queues) && (hasContent || allowEmpty) && !uploading && !over;
 
   // Restore an unsent draft once, after hydration, so server and client render the same first frame.
   useEffect(() => {
@@ -546,7 +558,22 @@ export function PromptInput({
               </span>
             )}
             {models && models.length > 0 && <ModelMenu models={models} value={model} onValueChange={setModel} disabled={disabled} reduce={!!reduce} />}
+            {generating && queues && hasContent && (
+              <SendButton
+                mode="send"
+                label={sendLabel}
+              icon={sendIcon}
+                ready={canSend}
+                disabled={!canSend}
+                onSend={send}
+                onStop={stop}
+                reduce={!!reduce}
+                hint={{ label: over ? "Shorten your message to send it" : sendLabel, keys: over ? undefined : shortcut }}
+              />
+            )}
             <SendButton
+              label={sendLabel}
+              icon={sendIcon}
               mode={generating ? "stop" : "send"}
               ready={canSend}
               disabled={disabled || (!generating && !canSend)}
@@ -560,7 +587,7 @@ export function PromptInput({
                     ? { label: "Waiting for uploads to finish" }
                     : over
                       ? { label: "Shorten your message to send it" }
-                      : { label: "Send", keys: shortcut }
+                      : { label: sendLabel === "Send message" ? "Send" : sendLabel, keys: shortcut }
               }
             />
           </div>
@@ -793,6 +820,8 @@ function ModelMenu({ models, value, onValueChange, disabled, reduce }: { models:
 
 function SendButton({
   mode,
+  label,
+  icon,
   ready,
   disabled,
   onSend,
@@ -801,6 +830,8 @@ function SendButton({
   hint,
 }: {
   mode: "send" | "stop";
+  label: string;
+  icon?: React.ReactNode;
   ready: boolean;
   disabled: boolean;
   onSend: () => void;
@@ -825,7 +856,7 @@ function SendButton({
     <Hint label={hint.label} keys={hint.keys}>
       <button
         type={stop ? "button" : "submit"}
-        aria-label={stop ? "Stop generating" : "Send message"}
+        aria-label={stop ? "Stop generating" : label}
         aria-disabled={disabled || undefined}
         data-mode={mode}
         data-ready={ready || undefined}
@@ -873,7 +904,7 @@ function SendButton({
             ) : (
               // The arrow lifts a couple of pixels the moment there is something to send.
               <motion.span key={arms} initial={arms > 0 && !reduce ? { y: 3 } : false} animate={{ y: 0 }} transition={spring.pop} className="grid place-items-center">
-                <ArrowUp size={16} strokeWidth={1.8} />
+                {icon ?? <ArrowUp size={16} strokeWidth={1.8} />}
               </motion.span>
             )}
           </motion.span>

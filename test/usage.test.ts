@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { AnswerUsage } from "../shared/types.ts";
 import { Store } from "../server/store.ts";
 import { planLimits } from "../server/usage.ts";
+import { startTurn } from "./start-turn.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -38,7 +39,7 @@ test("a library from before usage was recorded opens and keeps its answers and s
 test("adds up each model and effort across spaces, and skips what was not measured", () => {
   const store = new Store(dir);
   const answer = (space: string, usage: AnswerUsage | null) =>
-    store.finishTurn({ ...store.startTurn(space, "Q"), status: "done", usage });
+    store.finishTurn({ ...startTurn(store, space, "Q"), status: "done", usage });
   const [a, b] = [
     store.createSpace("Drawing", "learn").id,
     store.createSpace("Japanese", "learn").id,

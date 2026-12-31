@@ -61,6 +61,12 @@ Copy `.env.example` to `.env` to change it, then start Co-Bench again.
 
 To look around without Claude, run `bun stand-in`. It gives sample answers and keeps its own library.
 
+## While it answers
+
+Keep writing. What you send while an answer runs waits in a list above the prompt box, with its files, and is sent when its
+turn comes. You can change or cancel it there. The list pauses when you stop an answer, when one fails, when Co-Bench is
+started again, and when the agent asks you something.
+
 ## Skills
 
 Type `/` in the prompt box to pick a skill, such as deep research. "Add or turn off skills" in the same list lets you
