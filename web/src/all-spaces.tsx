@@ -86,7 +86,7 @@ export function AllSpaces({
           New space
         </Button>
       </header>
-      <main className="relative min-h-0 flex-1 overflow-auto px-4 pb-8">
+      <main className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pb-8">
         <div className="mx-auto flex max-w-[1080px] flex-col gap-5 pt-2">
           <SearchField
             value={query}
@@ -103,7 +103,7 @@ export function AllSpaces({
           {error && <Callout tone="danger">{error}</Callout>}
           {wanted && hits ? (
             hits.length ? (
-              <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {hits.map(({ source, excerpt }) => (
                   <div key={source.id} className="flex min-w-0 flex-col gap-1">
                     <SourceCard source={source} onRead={setReading} />
@@ -128,7 +128,7 @@ export function AllSpaces({
                 <p className="text-[14px] text-fg-2">
                   {plural(spaces.length, "space")}, {plural(total, "source")}
                 </p>
-                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {spaces.map((s) => (
                     <li key={s.space.id} className="flex min-w-0 *:flex-1">
                       <SpaceCard

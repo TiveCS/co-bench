@@ -212,7 +212,7 @@ function Found({
     <>
       <Section title="Recommended">
         {best.length ? (
-          <ul className="grid gap-3 @2xl:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-3 @2xl:grid-cols-3">
             {best.map((job) => (
               <li key={job.id} className="flex">
                 <JobCard job={job} onRead={onRead} />
@@ -226,7 +226,7 @@ function Found({
           </p>
         )}
       </Section>
-      <div className="grid gap-8 @2xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-8 @2xl:grid-cols-2">
         <Section title="Your gaps">
           {!!gaps.length && (
             <p className="-mt-1 text-[15px] leading-6">{`What ${counted === 1 ? "one open job asks" : `${counted} open jobs ask`} for and you lack.`}</p>

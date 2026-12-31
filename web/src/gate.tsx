@@ -66,7 +66,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
     }
   };
   return (
-    <main className="grid h-dvh place-items-center overflow-auto bg-page p-4 text-fg">
+    <main className="grid h-dvh place-items-center overflow-x-hidden overflow-y-auto bg-page p-4 text-fg">
       <Arrive fresh className="w-full max-w-[320px]">
         <form
           className="flex flex-col gap-5"

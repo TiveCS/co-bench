@@ -453,7 +453,7 @@ function Home({
   children: React.ReactNode;
 }) {
   return (
-    <main className="relative flex min-h-0 flex-1 flex-col items-center overflow-auto bg-page px-4 pb-8 text-fg">
+    <main className="relative flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto bg-page px-4 pb-8 text-fg">
       <div className="my-auto flex w-full max-w-[680px] flex-col gap-6 py-6">
         <h1 className="text-center text-[34px] leading-[1.1] font-medium tracking-tight text-balance">
           {title}
@@ -1234,7 +1234,7 @@ function SpaceScreen({
           <div
             data-conversation
             style={{ "--dock": `${dock}px` } as React.CSSProperties}
-            className="relative [container-type:size] min-h-0 flex-1 overflow-auto"
+            className="relative [container-type:size] min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
           >
             {/* Moving with the Tab key never lands behind the prompt. On the scroller itself, this would move the page while you type. */}
             <main className="px-4 [&_:focus-visible]:scroll-mb-(--dock)">
@@ -1581,7 +1581,7 @@ function Reply({
       {turn.answer && <Markdown text={turn.answer} />}
       {cards}
       {!!turn.sources.length && (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {turn.sources.map((source, i) => (
             <Arrive
               key={source.id}

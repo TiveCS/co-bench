@@ -137,7 +137,7 @@ export function TwoStepConfirm({
   return (
     <span ref={wrap} className="relative inline-flex shrink-0 align-middle">
       {/* Invisible copies of each step, measured for the width spring. */}
-      <span ref={sizers} aria-hidden className="pointer-events-none invisible absolute left-0 top-0 flex w-max whitespace-nowrap">
+      <span ref={sizers} aria-hidden className="pointer-events-none invisible absolute inset-0 flex overflow-hidden whitespace-nowrap">
         {(["idle", "confirm", "done"] as const).map((k) => (
           <span key={k} className={cn("inline-flex shrink-0 items-center border font-medium tracking-[-0.005em]", sizeCls)}>
             <Row glyph={glyphs[k] ? <span /> : null} size={size}>{labels[k]}</Row>

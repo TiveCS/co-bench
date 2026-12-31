@@ -181,7 +181,7 @@ function Shared({ name, radius, className, children, as = "div" }: SharedProps &
   const Tag = where === "trigger" ? "span" : as;
   if (where === "trigger" && open)
     return (
-      <Tag aria-hidden className={cn(className, "invisible")}>
+      <Tag aria-hidden className={cn("block", className, "invisible")}>
         {children}
       </Tag>
     );

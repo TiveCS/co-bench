@@ -159,7 +159,7 @@ function Panel({
       className="flex flex-col gap-5 rounded-2xl border border-line-2 bg-raised p-4 sm:p-5"
     >
       <div className="flex items-start justify-between gap-3">
-        <h3 className="py-1 text-[20px] leading-6 font-medium">{title}</h3>
+        <h3 className="min-w-0 py-1 text-[20px] leading-6 font-medium">{title}</h3>
         {action}
       </div>
       {children}

@@ -186,3 +186,7 @@ the interviews, turn off the Interview skill in that same list.
 
 `server/` holds the engine, `web/` the page and `shared/` the types both use. The screen uses
 [stealth.pm](https://www.stealth.pm) components, copied into `web/src/components/ui` (changes are listed in its `LICENSE.md`).
+
+**Nothing may scroll sideways.** Not the page, the chat or a panel, at 320 px and wider, whatever text is in them. Only a table, code or a row
+of pictures or labels scrolls sideways, inside its own frame. The browser tests check this at every picture they take, and "nothing an answer can
+show is wider than a phone" fills every screen with the longest text there is. Add each new screen or card to that test.
