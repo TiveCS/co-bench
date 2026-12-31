@@ -5,7 +5,14 @@ import type { Reader } from "./reader.ts";
 import type { Store } from "./store.ts";
 import { Turns } from "./turns.ts";
 
-type Config = { store: Store; agent: Agent; reader: Reader; page: HTMLBundle; port: number; development?: boolean };
+type Config = {
+  store: Store;
+  agent: Agent;
+  reader: Reader;
+  page: HTMLBundle;
+  port: number;
+  development?: boolean;
+};
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 
@@ -19,15 +26,24 @@ export function serve({ store, agent, reader, page, port, development = false }:
   const turns = new Turns(store, agent, reader);
 
   /** Other websites open in the same browser must not reach this program, by any name for this computer. */
-  const local = <R extends Request>(handler: (req: R) => Response | Promise<Response>) => (req: R) => {
-    const { host } = new URL(req.url);
-    const origin = req.headers.get("origin");
-    const known = [`localhost:${server.port}`, `127.0.0.1:${server.port}`];
-    if (!known.includes(host) || (origin && !known.includes(origin.replace("http://", "")))) return new Response("Forbidden", { status: 403 });
-    return handler(req);
-  };
+  const local =
+    <R extends Request>(handler: (req: R) => Response | Promise<Response>) =>
+    (req: R) => {
+      const { host } = new URL(req.url);
+      const origin = req.headers.get("origin");
+      const known = [`localhost:${server.port}`, `127.0.0.1:${server.port}`];
+      if (!known.includes(host) || (origin && !known.includes(origin.replace("http://", ""))))
+        return new Response("Forbidden", { status: 403 });
+      return handler(req);
+    };
 
-  const inSpace = (handler: (space: Space, req: Bun.BunRequest, params: Record<string, string>) => Response | Promise<Response>) =>
+  const inSpace = (
+    handler: (
+      space: Space,
+      req: Bun.BunRequest,
+      params: Record<string, string>,
+    ) => Response | Promise<Response>,
+  ) =>
     local((req: Bun.BunRequest) => {
       const params: Record<string, string> = req.params;
       const space = store.space(params.id);
@@ -45,16 +61,24 @@ export function serve({ store, agent, reader, page, port, development = false }:
         GET: local(() => Response.json(store.spaces())),
         POST: local(async (req) => {
           const name = await field(req, "name", 60);
-          return name ? Response.json(store.createSpace(name)) : Response.json({ error: "Give the space a name of up to 60 characters." }, { status: 400 });
+          return name
+            ? Response.json(store.createSpace(name))
+            : Response.json(
+                { error: "Give the space a name of up to 60 characters." },
+                { status: 400 },
+              );
         }),
       },
       "/api/spaces/:id": { GET: inSpace((space) => Response.json(store.view(space))) },
       "/api/spaces/:id/ask": {
         POST: inSpace(async (space, req) => {
           const question = await field(req, "question", 20_000);
-          if (!question) return Response.json({ error: "Write a question first." }, { status: 400 });
+          if (!question)
+            return Response.json({ error: "Write a question first." }, { status: 400 });
           const turn = turns.start(space, question);
-          return turn ? Response.json(turn) : Response.json({ error: "This space is still answering." }, { status: 409 });
+          return turn
+            ? Response.json(turn)
+            : Response.json({ error: "This space is still answering." }, { status: 409 });
         }),
       },
       "/api/spaces/:id/stop": {
@@ -64,7 +88,9 @@ export function serve({ store, agent, reader, page, port, development = false }:
         }),
       },
       "/api/spaces/:id/search": {
-        GET: inSpace((space, req) => Response.json(store.search(space.id, new URL(req.url).searchParams.get("q") ?? "", 50))),
+        GET: inSpace((space, req) =>
+          Response.json(store.search(space.id, new URL(req.url).searchParams.get("q") ?? "", 50)),
+        ),
       },
       "/api/spaces/:id/sources/:source/text": {
         GET: inSpace((space, _req, params) => {
@@ -78,7 +104,17 @@ export function serve({ store, agent, reader, page, port, development = false }:
           const source = store.source(space.id, params.source);
           const image = source && store.image(source);
           // The picture came from the web. The sandbox keeps a crafted SVG from running as a page.
-          return image ? new Response(image.bytes as BodyInit, { headers: { "content-type": image.type, "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'", "x-content-type-options": "nosniff", "cache-control": "max-age=31536000, immutable" } }) : notFound();
+          return image
+            ? new Response(image.bytes as BodyInit, {
+                headers: {
+                  "content-type": image.type,
+                  "content-security-policy":
+                    "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+                  "x-content-type-options": "nosniff",
+                  "cache-control": "max-age=31536000, immutable",
+                },
+              })
+            : notFound();
         }),
       },
       "/api/spaces/:id/events": {
@@ -88,11 +124,15 @@ export function serve({ store, agent, reader, page, port, development = false }:
           const stream = new ReadableStream({
             start(controller) {
               controller.enqueue(": open\n\n");
-              end = turns.listen(space.id, (turn) => controller.enqueue(`data: ${JSON.stringify(turn)}\n\n`));
+              end = turns.listen(space.id, (turn) =>
+                controller.enqueue(`data: ${JSON.stringify(turn)}\n\n`),
+              );
             },
             cancel: () => end(),
           });
-          return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+          return new Response(stream, {
+            headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+          });
         }),
       },
     },

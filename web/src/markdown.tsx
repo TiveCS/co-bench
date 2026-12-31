@@ -12,6 +12,13 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 });
 
 export function Markdown({ text }: { text: string }) {
-  const html = useMemo(() => DOMPurify.sanitize(marked.parse(text, { async: false }), { FORBID_TAGS: ["style", "form", "input", "button"], FORBID_ATTR: ["style"] }), [text]);
+  const html = useMemo(
+    () =>
+      DOMPurify.sanitize(marked.parse(text, { async: false }), {
+        FORBID_TAGS: ["style", "form", "input", "button"],
+        FORBID_ATTR: ["style"],
+      }),
+    [text],
+  );
   return <Prose size="lg" html={html} />;
 }

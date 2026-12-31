@@ -28,6 +28,8 @@ const server = serve({
   port: Number(values.port),
   development: values.dev,
   page,
-  ...(values["stand-in"] ? { agent: standIn(), reader: standInReader } : { agent: claude(agentFolder), reader: readWeb }),
+  ...(values["stand-in"]
+    ? { agent: standIn(), reader: standInReader }
+    : { agent: claude(agentFolder), reader: readWeb }),
 });
 console.log(`Co-Bench is running at ${server.url}\nYour library is in ${data}`);

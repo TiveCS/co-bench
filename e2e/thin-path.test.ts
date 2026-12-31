@@ -21,7 +21,14 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const start = (name: string, pause = 60) => serve({ store: new Store(join(dir, name)), agent: standIn(pause), reader: standInReader, page, port: 0 });
+const start = (name: string, pause = 60) =>
+  serve({
+    store: new Store(join(dir, name)),
+    agent: standIn(pause),
+    reader: standInReader,
+    page,
+    port: 0,
+  });
 
 async function open(url: URL, width: number, height: number) {
   const tab = await browser.newPage({ viewport: { width, height } });
@@ -32,7 +39,9 @@ async function open(url: URL, width: number, height: number) {
   await tab.goto(url.href);
   const shot = async (name: string) => {
     await tab.waitForTimeout(500);
-    expect(await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    expect(
+      await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+    ).toBeLessThanOrEqual(0);
     if (shots) await tab.screenshot({ path: join(shots, `${name}-${width}.png`) });
   };
   return { tab, errors, shot };
@@ -43,45 +52,57 @@ const ask = async (tab: Page, text: string) => {
   await tab.keyboard.press("Enter");
 };
 
-test.each([[1280, 800], [390, 844]])("ask, save two sources, find one again (%i wide)", async (width, height) => {
-  const server = start(`path-${width}`);
-  const { tab, errors, shot } = await open(server.url, width, height);
-  await tab.getByRole("heading", { name: "What do you want to learn?" }).waitFor();
-  await shot("1-first-run");
-  await ask(tab, "Drawing");
-  await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
-  await shot("2-home");
+test.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "ask, save two sources, find one again (%i wide)",
+  async (width, height) => {
+    const server = start(`path-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await tab.getByRole("heading", { name: "What do you want to learn?" }).waitFor();
+    await shot("1-first-run");
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await shot("2-home");
 
-  await ask(tab, "I can't draw hands");
-  await tab.getByText("A hand is one flat box").waitFor();
-  await tab.getByRole("button", { name: "Library, 2" }).waitFor();
-  await shot("3-found");
+    await ask(tab, "I can't draw hands");
+    await tab.getByText("A hand is one flat box").waitFor();
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+    await shot("3-found");
 
-  await ask(tab, "where is the one where the thumb starts low?");
-  await tab.getByText("This is the one you described.").waitFor();
-  const answer = tab.locator("section").last();
-  expect(await answer.getByRole("button").count()).toBe(1);
-  await answer.getByRole("button", { name: /Hands built from boxes/ }).click();
-  await tab.getByRole("button", { name: "Read transcript" }).waitFor();
-  await shot("4-card");
-  await tab.getByRole("button", { name: "Read transcript" }).click();
-  await tab.getByRole("dialog").getByText("The thumb starts low").waitFor();
-  await shot("5-copy");
-  await tab.keyboard.press("Escape");
-  await tab.getByRole("dialog").waitFor({ state: "detached" });
+    await ask(tab, "where is the one where the thumb starts low?");
+    await tab.getByText("This is the one you described.").waitFor();
+    const answer = tab.locator("section").last();
+    expect(await answer.getByRole("button").count()).toBe(1);
+    await answer.getByRole("button", { name: /Hands built from boxes/ }).click();
+    await tab.getByRole("button", { name: "Read transcript" }).waitFor();
+    await shot("4-card");
+    await tab.getByRole("button", { name: "Read transcript" }).click();
+    await tab.getByRole("dialog").getByText("The thumb starts low").waitFor();
+    await shot("5-copy");
+    await tab.keyboard.press("Escape");
+    await tab.getByRole("dialog").waitFor({ state: "detached" });
 
-  await tab.getByRole("button", { name: "Library, 2" }).click();
-  await tab.getByRole("searchbox").or(tab.getByLabel("Search the library")).first().fill("漫画");
-  await tab.getByRole("dialog").getByText("まず").waitFor();
-  expect(await tab.getByRole("dialog").getByRole("button", { name: /Hands built/ }).count()).toBe(0);
-  await shot("6-library");
+    await tab.getByRole("button", { name: "Library, 2" }).click();
+    await tab.getByRole("searchbox").or(tab.getByLabel("Search the library")).first().fill("漫画");
+    await tab.getByRole("dialog").getByText("まず").waitFor();
+    expect(
+      await tab
+        .getByRole("dialog")
+        .getByRole("button", { name: /Hands built/ })
+        .count(),
+    ).toBe(0);
+    await shot("6-library");
 
-  await tab.reload();
-  await tab.getByText("This is the one you described.").waitFor();
-  expect(errors).toEqual([]);
-  await tab.close();
-  await server.stop(true);
-}, 60_000);
+    await tab.reload();
+    await tab.getByText("This is the one you described.").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
 
 test("an answer survives a page reload and can be stopped", async () => {
   const server = start("stop", 1500);
@@ -105,9 +126,12 @@ test("an answer survives a page reload and can be stopped", async () => {
 test("another website cannot reach the program", async () => {
   const server = start("guard");
   const spaces = new URL("/api/spaces", server.url);
-  const post = (origin: string) => fetch(spaces, { method: "POST", headers: { origin }, body: '{"name":"Drawing"}' });
+  const post = (origin: string) =>
+    fetch(spaces, { method: "POST", headers: { origin }, body: '{"name":"Drawing"}' });
   expect((await post("https://evil.example")).status).toBe(403);
-  expect((await fetch(spaces, { headers: { host: `evil.example:${server.port}` } })).status).toBe(403);
+  expect((await fetch(spaces, { headers: { host: `evil.example:${server.port}` } })).status).toBe(
+    403,
+  );
   expect((await post(server.url.origin)).status).toBe(200);
   await server.stop(true);
 });

@@ -2,16 +2,15 @@
   "name": "co-bench",
   "private": true,
   "type": "module",
-  "engines": {
-    "bun": ">=1.4"
-  },
   "scripts": {
     "start": "bun server/main.ts",
     "stand-in": "bun server/main.ts --stand-in",
     "dev": "bun --hot server/main.ts --dev",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && oxlint --deny-warnings && oxfmt --check",
     "test": "bun test ./test",
-    "e2e": "bun test ./e2e"
+    "e2e": "bun test ./e2e",
+    "lint": "oxlint --deny-warnings",
+    "format": "oxfmt"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.358",
@@ -37,7 +36,12 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/turndown": "^5.0.6",
+    "oxfmt": "^0.85.0",
+    "oxlint": "^1.100.0",
     "playwright": "1.63.0",
     "typescript": "^7.1.2"
+  },
+  "engines": {
+    "bun": ">=1.4"
   }
 }

@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { assertPublic, decode, extract, transcript } from "../server/reader.ts";
 
 test("keeps the article and drops the menu", () => {
-  const paragraph = "<p>Draw a flat box for the palm, then add four short boxes for the fingers, and check the proportions against your own hand.</p>";
+  const paragraph =
+    "<p>Draw a flat box for the palm, then add four short boxes for the fingers, and check the proportions against your own hand.</p>";
   const html = `<html><head><title>Hands</title><meta property="og:image" content="/hand.png"></head><body><nav><a href="/x">Buy brushes</a></nav><article><h2>Palm</h2>${paragraph.repeat(6)}<p>See <a href="/fingers">fingers</a> next, which explains the joints and how far each one bends.</p></article></body></html>`;
   const { text, image } = extract(html, new URL("https://example.com/lessons/hands"));
   expect(text).toContain("## Palm");
@@ -19,11 +20,19 @@ test("reads older Japanese pages", () => {
 });
 
 test("subtitles lose their repeats and keep time marks", () => {
-  const vtt = "WEBVTT\nKind: captions\n\n00:00:01.000 --> 00:00:03.000\nStart with<00:00:02.000><c> a box</c>\n\n00:00:03.000 --> 00:00:05.000\nStart with a box\nfor the palm\n\n00:02:10.000 --> 00:02:12.000\nAdd fingers";
+  const vtt =
+    "WEBVTT\nKind: captions\n\n00:00:01.000 --> 00:00:03.000\nStart with<00:00:02.000><c> a box</c>\n\n00:00:03.000 --> 00:00:05.000\nStart with a box\nfor the palm\n\n00:02:10.000 --> 00:02:12.000\nAdd fingers";
   expect(transcript(vtt)).toBe("[0:01] Start with a box for the palm \n\n[2:10] Add fingers");
 });
 
-test.each(["http://127.0.0.1:4747/", "http://localhost/", "http://192.168.1.1/", "http://[::1]/", "http://[::ffff:127.0.0.1]/", "file:///etc/passwd"])("refuses %s", async (url) => {
+test.each([
+  "http://127.0.0.1:4747/",
+  "http://localhost/",
+  "http://192.168.1.1/",
+  "http://[::1]/",
+  "http://[::ffff:127.0.0.1]/",
+  "file:///etc/passwd",
+])("refuses %s", async (url) => {
   await expect(assertPublic(new URL(url))).rejects.toThrow();
 });
 

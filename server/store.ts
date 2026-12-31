@@ -2,13 +2,28 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { SearchHit, Source, Space, SpaceView, Step, Turn, TurnStatus } from "../shared/types.ts";
+import type {
+  SearchHit,
+  Source,
+  Space,
+  SpaceView,
+  Step,
+  Turn,
+  TurnStatus,
+} from "../shared/types.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
-export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labels"> & { text: string | null; image: Image | null };
+export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labels"> & {
+  text: string | null;
+  image: Image | null;
+};
 
-type SourceRow = Omit<Source, "labels" | "hasCopy" | "hasImage"> & { labels: string; hasCopy: number; imageType: string | null };
+type SourceRow = Omit<Source, "labels" | "hasCopy" | "hasImage"> & {
+  labels: string;
+  hasCopy: number;
+  imageType: string | null;
+};
 type TurnRow = Omit<Turn, "steps" | "sources"> & { steps: string; sourceIds: string };
 
 const SOURCE = "id, spaceId, url, title, kind, reason, labels, hasCopy, imageType, savedAt";
@@ -25,14 +40,21 @@ const toSource = ({ labels, hasCopy, imageType, ...row }: SourceRow): Source => 
 export function canonicalUrl(raw: string): string {
   const url = new URL(raw);
   url.hash = "";
-  for (const key of [...url.searchParams.keys()]) if (/^(utm_.*|fbclid|gclid|si)$/.test(key)) url.searchParams.delete(key);
+  for (const key of Array.from(url.searchParams.keys()))
+    if (/^(utm_.*|fbclid|gclid|si)$/.test(key)) url.searchParams.delete(key);
   const video = youtubeId(url);
   return video ? `https://www.youtube.com/watch?v=${video}` : url.href;
 }
 
 export function youtubeId(url: URL): string | null {
   const host = url.hostname.replace(/^(www|m)\./, "");
-  const id = host === "youtu.be" ? url.pathname.slice(1) : host === "youtube.com" ? (url.searchParams.get("v") ?? url.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1]) : null;
+  const id =
+    host === "youtu.be"
+      ? url.pathname.slice(1)
+      : host === "youtube.com"
+        ? (url.searchParams.get("v") ??
+          url.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1])
+        : null;
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
 
@@ -69,7 +91,10 @@ export class Store {
   }
 
   space(id: string): Space | null {
-    return (this.#db.query("SELECT id, name FROM spaces WHERE id = ?").get(id) as Space | undefined) ?? null;
+    return (
+      (this.#db.query("SELECT id, name FROM spaces WHERE id = ?").get(id) as Space | undefined) ??
+      null
+    );
   }
 
   /** Returns the existing space when the name is taken. */
@@ -83,7 +108,11 @@ export class Store {
   }
 
   sessionId(spaceId: string): string | null {
-    return (this.#db.query("SELECT sessionId FROM spaces WHERE id = ?").get(spaceId) as { sessionId: string | null }).sessionId;
+    return (
+      this.#db.query("SELECT sessionId FROM spaces WHERE id = ?").get(spaceId) as {
+        sessionId: string | null;
+      }
+    ).sessionId;
   }
 
   setSessionId(spaceId: string, sessionId: string | null) {
@@ -91,17 +120,23 @@ export class Store {
   }
 
   sources(spaceId: string): Source[] {
-    const rows = this.#db.query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? ORDER BY rowid DESC`).all(spaceId);
+    const rows = this.#db
+      .query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? ORDER BY rowid DESC`)
+      .all(spaceId);
     return (rows as SourceRow[]).map(toSource);
   }
 
   source(spaceId: string, id: string): Source | null {
-    const row = this.#db.query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? AND id = ?`).get(spaceId, id);
+    const row = this.#db
+      .query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? AND id = ?`)
+      .get(spaceId, id);
     return row ? toSource(row as SourceRow) : null;
   }
 
   sourceByUrl(spaceId: string, url: string): Source | null {
-    const row = this.#db.query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? AND url = ?`).get(spaceId, canonicalUrl(url));
+    const row = this.#db
+      .query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? AND url = ?`)
+      .get(spaceId, canonicalUrl(url));
     return row ? toSource(row as SourceRow) : null;
   }
 
@@ -112,29 +147,55 @@ export class Store {
     const id = randomUUID();
     const url = canonicalUrl(input.url);
     mkdirSync(join(this.#dir, "sources", spaceId), { recursive: true });
-    if (input.text !== null) writeFileSync(this.#path(spaceId, id, "md"), `# ${input.title}\n\n${url}\n\n${input.text}\n`);
+    if (input.text !== null)
+      writeFileSync(this.#path(spaceId, id, "md"), `# ${input.title}\n\n${url}\n\n${input.text}\n`);
     if (input.image) writeFileSync(this.#path(spaceId, id, "image"), input.image.bytes);
     this.#db
       .query(`INSERT INTO sources (${SOURCE}, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, spaceId, url, input.title, input.kind, input.reason, JSON.stringify(input.labels), Number(input.text !== null), input.image?.type ?? null, new Date().toISOString(), input.text ?? "");
+      .run(
+        id,
+        spaceId,
+        url,
+        input.title,
+        input.kind,
+        input.reason,
+        JSON.stringify(input.labels),
+        Number(input.text !== null),
+        input.image?.type ?? null,
+        new Date().toISOString(),
+        input.text ?? "",
+      );
     return this.source(spaceId, id)!;
   }
 
   text(source: Source): string | null {
     if (!source.hasCopy) return null;
-    return (this.#db.query("SELECT body FROM sources WHERE id = ?").get(source.id) as { body: string }).body;
+    return (
+      this.#db.query("SELECT body FROM sources WHERE id = ?").get(source.id) as { body: string }
+    ).body;
   }
 
   image(source: Source): Image | null {
-    const { imageType } = this.#db.query("SELECT imageType FROM sources WHERE id = ?").get(source.id) as { imageType: string | null };
-    return imageType ? { bytes: readFileSync(this.#path(source.spaceId, source.id, "image")), type: imageType } : null;
+    const { imageType } = this.#db
+      .query("SELECT imageType FROM sources WHERE id = ?")
+      .get(source.id) as { imageType: string | null };
+    return imageType
+      ? { bytes: readFileSync(this.#path(source.spaceId, source.id, "image")), type: imageType }
+      : null;
   }
 
   search(spaceId: string, query: string, limit = 10): SearchHit[] {
-    const rows = this.#db.query(`SELECT ${SOURCE}, body FROM sources WHERE spaceId = ?`).all(spaceId) as (SourceRow & { body: string })[];
+    const rows = this.#db
+      .query(`SELECT ${SOURCE}, body FROM sources WHERE spaceId = ?`)
+      .all(spaceId) as (SourceRow & { body: string })[];
     const docs = rows.map(({ body: text, ...row }) => {
       const source = toSource(row as SourceRow);
-      return { source, text, heading: normalize([source.title, source.reason, ...source.labels].join(" ")), body: normalize(text) };
+      return {
+        source,
+        text,
+        heading: normalize([source.title, source.reason, ...source.labels].join(" ")),
+        body: normalize(text),
+      };
     });
     return rank(docs, query)
       .slice(0, limit)
@@ -142,7 +203,9 @@ export class Store {
   }
 
   turns(spaceId: string): Turn[] {
-    const rows = this.#db.query(`SELECT ${TURN} FROM turns WHERE spaceId = ? ORDER BY rowid`).all(spaceId) as TurnRow[];
+    const rows = this.#db
+      .query(`SELECT ${TURN} FROM turns WHERE spaceId = ? ORDER BY rowid`)
+      .all(spaceId) as TurnRow[];
     return rows.map(({ steps, sourceIds, ...row }) => ({
       ...row,
       steps: JSON.parse(steps) as Step[],
@@ -151,15 +214,35 @@ export class Store {
   }
 
   startTurn(spaceId: string, question: string): Turn {
-    const turn: Turn = { id: randomUUID(), spaceId, question, status: "running", steps: [], answer: "", sources: [], error: null };
-    this.#db.query("INSERT INTO turns (id, spaceId, question, status) VALUES (?, ?, ?, 'running')").run(turn.id, spaceId, question);
+    const turn: Turn = {
+      id: randomUUID(),
+      spaceId,
+      question,
+      status: "running",
+      steps: [],
+      answer: "",
+      sources: [],
+      error: null,
+    };
+    this.#db
+      .query("INSERT INTO turns (id, spaceId, question, status) VALUES (?, ?, ?, 'running')")
+      .run(turn.id, spaceId, question);
     return turn;
   }
 
   finishTurn(turn: Turn & { status: Exclude<TurnStatus, "running"> }) {
     this.#db
-      .query("UPDATE turns SET status = ?, steps = ?, answer = ?, sourceIds = ?, error = ? WHERE id = ?")
-      .run(turn.status, JSON.stringify(turn.steps), turn.answer, JSON.stringify(turn.sources.map((s) => s.id)), turn.error, turn.id);
+      .query(
+        "UPDATE turns SET status = ?, steps = ?, answer = ?, sourceIds = ?, error = ? WHERE id = ?",
+      )
+      .run(
+        turn.status,
+        JSON.stringify(turn.steps),
+        turn.answer,
+        JSON.stringify(turn.sources.map((s) => s.id)),
+        turn.error,
+        turn.id,
+      );
   }
 
   #path(spaceId: string, id: string, extension: string) {

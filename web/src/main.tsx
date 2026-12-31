@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { LoginStatus, Source, Space, SpaceView, Step, StepKind, Turn } from "../../shared/types.ts";
+import type {
+  LoginStatus,
+  Source,
+  Space,
+  SpaceView,
+  Step,
+  StepKind,
+  Turn,
+} from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { PromptInput } from "@/components/ui/prompt-input";
@@ -12,7 +20,8 @@ import { Markdown } from "./markdown.tsx";
 import { Library, SavedCopy, SourceCard } from "./sources.tsx";
 
 const LAST_SPACE = "co-bench:space";
-const message = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : "Something went wrong.";
 
 function App() {
   const [login, setLogin] = useState<LoginStatus | null>(null);
@@ -21,7 +30,6 @@ function App() {
   const [error, setError] = useState<string | null>(null);
 
   const checkLogin = useCallback(() => {
-    setLogin(null);
     api.login().then(setLogin, (e) => setLogin({ ok: false, reason: message(e) }));
   }, []);
   useEffect(() => {
@@ -45,31 +53,92 @@ function App() {
 
   const [naming, setNaming] = useState(false);
   const space = spaces?.find((s) => s.id === current) ?? spaces?.[0];
-  const notices = <Notices login={login} error={error} onRetry={checkLogin} />;
+  const notices = (
+    <Notices
+      login={login}
+      error={error}
+      onRetry={() => {
+        setLogin(null);
+        checkLogin();
+      }}
+    />
+  );
   if (!spaces) return <div className="mx-auto max-w-[680px] p-4">{notices}</div>;
-  if (!space || naming) return <NewSpace notices={notices} onCancel={space && (() => setNaming(false))} onCreate={(name) => create(name).then(() => setNaming(false))} />;
-  return <SpaceScreen key={space.id} space={space} spaces={spaces} notices={notices} onSelect={select} onCreate={(name) => (name.trim() ? void create(name.trim()) : setNaming(true))} />;
+  if (!space || naming)
+    return (
+      <NewSpace
+        notices={notices}
+        onCancel={space && (() => setNaming(false))}
+        onCreate={(name) => create(name).then(() => setNaming(false))}
+      />
+    );
+  return (
+    <SpaceScreen
+      key={space.id}
+      space={space}
+      spaces={spaces}
+      notices={notices}
+      onSelect={select}
+      onCreate={(name) => (name.trim() ? void create(name.trim()) : setNaming(true))}
+    />
+  );
 }
 
-function Notices({ login, error, onRetry }: { login: LoginStatus | null; error: string | null; onRetry: () => void }) {
+function Notices({
+  login,
+  error,
+  onRetry,
+}: {
+  login: LoginStatus | null;
+  error: string | null;
+  onRetry: () => void;
+}) {
   return (
     <>
       {error && <Callout tone="danger">{error}</Callout>}
       {login?.ok === false && (
-        <Callout tone="warning" title="Claude is not ready" action={<Button size="sm" onClick={onRetry}>Check again</Button>}>
+        <Callout
+          tone="warning"
+          title="Claude is not ready"
+          action={
+            <Button size="sm" onClick={onRetry}>
+              Check again
+            </Button>
+          }
+        >
           {login.reason}
         </Callout>
       )}
-      {login?.ok && login.mode === "plan" && login.warning && <Callout tone="warning">{login.warning}</Callout>}
-      {login?.ok && login.mode === "stand-in" && <Callout tone="note">Sample answers. Claude is not connected.</Callout>}
+      {login?.ok && login.mode === "plan" && login.warning && (
+        <Callout tone="warning">{login.warning}</Callout>
+      )}
+      {login?.ok && login.mode === "stand-in" && (
+        <Callout tone="note">Sample answers. Claude is not connected.</Callout>
+      )}
     </>
   );
 }
 
-function NewSpace({ notices, onCreate, onCancel }: { notices: React.ReactNode; onCreate: (name: string) => void; onCancel?: () => void }) {
+function NewSpace({
+  notices,
+  onCreate,
+  onCancel,
+}: {
+  notices: React.ReactNode;
+  onCreate: (name: string) => void;
+  onCancel?: () => void;
+}) {
   return (
     <Home title="What do you want to learn?" notices={notices}>
-      <PromptInput autoFocus allowAttachments={false} maxLength={60} placeholder="Name it, such as Drawing" label="Name of the new space" onSend={(m) => onCreate(m.text.trim())} className="text-[16px] [&_textarea]:text-[16px]" />
+      <PromptInput
+        autoFocus
+        allowAttachments={false}
+        maxLength={60}
+        placeholder="Name it, such as Drawing"
+        label="Name of the new space"
+        onSend={(m) => onCreate(m.text.trim())}
+        className="text-[16px] [&_textarea]:text-[16px]"
+      />
       {onCancel && (
         <Button variant="ghost" onClick={onCancel} className="self-center">
           Cancel
@@ -79,11 +148,21 @@ function NewSpace({ notices, onCreate, onCancel }: { notices: React.ReactNode; o
   );
 }
 
-function Home({ title, notices, children }: { title: string; notices: React.ReactNode; children: React.ReactNode }) {
+function Home({
+  title,
+  notices,
+  children,
+}: {
+  title: string;
+  notices: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <main className="flex min-h-0 flex-1 flex-col items-center overflow-auto bg-page px-4 pb-8 text-fg">
       <div className="my-auto flex w-full max-w-[680px] flex-col gap-6 py-6">
-        <h1 className="text-center text-[34px] leading-[1.1] font-medium tracking-tight text-balance">{title}</h1>
+        <h1 className="text-center text-[34px] leading-[1.1] font-medium tracking-tight text-balance">
+          {title}
+        </h1>
         {children}
         {notices}
       </div>
@@ -91,7 +170,19 @@ function Home({ title, notices, children }: { title: string; notices: React.Reac
   );
 }
 
-function SpaceScreen({ space, spaces, notices, onSelect, onCreate }: { space: Space; spaces: Space[]; notices: React.ReactNode; onSelect: (id: string) => void; onCreate: (name: string) => void }) {
+function SpaceScreen({
+  space,
+  spaces,
+  notices,
+  onSelect,
+  onCreate,
+}: {
+  space: Space;
+  spaces: Space[];
+  notices: React.ReactNode;
+  onSelect: (id: string) => void;
+  onCreate: (name: string) => void;
+}) {
   const [view, setView] = useState<SpaceView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -99,12 +190,27 @@ function SpaceScreen({ space, spaces, notices, onSelect, onCreate }: { space: Sp
   const [reading, setReading] = useState<Source | null>(null);
   const last = useRef<HTMLElement>(null);
 
-  const load = useCallback(() => api.space(space.id).then(setView, (e) => setError(message(e))), [space.id]);
+  const load = useCallback(
+    () => api.space(space.id).then(setView, (e) => setError(message(e))),
+    [space.id],
+  );
   const update = useCallback((turn: Turn) => {
-    setView((v) => v && { ...v, turns: v.turns.some((t) => t.id === turn.id) ? v.turns.map((t) => (t.id === turn.id ? turn : t)) : [...v.turns, turn] });
+    setView(
+      (v) =>
+        v && {
+          ...v,
+          turns: v.turns.some((t) => t.id === turn.id)
+            ? v.turns.map((t) => (t.id === turn.id ? turn : t))
+            : [...v.turns, turn],
+        },
+    );
   }, []);
   // Loading on every connect also catches up after the program was restarted.
-  useEffect(() => api.watch(space.id, (turn) => (turn.status === "running" ? update(turn) : void load()), load), [space.id, load, update]);
+  useEffect(
+    () =>
+      api.watch(space.id, (turn) => (turn.status === "running" ? update(turn) : void load()), load),
+    [space.id, load, update],
+  );
 
   const turns = view?.turns ?? [];
   const busy = turns.at(-1)?.status === "running";
@@ -124,11 +230,23 @@ function SpaceScreen({ space, spaces, notices, onSelect, onCreate }: { space: Sp
     }
   };
 
-  const suggestions = view?.sources.length ? [] : ["Find good beginner sources", "What should I learn first?"];
+  const suggestions = view?.sources.length
+    ? []
+    : ["Find good beginner sources", "What should I learn first?"];
   const prompt = (
     <div className="flex w-full flex-col gap-3">
       {error && <Callout tone="danger">{error}</Callout>}
-      <PromptInput value={draft} onValueChange={setDraft} onSend={(m) => void ask(m.text)} generating={busy} onStop={() => void api.stop(space.id)} allowAttachments={false} placeholder="Ask, or describe something you saved" minRows={turns.length ? 1 : 2} className="text-[16px] [&_textarea]:text-[16px]" />
+      <PromptInput
+        value={draft}
+        onValueChange={setDraft}
+        onSend={(m) => void ask(m.text)}
+        generating={busy}
+        onStop={() => void api.stop(space.id)}
+        allowAttachments={false}
+        placeholder="Ask, or describe something you saved"
+        minRows={turns.length ? 1 : 2}
+        className="text-[16px] [&_textarea]:text-[16px]"
+      />
       {!turns.length && !!suggestions.length && (
         <Suggestions onPick={(text) => void ask(text)}>
           {suggestions.map((s) => (
@@ -145,9 +263,20 @@ function SpaceScreen({ space, spaces, notices, onSelect, onCreate }: { space: Sp
     <div className="flex h-dvh flex-col bg-page text-fg">
       <header className="flex items-center justify-between gap-3 px-4 py-3">
         <div className="w-44">
-          <WorkspaceSwitcher compact shortcut={false} aria-label="Space" workspaces={spaces} value={space.id} onValueChange={onSelect} onCreate={onCreate} />
+          <WorkspaceSwitcher
+            compact
+            shortcut={false}
+            aria-label="Space"
+            workspaces={spaces}
+            value={space.id}
+            onValueChange={onSelect}
+            onCreate={onCreate}
+          />
         </div>
-        <Button variant="secondary" onClick={() => setLibrary(true)}>{`Library, ${view?.sources.length ?? 0}`}</Button>
+        <Button
+          variant="secondary"
+          onClick={() => setLibrary(true)}
+        >{`Library, ${view?.sources.length ?? 0}`}</Button>
       </header>
       {view && !turns.length && (
         <Home title="What are you stuck on?" notices={notices}>
@@ -159,9 +288,19 @@ function SpaceScreen({ space, spaces, notices, onSelect, onCreate }: { space: Sp
           <main className="min-h-0 flex-1 overflow-auto px-4">
             <div className="mx-auto flex max-w-[680px] flex-col gap-8 py-6">
               {turns.map((turn, i) => (
-                <section key={turn.id} ref={i === turns.length - 1 ? last : undefined} className="flex scroll-mt-4 flex-col gap-4">
-                  <p className="max-w-[85%] self-end rounded-2xl bg-fg px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-page">{turn.question}</p>
-                  <Reply turn={turn} onRead={setReading} onRetry={i === turns.length - 1 ? () => void ask(turn.question) : undefined} />
+                <section
+                  key={turn.id}
+                  ref={i === turns.length - 1 ? last : undefined}
+                  className="flex scroll-mt-4 flex-col gap-4"
+                >
+                  <p className="max-w-[85%] self-end rounded-2xl bg-fg px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-page">
+                    {turn.question}
+                  </p>
+                  <Reply
+                    turn={turn}
+                    onRead={setReading}
+                    onRetry={i === turns.length - 1 ? () => void ask(turn.question) : undefined}
+                  />
                 </section>
               ))}
             </div>
@@ -172,23 +311,60 @@ function SpaceScreen({ space, spaces, notices, onSelect, onCreate }: { space: Sp
           </footer>
         </>
       )}
-      {view && <Library spaceId={space.id} sources={view.sources} open={library} onOpenChange={setLibrary} onRead={setReading} onAsk={(q) => void ask(q)} />}
+      {view && (
+        <Library
+          spaceId={space.id}
+          sources={view.sources}
+          open={library}
+          onOpenChange={setLibrary}
+          onRead={setReading}
+          onAsk={(q) => void ask(q)}
+        />
+      )}
       <SavedCopy source={reading} onClose={() => setReading(null)} />
     </div>
   );
 }
 
-const STEP: Record<StepKind, string> = { library: "Looking in your library", web: "Searching the web", read: "Reading", save: "Saving" };
+const STEP: Record<StepKind, string> = {
+  library: "Looking in your library",
+  web: "Searching the web",
+  read: "Reading",
+  save: "Saving",
+};
 
 /** Repeated steps of one kind read as one line that keeps changing. */
-const grouped = (steps: Step[]) => steps.reduce<Step[]>((out, step) => (out.at(-1)?.kind === step.kind ? [...out.slice(0, -1), step] : [...out, step]), []);
+const grouped = (steps: Step[]) =>
+  steps.reduce<Step[]>(
+    (out, step) => (out.at(-1)?.kind === step.kind ? [...out.slice(0, -1), step] : [...out, step]),
+    [],
+  );
 
-function Reply({ turn, onRead, onRetry }: { turn: Turn; onRead: (source: Source) => void; onRetry?: () => void }) {
+function Reply({
+  turn,
+  onRead,
+  onRetry,
+}: {
+  turn: Turn;
+  onRead: (source: Source) => void;
+  onRetry?: () => void;
+}) {
   if (turn.status === "running") {
     const steps = grouped(turn.steps);
     return (
       <TaskSteps aria-label="What the agent is doing">
-        {steps.length ? steps.map((s, i) => <TaskStep key={i} status={i === steps.length - 1 ? "active" : "done"} label={STEP[s.kind]} description={s.detail} />) : <TaskStep status="active" label="Thinking" />}
+        {steps.length ? (
+          steps.map((s, i) => (
+            <TaskStep
+              key={i}
+              status={i === steps.length - 1 ? "active" : "done"}
+              label={STEP[s.kind]}
+              description={s.detail}
+            />
+          ))
+        ) : (
+          <TaskStep status="active" label="Thinking" />
+        )}
       </TaskSteps>
     );
   }
@@ -206,7 +382,16 @@ function Reply({ turn, onRead, onRetry }: { turn: Turn; onRead: (source: Source)
         </div>
       )}
       {turn.status !== "done" && (
-        <Callout tone={turn.status === "failed" ? "danger" : "note"} action={onRetry && <Button size="sm" onClick={onRetry}>Ask again</Button>}>
+        <Callout
+          tone={turn.status === "failed" ? "danger" : "note"}
+          action={
+            onRetry && (
+              <Button size="sm" onClick={onRetry}>
+                Ask again
+              </Button>
+            )
+          }
+        >
           {turn.error ?? "This answer was stopped."}
         </Callout>
       )}

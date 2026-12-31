@@ -25,7 +25,10 @@ export class Turns {
   start(space: Space, question: string): Turn | null {
     if (this.#running.has(space.id)) return null;
     const history = this.#store.turns(space.id);
-    const running = { turn: this.#store.startTurn(space.id, question), abort: new AbortController() };
+    const running = {
+      turn: this.#store.startTurn(space.id, question),
+      abort: new AbortController(),
+    };
     this.#running.set(space.id, running);
     void this.#run(space, running, history);
     return running.turn;
@@ -66,7 +69,10 @@ export class Turns {
     } catch (error) {
       status = abort.signal.aborted ? "stopped" : "failed";
       if (status === "failed") {
-        turn.error = error instanceof AgentError ? error.message : `Something went wrong. ${error instanceof Error ? error.message : ""}`.trim();
+        turn.error =
+          error instanceof AgentError
+            ? error.message
+            : `Something went wrong. ${error instanceof Error ? error.message : ""}`.trim();
         console.error(error);
       }
     }

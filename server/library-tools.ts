@@ -4,7 +4,14 @@ import type { Store } from "./store.ts";
 
 const PAGE = 20_000;
 
-const describe = (s: Source) => ({ id: s.id, title: s.title, kind: s.kind, labels: s.labels, reason: s.reason, url: s.url });
+const describe = (s: Source) => ({
+  id: s.id,
+  title: s.title,
+  kind: s.kind,
+  labels: s.labels,
+  reason: s.reason,
+  url: s.url,
+});
 
 export type SaveInput = { url: string; title: string; reason: string; labels: string[] };
 
@@ -27,7 +34,8 @@ export class LibraryTools {
   search(query: string): string {
     this.#onStep({ kind: "library", detail: query });
     const hits = this.#store.search(this.#spaceId, query);
-    if (!hits.length) return "Nothing saved matches. Try other words, or the other language, before you say it is not there.";
+    if (!hits.length)
+      return "Nothing saved matches. Try other words, or the other language, before you say it is not there.";
     return JSON.stringify(hits.map((h) => ({ ...describe(h.source), excerpt: h.excerpt })));
   }
 
@@ -39,9 +47,13 @@ export class LibraryTools {
     const source = this.#require(id);
     this.#onStep({ kind: "read", detail: source.title });
     const text = this.#store.text(source);
-    if (text === null) return "Only the link was saved for this source. You have not read it, so do not describe what is inside.";
+    if (text === null)
+      return "Only the link was saved for this source. You have not read it, so do not describe what is inside.";
     const end = start + PAGE;
-    return text.slice(start, end) + (end < text.length ? `\n\n[More follows. Continue with start=${end}.]` : "");
+    return (
+      text.slice(start, end) +
+      (end < text.length ? `\n\n[More follows. Continue with start=${end}.]` : "")
+    );
   }
 
   async save(input: SaveInput): Promise<string> {
@@ -54,7 +66,9 @@ export class LibraryTools {
     const page = await this.#reader(input.url);
     const source = this.#store.saveSource(this.#spaceId, { ...input, ...page });
     this.shown.set(source.id, source);
-    return source.hasCopy ? `Saved with id ${source.id}. It starts: ${page.text!.slice(0, 600)}` : `Saved the link only, with id ${source.id}. No transcript was available, so say you have not checked what is inside.`;
+    return source.hasCopy
+      ? `Saved with id ${source.id}. It starts: ${page.text!.slice(0, 600)}`
+      : `Saved the link only, with id ${source.id}. No transcript was available, so say you have not checked what is inside.`;
   }
 
   show(ids: string[]): string {

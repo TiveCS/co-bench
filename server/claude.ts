@@ -1,11 +1,20 @@
-import { createSdkMcpServer, type Options, type Query, query, type SDKUserMessage, tool } from "@anthropic-ai/claude-agent-sdk";
+import {
+  createSdkMcpServer,
+  type Options,
+  type Query,
+  query,
+  type SDKUserMessage,
+  tool,
+} from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { LoginStatus, Turn } from "../shared/types.ts";
 import { type Agent, AgentError, type Ask } from "./agent.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import { planOnlyEnv, requirePlan, requireWithinPlan } from "./plan-guard.ts";
 
-const instructions = (space: string) => `You are the agent of one learning space in Co-Bench, named "${space}". The user is a beginner who dislikes long text. Teach the way a good teacher would at a whiteboard.
+const instructions = (
+  space: string,
+) => `You are the agent of one learning space in Co-Bench, named "${space}". The user is a beginner who dislikes long text. Teach the way a good teacher would at a whiteboard.
 
 ## Answering
 - Start with one or two short sentences that answer the question directly. Then, only if useful, one short list, one small table, or one thing to try now.
@@ -30,16 +39,38 @@ const libraryServer = (library: LibraryTools) =>
   createSdkMcpServer({
     name: "library",
     tools: [
-      tool("search_library", "Search the titles, labels, reasons and full text of saved sources. Pass a few key words.", { query: z.string() }, async (a) => text(library.search(a.query))),
-      tool("list_library", "List every saved source, newest first.", {}, async () => text(library.list())),
-      tool("read_source", "Read the saved text or transcript of one source.", { id: z.string(), start: z.number().int().min(0).optional() }, async (a) => text(library.read(a.id, a.start))),
+      tool(
+        "search_library",
+        "Search the titles, labels, reasons and full text of saved sources. Pass a few key words.",
+        { query: z.string() },
+        async (a) => text(library.search(a.query)),
+      ),
+      tool("list_library", "List every saved source, newest first.", {}, async () =>
+        text(library.list()),
+      ),
+      tool(
+        "read_source",
+        "Read the saved text or transcript of one source.",
+        { id: z.string(), start: z.number().int().min(0).optional() },
+        async (a) => text(library.read(a.id, a.start)),
+      ),
       tool(
         "save_source",
         "Save a web page or YouTube video with a readable copy, and show it to the user. Fails when the page cannot be read.",
-        { url: z.url(), title: z.string().min(1).max(200), reason: z.string().min(1).max(200), labels: z.array(z.string().min(1).max(30)).max(3) },
+        {
+          url: z.url(),
+          title: z.string().min(1).max(200),
+          reason: z.string().min(1).max(200),
+          labels: z.array(z.string().min(1).max(30)).max(3),
+        },
         async (a) => text(await library.save(a)),
       ),
-      tool("show_sources", "Show saved sources to the user as cards.", { ids: z.array(z.string()).min(1).max(6) }, async (a) => text(library.show(a.ids))),
+      tool(
+        "show_sources",
+        "Show saved sources to the user as cards.",
+        { ids: z.array(z.string()).min(1).max(6) },
+        async (a) => text(library.show(a.ids)),
+      ),
     ],
   });
 
@@ -62,11 +93,14 @@ const options = (cwd: string, abortController: AbortController): Options => ({
 function guarded(prompt: string | null, start: Options) {
   const checked = Promise.withResolvers<string>();
   checked.promise.catch(() => {});
-  const done = new Promise<void>((resolve) => start.abortController!.signal.addEventListener("abort", () => resolve()));
+  const done = new Promise<void>((resolve) =>
+    start.abortController!.signal.addEventListener("abort", () => resolve()),
+  );
   async function* messages(): AsyncGenerator<SDKUserMessage> {
     await Promise.race([checked.promise, done]);
     if (prompt === null) return void (await done);
-    if (!start.abortController!.signal.aborted) yield { type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null };
+    if (!start.abortController!.signal.aborted)
+      yield { type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null };
   }
   const run = query({ prompt: messages(), options: start });
   const plan = run.accountInfo().then(requirePlan);
@@ -82,7 +116,13 @@ export function claude(cwd: string): Agent {
       try {
         return { ok: true, mode: "plan", plan: await plan, warning: await extraUsageWarning(run) };
       } catch (error) {
-        return { ok: false, reason: error instanceof AgentError ? error.message : `Claude could not start. ${error instanceof Error ? error.message : ""}` };
+        return {
+          ok: false,
+          reason:
+            error instanceof AgentError
+              ? error.message
+              : `Claude could not start. ${error instanceof Error ? error.message : ""}`,
+        };
       } finally {
         abort.abort();
       }
@@ -93,7 +133,12 @@ export function claude(cwd: string): Agent {
         return await runTurn(cwd, ask, ask.sessionId);
       } catch (error) {
         // Claude Code deletes old conversations. Start a new one from what this space remembers.
-        if (!ask.sessionId || !(error instanceof Error) || !/no conversation found/i.test(error.message)) throw error;
+        if (
+          !ask.sessionId ||
+          !(error instanceof Error) ||
+          !/no conversation found/i.test(error.message)
+        )
+          throw error;
         ask.onSession(null);
         return runTurn(cwd, ask, null);
       }
@@ -107,13 +152,16 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
   ask.signal.addEventListener("abort", stop);
   if (ask.signal.aborted) stop();
   try {
-    const { run, plan } = guarded(sessionId ? ask.question : withHistory(ask.question, ask.history), {
-      ...options(cwd, abort),
-      ...(sessionId && { resume: sessionId }),
-      systemPrompt: instructions(ask.spaceName),
-      mcpServers: { library: libraryServer(ask.tools) },
-      maxTurns: 40,
-    });
+    const { run, plan } = guarded(
+      sessionId ? ask.question : withHistory(ask.question, ask.history),
+      {
+        ...options(cwd, abort),
+        ...(sessionId && { resume: sessionId }),
+        systemPrompt: instructions(ask.spaceName),
+        mcpServers: { library: libraryServer(ask.tools) },
+        maxTurns: 40,
+      },
+    );
     const answer = readAnswer(run, ask);
     answer.catch(() => {});
     // When the program itself ends early, the answer holds the real reason.
@@ -130,22 +178,32 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
 async function readAnswer(run: Query, ask: Ask): Promise<string> {
   for await (const message of run) {
     if (message.type === "system" && message.subtype === "init") {
-      if (message.apiKeySource !== "none" && message.apiKeySource !== "oauth") throw new AgentError("Claude switched to an API key, so this was stopped.");
+      if (message.apiKeySource !== "none" && message.apiKeySource !== "oauth")
+        throw new AgentError("Claude switched to an API key, so this was stopped.");
       ask.onSession(message.session_id);
     } else if (message.type === "rate_limit_event") {
       requireWithinPlan(message.rate_limit_info);
     } else if (message.type === "assistant") {
-      if (message.error === "authentication_failed") throw new AgentError("Your Claude login has ended. Run `claude` in a terminal, type /login, then try again.");
-      if (message.error === "rate_limit" || message.error === "billing_error") throw new AgentError("Your Claude plan's limit is reached. Try again after it resets.");
+      if (message.error === "authentication_failed")
+        throw new AgentError(
+          "Your Claude login has ended. Run `claude` in a terminal, type /login, then try again.",
+        );
+      if (message.error === "rate_limit" || message.error === "billing_error")
+        throw new AgentError("Your Claude plan's limit is reached. Try again after it resets.");
       for (const block of message.message.content) {
         if (block.type !== "tool_use") continue;
         const input = block.input as { query?: string; url?: string };
         if (block.name === "WebSearch") ask.onStep({ kind: "web", detail: input.query ?? "" });
-        if (block.name === "WebFetch") ask.onStep({ kind: "read", detail: URL.parse(input.url ?? "")?.hostname ?? "" });
+        if (block.name === "WebFetch")
+          ask.onStep({ kind: "read", detail: URL.parse(input.url ?? "")?.hostname ?? "" });
       }
     } else if (message.type === "result") {
       if (message.subtype === "success" && !message.is_error) return message.result;
-      throw new Error(message.subtype === "success" ? message.result : message.errors.join(" ") || message.subtype);
+      throw new Error(
+        message.subtype === "success"
+          ? message.result
+          : message.errors.join(" ") || message.subtype,
+      );
     }
   }
   throw new Error("Claude stopped before it answered.");
@@ -154,7 +212,9 @@ async function readAnswer(run: Query, ask: Ask): Promise<string> {
 async function extraUsageWarning(run: Query): Promise<string | null> {
   try {
     const usage = await run.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET();
-    return usage.rate_limits?.extra_usage?.is_enabled ? "Paid extra usage is on in your Claude account. Turn it off in your Claude settings to be sure you never pay more than your plan." : null;
+    return usage.rate_limits?.extra_usage?.is_enabled
+      ? "Paid extra usage is on in your Claude account. Turn it off in your Claude settings to be sure you never pay more than your plan."
+      : null;
   } catch {
     return null;
   }
