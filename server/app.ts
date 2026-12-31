@@ -235,10 +235,11 @@ export function serve({ store, agent, reader, skills, page, port, development = 
       "/api/spaces/:id/sources/:source/shelf": {
         POST: inSpace(async (space, req, params) => {
           const shelf = ShelfInput.safeParse(await req.json().catch(() => null));
-          const source = store.source(space.id, params.source);
-          if (!shelf.success || !source) return notFound();
-          if (shelf.data.on) store.share(space.id, source, null);
-          else store.unshare(space.id, source.id);
+          if (!shelf.success) return notFound();
+          const id = params.source!;
+          if (shelf.data.on) {
+            if (!store.putBack(space.id, id)) return notFound();
+          } else store.remove(space.id, id);
           return new Response(null, { status: 204 });
         }),
       },

@@ -89,7 +89,7 @@ export class LibraryTools {
       this.shown.set(source.id, source);
       return existing.here
         ? `Already in the library with id ${source.id}.`
-        : `The space "${source.from}" had already saved it, so it is now in this library too, with id ${source.id}.`;
+        : `${source.from ? `The space "${source.from}"` : "This space"} had already saved it, so it is now in this library too, with id ${source.id}.`;
     }
     this.#onStep({ kind: "save", detail: input.title });
     const page = await this.#reader(input.url);
@@ -131,6 +131,17 @@ export class LibraryTools {
       this.shown.set(added.id, added);
     }
     return "Added. The user will see them as cards under your answer.";
+  }
+
+  /** The user can undo this for 30 days. */
+  delete(ids: string[]): string {
+    const sources = ids.map((id) => this.#requireHere(id));
+    for (const source of sources) {
+      this.#onStep({ kind: "delete", detail: source.title });
+      this.#store.remove(this.#spaceId, source.id);
+      this.shown.delete(source.id);
+    }
+    return `Deleted: ${sources.map((s) => s.title).join(", ")}. The user can restore what this space saved for 30 days, under Recently deleted in the library.`;
   }
 
   /** Keeps a file the user attached, now or earlier. `text` is what the agent saw, which makes a picture searchable. */

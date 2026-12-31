@@ -8,9 +8,10 @@ import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { useEffect, useState } from "react";
 import type { KeptCard } from "../../shared/cards.ts";
-import type { SearchHit, Source } from "../../shared/types.ts";
+import { KEEP_DELETED_DAYS, type SearchHit, type Source } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Combobox } from "@/components/ui/combobox";
@@ -69,7 +70,7 @@ export function SourceCard({
 }: {
   source: Source;
   onRead: (source: Source) => void;
-  /** Adds another space's source to this library, or takes it out again. */
+  /** Puts it in this library, or takes it out again. */
   onShelve: (source: Source, on: boolean) => void;
   /** The control that moves it to another folder, where moving makes sense. */
   mover?: React.ReactNode;
@@ -129,17 +130,22 @@ export function SourceCard({
                   {KINDS[source.kind].read}
                 </Button>
               )}
-              {source.from && (
+              {
                 <Button
                   variant={source.here ? "ghost" : "secondary"}
+                  leadingIcon={source.here && !source.from && <TrashIcon size={16} />}
                   onClick={() => {
                     setOpen(false);
                     onShelve(source, !source.here);
                   }}
                 >
-                  {source.here ? "Take out of this library" : "Add to this library"}
+                  {!source.here
+                    ? "Add to this library"
+                    : source.from
+                      ? "Take out of this library"
+                      : "Delete"}
                 </Button>
-              )}
+              }
             </div>
             {source.here && mover}
           </MorphDialogFade>
@@ -186,6 +192,7 @@ function FolderCard({
 export function Library({
   spaceId,
   sources,
+  deleted,
   open,
   onOpenChange,
   onRead,
@@ -195,6 +202,7 @@ export function Library({
 }: {
   spaceId: string;
   sources: Source[];
+  deleted: Source[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRead: (source: Source) => void;
@@ -219,6 +227,7 @@ export function Library({
   }, [spaceId, wanted, sources]);
 
   const [opened, setOpened] = useState<string | null>(null);
+  const [bin, setBin] = useState(false);
   const folders = [...Map.groupBy(sources, (s) => s.folder)].flatMap(([name, inside]) =>
     name === null ? [] : { id: name, inside },
   );
@@ -327,6 +336,41 @@ export function Library({
                   description="Ask for something and the best sources land here."
                 />
               ))}
+            {!searching && !folder && !!deleted.length && (
+              <section className="flex flex-col gap-2 border-t border-line pt-4">
+                <Button
+                  variant="ghost"
+                  className="self-start"
+                  aria-expanded={bin}
+                  leadingIcon={<TrashIcon size={16} />}
+                  onClick={() => setBin(!bin)}
+                >
+                  {`Recently deleted, ${deleted.length}`}
+                </Button>
+                {bin && (
+                  <>
+                    <p className="px-2.5 text-[14px] text-fg-2">
+                      Gone for good after {KEEP_DELETED_DAYS} days.
+                    </p>
+                    <ul>
+                      {deleted.map((source) => (
+                        <li key={source.id} className="flex items-center gap-3 px-2.5 py-1.5">
+                          <span className="min-w-0 flex-1 truncate text-[15px]">
+                            {source.title}
+                          </span>
+                          <Button
+                            aria-label={`Restore ${source.title}`}
+                            onClick={() => onShelve(source, true)}
+                          >
+                            Restore
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </section>
+            )}
           </div>
         </SheetBody>
       </SheetContent>

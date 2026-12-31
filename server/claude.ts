@@ -84,6 +84,7 @@ ${library || "- Empty."}
 - Everything goes into a folder named after what the user would look for, in one or two words, such as Hands or Docker. Name folders by subject, never by kind, such as Videos. Reuse a folder before you make a new one.
 - If anything above is not in a folder, call organize this turn. When a folder grows past about 12, split it. When two mean the same or hold one item each, merge them. Leave folders that work alone, because the user learns where things are.
 - The user can move things too. Keep their choices.
+- Call delete_sources only when the user asks you to delete something, and only for what they clearly mean. If you think something is worth deleting, such as a duplicate, suggest it in one sentence.
 
 ## What you know about the user
 - Today is ${new Date().toDateString()}. This is what the user has told you, with the date of each fact:
@@ -239,6 +240,12 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
             .max(20),
         },
         async (a) => text(library.organize(a.moves)),
+      ),
+      tool(
+        "delete_sources",
+        "Delete sources from this library. Only when the user asked for it.",
+        { ids: z.array(z.string()).min(1).max(50) },
+        async (a) => text(library.delete(a.ids)),
       ),
       tool(
         "show_sources",

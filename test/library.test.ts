@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,10 +91,59 @@ test("a source can be in two libraries without a copy, each with its own folder"
   expect(store.source(space, saved.id)!.folder).toBe("Hands");
   expect(store.source(other, saved.id)!.folder).toBe("Shapes");
 
-  store.unshare(other, saved.id);
-  store.unshare(space, saved.id);
+  store.remove(other, saved.id);
+  store.remove(space, saved.id);
   expect(store.sources(other)).toEqual([]);
-  expect(store.sources(space)).toHaveLength(1);
+  expect(store.sources(space)).toEqual([]);
+});
+
+test("a deleted source can come back, and is erased with its files after 30 days", () => {
+  const page = source({ title: "Palm", folder: "Hands" });
+  const saved = store.saveSource(space, page);
+  store.remove(space, saved.id);
+  expect(store.sources(space)).toEqual([]);
+  expect(titles("palm")).toEqual([]);
+  expect(store.source(space, saved.id)).toBeNull();
+  expect(store.deleted(space).map((s) => s.id)).toEqual([saved.id]);
+  expect(store.restore(space, saved.id)).toBe(true);
+  expect(store.sources(space)).toMatchObject([{ id: saved.id, folder: "Hands" }]);
+
+  store.remove(space, saved.id);
+  const again = store.saveSource(space, page);
+  expect(again.id).not.toBe(saved.id);
+  expect(store.deleted(space)).toEqual([]);
+
+  store.remove(space, again.id);
+  const files = () => readdirSync(join(dir, "sources", space));
+  const reopen = (days: number) => {
+    store.close();
+    setSystemTime(new Date(Date.now() + days * 86_400_000));
+    store = new Store(dir);
+    setSystemTime();
+  };
+  reopen(29);
+  expect(files()).toEqual([`${again.id}.md`]);
+  reopen(31);
+  expect(store.deleted(space)).toEqual([]);
+  expect(files()).toEqual([]);
+});
+
+test("deleting a source leaves it in the other spaces that have it", () => {
+  const other = store.createSpace("Cloud").id;
+  const saved = store.saveSource(space, source({ title: "Palm" }));
+  store.share(other, saved, null);
+  store.remove(space, saved.id);
+  expect(store.sources(space)).toEqual([]);
+  expect(store.sources(other)).toMatchObject([{ id: saved.id, from: "Drawing" }]);
+  expect(store.text(store.source(other, saved.id)!)).toBe("Some text");
+  expect(store.deleted(space)).toHaveLength(1);
+  store.remove(other, saved.id);
+  expect(store.putBack(other, saved.id)).toBe(true);
+  expect(store.sources(other)).toHaveLength(1);
+  expect(store.putBack(other, "unknown")).toBe(false);
+  // Saving the same page again brings the old one back, since it was never gone.
+  store.share(space, store.sourceByUrl(space, saved.url!)!, "Hands");
+  expect(store.sources(space)).toMatchObject([{ id: saved.id, from: null, folder: "Hands" }]);
 });
 
 test("this library's matches come before other spaces', and the same page shows once", () => {

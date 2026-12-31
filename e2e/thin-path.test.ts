@@ -518,6 +518,24 @@ test.concurrent.each([
     await library.getByRole("button", { name: /^Hand from boxes.*From Drawing/s }).click();
     await tab.getByRole("button", { name: "Take out of this library" }).click();
     await others.getByRole("button", { name: /^Hand from boxes/ }).waitFor();
+    await tab.getByRole("button", { name: "Undo" }).click();
+    await library.getByRole("button", { name: /^Hand from boxes.*From Drawing/s }).waitFor();
+    await tab.keyboard.press("Escape");
+
+    await tab.getByRole("combobox", { name: "Space" }).click();
+    await tab.getByRole("option", { name: /Drawing/ }).click();
+    await tab.getByRole("button", { name: "Library, 2" }).click();
+    await library.getByRole("button", { name: /^Hand from boxes/ }).click();
+    await shot("37-delete");
+    await tab.getByRole("button", { name: "Delete", exact: true }).click();
+    await library.getByRole("button", { name: "Recently deleted, 1" }).click();
+    await shot("38-deleted");
+    await library.getByRole("button", { name: "Restore Hand from boxes" }).click();
+    await library.getByRole("button", { name: /^Hand from boxes/ }).waitFor();
+    await tab.keyboard.press("Escape");
+    await ask(tab, "Delete path");
+    await tab.getByText("You can restore it from the library.").waitFor();
+    await tab.getByRole("button", { name: "Library, 1" }).waitFor();
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);

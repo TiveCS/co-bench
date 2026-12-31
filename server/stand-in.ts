@@ -268,6 +268,11 @@ export const standIn = (pause = 700): Agent => ({
       });
       return write(`I used ${skill}. Start with boxes. I am fairly sure.`);
     }
+    if (/^delete /i.test(question)) {
+      const [hit] = JSON.parse(tools.search(question.slice(7)));
+      tools.delete([hit.id]);
+      return write("Deleted. You can restore it from the library.");
+    }
     const card = SAMPLE_CARDS.find((c) => c.when.test(question));
     if (card) {
       await step();

@@ -32,7 +32,8 @@ export type Source = {
 };
 
 export type TurnStatus = "running" | "done" | "stopped" | "failed";
-export type StepKind = "library" | "web" | "read" | "save" | "remember" | "organize" | "skill";
+export type StepKind =
+  "library" | "web" | "read" | "save" | "remember" | "organize" | "delete" | "skill";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused and costs far less. */
@@ -88,7 +89,16 @@ export type Fact = {
   updatedAt: string;
 };
 
-export type SpaceView = { space: Space; sources: Source[]; turns: Turn[]; facts: Fact[] };
+export const KEEP_DELETED_DAYS = 30;
+
+export type SpaceView = {
+  space: Space;
+  sources: Source[];
+  /** Deleted from this library in the last 30 days, newest first. */
+  deleted: Source[];
+  turns: Turn[];
+  facts: Fact[];
+};
 
 export type PlanLimit = { label: string; usedPercent: number; resetsAt: string | null };
 

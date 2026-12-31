@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { KEEP_DELETED_DAYS } from "../shared/types.ts";
 import type {
   Attachment,
   Fact,
@@ -50,8 +51,12 @@ const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, she
   CASE WHEN s.spaceId <> $space THEN spaces.name END AS "from"`;
 const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
   LEFT JOIN shelves ON shelves.sourceId = s.id AND shelves.spaceId = $space`;
+// A deleted source lives on for as long as another space has it.
+const ALIVE = "(s.deletedAt IS NULL OR s.id IN (SELECT sourceId FROM shared))";
 const TURN =
   "id, spaceId, question, status, steps, answer, cards, sourceIds, error, usage, startedAt, finishedAt";
+
+const oldestDeleted = () => new Date(Date.now() - KEEP_DELETED_DAYS * 86_400_000).toISOString();
 
 const toSource = ({ labels, here, hasCopy, imageType, ...row }: SourceRow): Source => ({
   ...row,
@@ -179,6 +184,19 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 7) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN deletedAt TEXT;
+        DROP VIEW shelves;
+        CREATE VIEW shelves AS
+          SELECT spaceId, id AS sourceId, folder, savedAt AS addedAt FROM sources WHERE deletedAt IS NULL
+          UNION ALL SELECT spaceId, sourceId, folder, addedAt FROM shared;
+        PRAGMA user_version = 7;
+        COMMIT;
+      `);
+    }
+    this.#erase("s.deletedAt < ?", oldestDeleted());
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
   }
@@ -208,6 +226,7 @@ export class Store {
     return {
       space,
       sources: this.sources(space.id),
+      deleted: this.deleted(space.id),
       turns: this.turns(space.id),
       facts: this.facts(space.id),
     };
@@ -256,7 +275,7 @@ export class Store {
   #find(space: string, where: string, value?: string): Source[] {
     const rows = this.#db
       .query(
-        `SELECT ${SOURCE} FROM ${SOURCES} WHERE ${where}
+        `SELECT ${SOURCE} FROM ${SOURCES} WHERE ${ALIVE} AND ${where}
         ORDER BY here DESC, shelves.addedAt DESC, s.rowid DESC`,
       )
       .all({ $space: space, ...(value !== undefined && { $value: value }) });
@@ -280,6 +299,11 @@ export class Store {
 
   /** Puts another space's source in this library too. Returns what is there when the same page already was. */
   share(spaceId: string, source: Source, folder: string | null): Source {
+    if (source.spaceId === spaceId) {
+      if (this.restore(spaceId, source.id) && folder)
+        this.moveSources(spaceId, [source.id], folder);
+      return this.source(spaceId, source.id)!;
+    }
     const twin = source.url === null ? null : this.sourceByUrl(spaceId, source.url);
     if (twin?.here) return twin;
     this.#db
@@ -290,9 +314,62 @@ export class Store {
     return this.source(spaceId, source.id)!;
   }
 
-  /** Takes a shared source out of this library. It stays in the space that saved it. */
-  unshare(spaceId: string, id: string) {
+  /** Takes a source out of this library. Other spaces that have it keep it. */
+  remove(spaceId: string, id: string) {
     this.#db.query("DELETE FROM shared WHERE spaceId = ? AND sourceId = ?").run(spaceId, id);
+    this.#db
+      // The 30 days start again when the last space that had it lets go.
+      .query(
+        "UPDATE sources SET deletedAt = ? WHERE id = ? AND (spaceId = ? OR deletedAt IS NOT NULL)",
+      )
+      .run(new Date().toISOString(), id, spaceId);
+  }
+
+  /** What this space saved and then deleted, even when another space still has it. */
+  deleted(spaceId: string): Source[] {
+    const rows = this.#db
+      .query(
+        `SELECT ${SOURCE} FROM ${SOURCES} WHERE s.spaceId = $space AND s.deletedAt >= $oldest
+         ORDER BY s.deletedAt DESC, s.rowid DESC`,
+      )
+      .all({ $space: spaceId, $oldest: oldestDeleted() });
+    return (rows as SourceRow[]).map(toSource);
+  }
+
+  /** Undoes `remove`, also for a source that no space has any more. Returns false when it is gone for good. */
+  putBack(spaceId: string, id: string): boolean {
+    if (this.restore(spaceId, id)) return true;
+    const source = this.source(spaceId, id);
+    if (source) this.share(spaceId, source, null);
+    else
+      this.#db
+        .query(
+          "INSERT INTO shared (spaceId, sourceId, addedAt) SELECT ?, id, ? FROM sources WHERE id = ?",
+        )
+        .run(spaceId, new Date().toISOString(), id);
+    return !!this.source(spaceId, id);
+  }
+
+  /** Returns false when this space did not delete it. */
+  restore(spaceId: string, id: string): boolean {
+    return (
+      this.#db
+        .query(
+          "UPDATE sources SET deletedAt = NULL WHERE spaceId = ? AND id = ? AND deletedAt IS NOT NULL",
+        )
+        .run(spaceId, id).changes > 0
+    );
+  }
+
+  /** Removes deleted sources and their files for good, unless another space still has them. */
+  #erase(where: string, ...values: string[]) {
+    const gone = this.#db
+      .query(`SELECT s.id, s.spaceId FROM sources s WHERE NOT ${ALIVE} AND ${where}`)
+      .all(...values) as { id: string; spaceId: string }[];
+    for (const { id, spaceId } of gone) {
+      this.#db.query("DELETE FROM sources WHERE id = ?").run(id);
+      for (const kind of ["md", "image"]) rmSync(this.#path(spaceId, id, kind), { force: true });
+    }
   }
 
   /** The same file sent again counts as the same source. */
@@ -309,6 +386,8 @@ export class Store {
     if (existing?.here) return existing;
     const id = randomUUID();
     const url = input.url === null ? null : canonicalUrl(input.url);
+    // Saved again after it was deleted, so the fresh copy takes its place.
+    if (url) this.#erase("s.spaceId = ? AND s.url = ?", spaceId, url);
     mkdirSync(join(this.#dir, "sources", spaceId), { recursive: true });
     if (input.text !== null)
       writeFileSync(
@@ -442,7 +521,7 @@ export class Store {
   /** Matches in this library first, then what only other spaces have. */
   search(spaceId: string, query: string, limit = 10): SearchHit[] {
     const rows = this.#db
-      .query(`SELECT ${SOURCE}, s.body FROM ${SOURCES}`)
+      .query(`SELECT ${SOURCE}, s.body FROM ${SOURCES} WHERE ${ALIVE}`)
       .all({ $space: spaceId }) as (SourceRow & { body: string })[];
     const docs = rows.map(({ body: text, ...row }) => {
       const source = toSource(row as SourceRow);

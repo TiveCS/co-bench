@@ -24,6 +24,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
+import { Toaster, ToastProvider, useToast } from "@/components/ui/toast";
 import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { api } from "./api.ts";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
@@ -232,6 +233,7 @@ function SpaceScreen({
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
+  const toast = useToast();
   const last = useRef<HTMLElement>(null);
 
   const load = useCallback(
@@ -323,7 +325,18 @@ function SpaceScreen({
 
   /** Changes the library, then shows it as it is now. */
   const change = (done: Promise<void>) => void done.then(load, (e) => setError(message(e)));
-  const shelve = (source: Source, on: boolean) => change(api.shelve(space.id, source, on));
+  const shelve = (source: Source, on: boolean) => {
+    const move = async () => {
+      await api.shelve(space.id, source, on);
+      if (on) return;
+      toast.add({
+        title: source.from ? "Taken out of this library" : "Deleted",
+        description: source.title,
+        action: { label: "Undo", onClick: () => shelve(source, true) },
+      });
+    };
+    change(move());
+  };
   const kept = new Set(view?.sources.map((s) => s.cardId));
 
   const suggestions = view?.sources.length
@@ -499,6 +512,7 @@ function SpaceScreen({
         <Library
           spaceId={space.id}
           sources={view.sources}
+          deleted={view.deleted}
           onMove={(source, folder) => change(api.move(space.id, source, folder))}
           onShelve={shelve}
           open={library}
@@ -536,6 +550,7 @@ const STEP: Record<StepKind, string> = {
   save: "Saving",
   remember: "Remembering",
   organize: "Tidying your library",
+  delete: "Deleting",
   skill: "Using a skill",
 };
 
@@ -653,6 +668,9 @@ const japanese = (
 createRoot(document.getElementById("root")!).render(
   <>
     {japanese}
-    <App />
+    <ToastProvider>
+      <App />
+      <Toaster position="bottom-left" />
+    </ToastProvider>
   </>,
 );
