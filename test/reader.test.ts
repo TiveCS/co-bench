@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assertPublic, decode, extract } from "../server/reader.ts";
+import { assertPublic, decode, extract, keepPictures } from "../server/reader.ts";
 import { transcript, videosFrom } from "../server/youtube.ts";
 
 test("keeps the article and drops the menu", () => {
@@ -71,5 +71,35 @@ test("a YouTube search keeps videos, and leaves out channels", () => {
       views: null,
       about: null,
     },
+  ]);
+});
+
+test("a picture that loads late is found by its real address", () => {
+  const words = "<p>Draw a flat box for the palm, then add four short boxes for the fingers.</p>";
+  const html = `<html><body><article><h2>Palm</h2>${words.repeat(8)}<img src="data:image/gif;base64,R0" data-src="/one.png" alt="One">${words}<img src="/small.png" srcset="/small.png 300w, /large.png 1200w" alt="Two">${words}</article></body></html>`;
+  const { text } = extract(html, new URL("https://example.com/hands"));
+  expect(text).toContain("![One](https://example.com/one.png)");
+  expect(text).toContain("![Two](https://example.com/large.png)");
+});
+
+test("keeps the pictures of a page in order, without icons and broken ones", async () => {
+  const pixel = Uint8Array.fromBase64(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  );
+  const draw = (side: number) =>
+    new Bun.Image(pixel).resize(side, side, { fit: "fill" }).png().bytes();
+  const web: Record<string, Uint8Array> = {
+    "https://a.com/1.png": await draw(400),
+    "https://a.com/icon.png": await draw(32),
+    "https://a.com/2.png": await draw(2000),
+  };
+  const { text, pictures } = await keepPictures(
+    "![Box](https://a.com/1.png) then ![](https://a.com/icon.png) ![Gone](https://a.com/404.png) and ![Hand](https://a.com/2.png), again ![](https://a.com/1.png)",
+    async (address) => web[address] ?? Promise.reject(new Error("404")),
+  );
+  expect(text).toBe("![Box](picture:1) then   and ![Hand](picture:2), again ![](picture:1)");
+  expect(pictures.map(({ caption, width, type }) => [caption, width, type])).toEqual([
+    ["Box", 400, "image/webp"],
+    ["Hand", 1200, "image/webp"],
   ]);
 });

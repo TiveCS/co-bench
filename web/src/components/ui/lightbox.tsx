@@ -481,8 +481,9 @@ function Viewer({ images, index, setIndex, phase, from, instant, contained, labe
   return (
     <>
       <Dialog.Backdrop
+              forceRender
         render={<motion.div style={{ opacity: veil }} />}
-        className={cn(contained ? "absolute" : "fixed", "inset-0 z-(--z-overlay) bg-page")}
+        className={cn(contained ? "absolute" : "fixed", "inset-0 z-(--z-dialog) bg-page")}
       />
       <Dialog.Popup
         finalFocus={() => thumbFor(index) ?? true}

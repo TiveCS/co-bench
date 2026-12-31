@@ -51,7 +51,19 @@ const PAGES = [
     labels: ["Japanese"],
     folder: "hands",
     kind: "page" as const,
-    text: "## 手の描き方\n\n漫画の手は、まず**大きな箱**を描きます。\n\n1. 手のひらを四角で描く\n2. 指を四本たす\n3. 親指を横からたす\n",
+    text: "## 手の描き方\n\n漫画の手は、まず**大きな箱**を描きます。\n\n![手のひら](picture:1)\n\n1. 手のひらを四角で描く\n2. 指を四本たす\n3. 親指を横からたす\n\n![指](picture:2)\n",
+    pictures: [
+      { caption: "手のひら", shapes: '<path d="M110 50h100v110h-100z"/>' },
+      {
+        caption: "指",
+        shapes: '<path d="M110 90h100v80h-100z"/><path d="M112 30h20v58h-20zM138 20h20v68h-20z"/>',
+      },
+    ].map(({ caption, shapes }) => ({
+      caption,
+      width: 320,
+      height: 200,
+      ...picture("#e3ecff", shapes),
+    })),
     image: picture(
       "#e3ecff",
       '<circle cx="90" cy="100" r="44"/><rect x="160" y="60" width="100" height="80" rx="14"/>',
@@ -64,7 +76,7 @@ export const standInReader: Reader = async (url) => {
     return { kind: "page", text: "The thumb starts at the wrist.", image: null };
   const page = PAGES.find((p) => p.url === url);
   if (!page) throw new Error("The stand-in only knows its sample pages.");
-  return { kind: page.kind, text: page.text, image: page.image };
+  return { kind: page.kind, text: page.text, image: page.image, pictures: page.pictures };
 };
 
 const sampleSkill = (name: string, description: string) =>

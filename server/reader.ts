@@ -3,15 +3,17 @@ import { BlockList, isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
-import type { Source } from "../shared/types.ts";
+import type { Picture, Source } from "../shared/types.ts";
 import { type Image, youtubeId } from "./store.ts";
 import { readTranscript } from "./youtube.ts";
 
 /** Everything a source needs except what the agent writes about it. */
+export type NewPicture = Picture & { bytes: Uint8Array };
 export type ReadPage = {
   kind: Source["kind"];
   text: string | null;
   image: Image | null;
+  pictures?: NewPicture[];
   /** Why there is no text. */
   missing?: string;
 };
@@ -93,6 +95,57 @@ export function decode(bytes: Uint8Array, contentType: string): string {
   }
 }
 
+const MAX_PICTURES = 20;
+/** Smaller than this is an icon, a face or a line between parts. */
+const MIN_SIDE = 150;
+
+async function readPicture(bytes: Uint8Array) {
+  const { width, height } = await new Bun.Image(bytes).metadata();
+  if (Math.min(width, height) < MIN_SIDE) return null;
+  const small = await new Bun.Image(bytes, { maxPixels: 100_000_000 })
+    .resize(1200, 1200, { fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 82 })
+    .bytes();
+  const size = await new Bun.Image(small).metadata();
+  return { bytes: small, type: "image/webp", width: size.width, height: size.height };
+}
+
+/** Keeps the pictures of an article, and points its text at them. One that cannot be read leaves the text. */
+export async function keepPictures(
+  text: string,
+  fetchBytes: (address: string) => Promise<Uint8Array>,
+): Promise<{ text: string; pictures: NewPicture[] }> {
+  const IMAGE = /!\[([^\]]*)\]\((\S*?)(?:\s+"[^"]*")?\)/g;
+  const captions = new Map<string, string>();
+  for (const [, caption, link] of text.matchAll(IMAGE))
+    if (link && !captions.get(link)) captions.set(link, caption!.trim());
+  const wanted = [...captions].slice(0, MAX_PICTURES);
+  const found = await Promise.all(
+    wanted.map(async ([address, caption]) => {
+      try {
+        const picture = await readPicture(await fetchBytes(address));
+        return picture && { address, caption: caption.slice(0, 200), ...picture };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const kept = found.filter((p) => p !== null);
+  const numbers = new Map(kept.map((p, i) => [p.address, i + 1]));
+  return {
+    text: text.replace(IMAGE, (_, caption: string, link: string) =>
+      numbers.has(link) ? `![${caption}](picture:${numbers.get(link)})` : "",
+    ),
+    pictures: kept.map(({ bytes, type, width, height, caption }) => ({
+      caption,
+      width,
+      height,
+      type,
+      bytes,
+    })),
+  };
+}
+
 /** The article as Markdown, without menus and ads, plus the address of its main picture. */
 export function extract(html: string, base: URL): { text: string; image: string | null } {
   const { document } = parseHTML(html);
@@ -103,6 +156,19 @@ export function extract(html: string, base: URL): { text: string; image: string 
       return null;
     }
   };
+  // Many pages load a picture only when it scrolls into view, and keep its address elsewhere until then.
+  for (const img of document.querySelectorAll("img")) {
+    const largest = (img.getAttribute("data-srcset") ?? img.getAttribute("srcset"))
+      ?.split(/,\s+/)
+      .map((option) => option.trim().split(/\s+/))
+      .toSorted((a, b) => parseFloat(b[1] ?? "1") - parseFloat(a[1] ?? "1"))[0]?.[0];
+    const late =
+      ["data-src", "data-lazy-src", "data-original"]
+        .map((name) => img.getAttribute(name))
+        .find(Boolean) ?? largest;
+    if (late) img.setAttribute("src", late);
+    for (const name of ["srcset", "data-srcset"]) img.removeAttribute(name);
+  }
   for (const [selector, attribute] of [
     ["a[href]", "href"],
     ["img[src]", "src"],
@@ -151,10 +217,14 @@ export const readWeb: Reader = async (address) => {
   const { url, type, bytes } = await download(address);
   if (!/html/.test(type))
     throw new Error("Only web pages and YouTube videos can be saved for now.");
-  const { text, image } = extract(decode(bytes, type), url);
-  if (text.length < 200)
+  const page = extract(decode(bytes, type), url);
+  if (page.text.length < 200)
     throw new Error("This page has almost no readable text. Choose another source.");
-  return { kind: "page", text, image: await downloadImage(image) };
+  const [inside, image] = await Promise.all([
+    keepPictures(page.text, async (link) => (await download(link)).bytes),
+    downloadImage(page.image),
+  ]);
+  return { kind: "page", ...inside, image };
 };
 
 export const htmlToMarkdown = (html: string) =>

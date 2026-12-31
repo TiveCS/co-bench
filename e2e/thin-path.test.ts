@@ -123,6 +123,23 @@ test.concurrent.each([
     await tab.getByRole("button", { name: "Library, 2" }).click();
     await shot("6-folders");
     await tab.getByRole("button", { name: /^Hands\s*2$/ }).click();
+    // A page keeps its own pictures. Each opens large, and Escape steps back one level at a time.
+    await tab.getByRole("button", { name: /^漫画の手の描き方/ }).click();
+    await tab.getByRole("button", { name: /指/ }).waitFor();
+    await shot("7-page-pictures");
+    await tab.getByRole("button", { name: /指/ }).click();
+    const large = tab.getByRole("button", { name: "Zoom in" });
+    await large.waitFor();
+    await shot("7-picture-large");
+    await tab.keyboard.press("Escape");
+    await large.waitFor({ state: "detached" });
+    await tab.getByRole("button", { name: "Read saved copy" }).click();
+    const inside = tab.getByRole("img", { name: "指" }).last();
+    await inside.waitFor();
+    expect(await inside.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    await shot("7-picture-inside");
+    await tab.keyboard.press("Escape");
+    await inside.waitFor({ state: "detached" });
     await tab
       .getByRole("dialog")
       .getByRole("button", { name: /Hands built/ })
@@ -1387,7 +1404,7 @@ test.concurrent(
     await shot("99-s3-away");
     await tab.getByRole("button", { name: /^Usage/ }).click();
     await tab.getByRole("dialog").getByText("S3, my-bucket").waitFor();
-    await tab.getByRole("dialog").getByText("4 files").waitFor();
+    await tab.getByRole("dialog").getByText("6 files").waitFor();
     await shot("99-storage");
     await tab.close();
     await server.stop(true);

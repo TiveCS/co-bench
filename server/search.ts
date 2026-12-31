@@ -42,6 +42,35 @@ export function rank<T extends Searchable>(docs: T[], query: string): T[] {
     .map((x) => x.doc);
 }
 
+/** Text cut where its paragraphs end, so a piece still makes sense alone. `start` is where it sits. */
+export function pieces(text: string, length = 600): { text: string; start: number }[] {
+  const out: { text: string; start: number }[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + length);
+    if (end < text.length) {
+      const breaks = ["\n\n", "\n", "。", ". ", " "].map(
+        (mark) => [text.lastIndexOf(mark, end - mark.length), mark] as const,
+      );
+      const best = breaks.find(([at]) => at > start + length / 3);
+      if (best) end = best[0] + best[1].length;
+    }
+    if (text.slice(start, end).trim()) out.push({ text: text.slice(start, end).trim(), start });
+    start = end;
+  }
+  return out;
+}
+
+/** The pieces of one text that answer the query best, in reading order. */
+export const passages = (text: string, query: string, limit: number) =>
+  rank(
+    pieces(text).map((piece) => ({ piece, heading: "", body: normalize(piece.text) })),
+    query,
+  )
+    .slice(0, limit)
+    .map((x) => x.piece)
+    .toSorted((a, b) => a.start - b.start);
+
 /** The part of the text around the first matching word. */
 export function excerpt(text: string, query: string, length = 200): string {
   // Markdown marks are noise in a one-line preview.

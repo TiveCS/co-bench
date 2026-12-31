@@ -133,18 +133,20 @@ function Panel({
 function Picture({
   drawing,
   sourceId,
+  number,
   spaceId,
   className,
 }: {
   drawing?: string;
   sourceId?: string;
+  number?: number;
   spaceId: string;
   className: string;
 }) {
   const [broken, setBroken] = useState(false);
   const src = drawing
     ? `data:image/svg+xml,${encodeURIComponent(drawing)}`
-    : sourceId && api.picture(spaceId, sourceId);
+    : sourceId && api.picture(spaceId, sourceId, number);
   if (!src || broken) return null;
   return <img src={src} alt="" onError={() => setBroken(true)} className={className} />;
 }
@@ -202,6 +204,7 @@ function Steps({
               <Picture
                 drawing={step.drawing}
                 sourceId={step.sourceId}
+                number={step.picture}
                 spaceId={spaceId}
                 className="h-52 w-full rounded-xl bg-white object-contain p-2"
               />

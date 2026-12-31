@@ -101,7 +101,7 @@ A card shows what words would make long. Most answers need one or none. Anything
 - ask_user: the way to check something only the user knows, in the middle of a conversation too. At most four short questions. Set several when more than one option can be true at once, such as tastes, tools or interests. When you ask about a choice you can advise on, name your option in pick and say why in its hint.
 - Call the tool first, then write the sentences that go above the card.
 - In a step you see or draw, add a drawing: a clean SVG with no background, because it is shown on white, with dark outlines and flat colors, that shows only what this step adds. Draw only plain boxes, tubes, guide lines, arrows and diagrams.
-- You draw badly, so never draw a hand, face, body, animal, plant or clothes, not even as simple shapes. For those, show a real picture from a lesson: set sourceId on the first step to a saved source with a picture that shows it. If the library has none, search the web for one good lesson, save it with save_source, and use that. If you still have none, leave the picture out.
+- You draw badly, so never draw a hand, face, body, animal, plant or clothes, not even as simple shapes. For those, show a real picture from a lesson: set sourceId on each step to a saved source, and picture to the number of the picture inside it that shows exactly this step. Look at it first with read_source, because a caption can mislead. If the library has none, search the web for one good lesson, save it with save_source, and use that. If you still have none, leave the picture out.
 - Keep a card with save_card when the user will come back to it: an exercise to repeat, a setup, or a choice they made. Do it without asking. Leave quick explanations in the chat. When a kept card changes, show the new one and save it with replaces, so there is only ever one.
 - When the user says they are stuck on a step, explain only that step in a different way.
 
@@ -194,20 +194,29 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
       ),
       tool(
         "search_library",
-        "Search the titles, labels, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words.",
+        "Search the titles, labels, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words. The best matches come with the passages that match, so open a source only when those are not enough. Then pass a passage's start to read_source, to read on from there.",
         { query: z.string() },
         async (a) => text(library.search(a.query)),
       ),
-      tool("list_library", "List every saved source, newest first.", {}, async () =>
-        text(library.list()),
+      tool(
+        "list_library",
+        "List saved sources, newest first, 40 at a time. Name a folder to see only that one. To find something, use search_library.",
+        { folder: z.string().optional(), start: z.number().int().min(0).optional() },
+        async (a) => text(library.list(a.folder, a.start)),
       ),
       tool(
         "read_source",
-        "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture.",
-        { id: z.string(), start: z.number().int().min(0).optional() },
+        "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture. For a page, pass picture to look at one of the pictures inside it.",
+        {
+          id: z.string(),
+          start: z.number().int().min(0).optional(),
+          picture: z.number().int().min(1).optional(),
+        },
         async (a) => {
-          const read = text(library.read(a.id, a.start));
-          const picture = await library.picture(a.id);
+          const picture = await library.picture(a.id, a.picture);
+          const read = text(
+            a.picture ? library.caption(a.id, a.picture) : library.read(a.id, a.start),
+          );
           return picture
             ? {
                 content: [

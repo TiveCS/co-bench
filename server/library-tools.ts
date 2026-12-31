@@ -5,11 +5,15 @@ import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
 import type { Find, Source, Step } from "../shared/types.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import type { Reader } from "./reader.ts";
+import { passages } from "./search.ts";
 import type { Image, Store } from "./store.ts";
 import { readUpload } from "./uploads.ts";
 import { findVideos } from "./youtube.ts";
 
-const PAGE = 20_000;
+const PAGE = 8_000;
+const LIST_PAGE = 40;
+/** This many of the best matches come with the paragraphs that match. The rest get one line. */
+const IN_FULL = 3;
 
 const describe = (s: Source) => ({
   id: s.id,
@@ -19,6 +23,7 @@ const describe = (s: Source) => ({
   folder: s.folder,
   reason: s.reason,
   url: s.url,
+  ...(s.pictures.length && { pictures: s.pictures.length }),
   ...(s.from && { savedIn: s.from }),
   ...(!s.here && { inThisLibrary: false }),
 });
@@ -66,11 +71,32 @@ export class LibraryTools {
     const hits = this.#store.search(this.#spaceId, query);
     if (!hits.length)
       return "Nothing saved matches. Try other words, or the other language, before you say it is not there.";
-    return JSON.stringify(hits.map((h) => ({ ...describe(h.source), excerpt: h.excerpt })));
+    return JSON.stringify(
+      hits.map(({ source, excerpt }, i) => {
+        const text = i < IN_FULL && !source.cardId ? this.#store.text(source) : null;
+        const found = text ? passages(text, query, 2) : [];
+        return { ...describe(source), ...(found.length ? { passages: found } : { excerpt }) };
+      }),
+    );
   }
 
-  list(): string {
-    return JSON.stringify(this.#store.sources(this.#spaceId).map(describe));
+  /** One page of short lines. The link and the reason come with a search. */
+  list(folder?: string, start = 0): string {
+    const all = this.#store
+      .sources(this.#spaceId)
+      .filter((s) => folder === undefined || s.folder?.toLowerCase() === folder.toLowerCase());
+    const end = start + LIST_PAGE;
+    return JSON.stringify({
+      total: all.length,
+      sources: all.slice(start, end).map((s) => ({
+        id: s.id,
+        title: s.title,
+        kind: s.kind,
+        labels: s.labels,
+        ...(folder === undefined && { folder: s.folder }),
+      })),
+      ...(end < all.length && { more: `Continue with start=${end}.` }),
+    });
   }
 
   read(id: string, start = 0): string {
@@ -102,8 +128,8 @@ export class LibraryTools {
     const source = this.#store.saveSource(this.#spaceId, { ...input, ...page });
     this.shown.set(source.id, source);
     return source.hasCopy
-      ? `Saved with id ${source.id}. It starts: ${page.text!.slice(0, 600)}`
-      : `Saved the link only, with id ${source.id}. Its words could not be read: ${page.missing} You only know its title and description, so do not say what is inside.`;
+      ? `Saved with id ${source.id}. ${source.pictures.length ? `It has ${source.pictures.length} pictures inside, marked in its text as picture:1 and so on. ` : ""}It starts: ${page.text!.slice(0, 600)}`
+      : `Saved the link only, with id ${source.id}. Its words could not be read: ${page.missing ?? "nothing was found."} You only know its title and description, so do not say what is inside.`;
   }
 
   async findVideos(query: string): Promise<string> {
@@ -196,10 +222,24 @@ export class LibraryTools {
     return `Saved with id ${source.id}.`;
   }
 
-  /** A saved picture of the user's own, so the agent can look at it again. */
-  async picture(id: string): Promise<Image | null> {
+  /** A saved picture of the user's own, or one inside a saved page, so the agent can look at it. */
+  async picture(id: string, number?: number): Promise<Image | null> {
     const source = this.#require(id);
+    if (number) {
+      const image = await this.#store.picture(source, number);
+      if (!image)
+        throw new Error(
+          `"${source.title}" has ${source.pictures.length} pictures, and no ${number}.`,
+        );
+      return image;
+    }
     return source.kind === "image" ? this.#store.image(source) : null;
+  }
+
+  caption(id: string, number: number): string {
+    const source = this.#require(id);
+    this.#onStep({ kind: "read", detail: source.title });
+    return `picture:${number} of "${source.title}". Caption: ${source.pictures[number - 1]?.caption || "none"}`;
   }
 
   /** Makes the roadmap or changes it. What the user finished is only dropped when they start over. */
@@ -348,7 +388,10 @@ export class LibraryTools {
 
   /** Puts a card under the answer. */
   card(card: Card): string {
-    const wrong = problem(card, (id) => this.#store.source(this.#spaceId, id)?.hasImage ?? false);
+    const wrong = problem(card, (id, number) => {
+      const source = this.#store.source(this.#spaceId, id);
+      return number ? !!source?.pictures[number - 1] : !!source?.hasImage;
+    });
     if (wrong) throw new Error(wrong);
     const id = this.#onCard(card);
     return card.kind === "questions"

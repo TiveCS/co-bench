@@ -25,6 +25,7 @@ import { asText, type Card, type KeptCard } from "../shared/cards.ts";
 import type { Bucket } from "./bucket.ts";
 import { Files } from "./files.ts";
 import type { Upload } from "./uploads.ts";
+import type { NewPicture } from "./reader.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
@@ -34,13 +35,15 @@ export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labe
   card?: KeptCard;
   text: string | null;
   image: Image | null;
+  pictures?: NewPicture[];
 };
 
 type About = Pick<Source, "reason" | "labels" | "folder">;
 
-type SourceRow = Omit<Source, "labels" | "here" | "hasCopy" | "hasImage"> & {
+type SourceRow = Omit<Source, "labels" | "here" | "hasCopy" | "hasImage" | "pictures"> & {
   here: number;
   labels: string;
+  pictures: string;
   hasCopy: number;
   imageType: string | null;
 };
@@ -53,7 +56,7 @@ type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments
 };
 
 // `shelves` holds what is in each space's library. $space is the space that is looking.
-const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType,
+const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType, s.pictures,
   s.attachmentId, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
   CASE WHEN s.spaceId <> $space THEN COALESCE(spaces.deletedName, spaces.name) END AS "from"`;
 const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
@@ -67,12 +70,13 @@ const TURN =
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
-const toSource = ({ labels, here, hasCopy, imageType, ...row }: SourceRow): Source => ({
+const toSource = ({ labels, here, hasCopy, imageType, pictures, ...row }: SourceRow): Source => ({
   ...row,
   labels: JSON.parse(labels),
   here: !!here,
   hasCopy: !!hasCopy,
   hasImage: imageType !== null,
+  pictures: JSON.parse(pictures),
 });
 
 /** The same page shared with a different tracking tag is still the same source. */
@@ -261,6 +265,14 @@ export class Store {
         CREATE TABLE library (id TEXT NOT NULL);
         INSERT INTO library VALUES (lower(hex(randomblob(16))));
         PRAGMA user_version = 13;
+        COMMIT;
+      `);
+    }
+    if (version < 14) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN pictures TEXT NOT NULL DEFAULT '[]';
+        PRAGMA user_version = 14;
         COMMIT;
       `);
     }
@@ -608,13 +620,15 @@ export class Store {
   #eraseSources(where: string, ...values: string[]) {
     const gone = this.#db
       .query(
-        `SELECT id, spaceId FROM sources
+        `SELECT id, spaceId, json_array_length(pictures) AS pictures FROM sources
          WHERE deletedAt IS NOT NULL AND id NOT IN (SELECT sourceId FROM shared) AND ${where}`,
       )
-      .all(...values) as { id: string; spaceId: string }[];
-    for (const { id, spaceId } of gone) {
+      .all(...values) as { id: string; spaceId: string; pictures: number }[];
+    for (const { id, spaceId, pictures } of gone) {
       this.#db.query("DELETE FROM sources WHERE id = ?").run(id);
-      for (const kind of ["md", "image"]) this.files.remove(sourceKey(spaceId, id, kind));
+      const inside = Array.from({ length: pictures }, (_, i) => `picture-${i + 1}`);
+      for (const kind of ["md", "image", ...inside])
+        this.files.remove(sourceKey(spaceId, id, kind));
     }
   }
 
@@ -649,10 +663,14 @@ export class Store {
         [`# ${input.title}`, url, input.text].filter(Boolean).join("\n\n") + "\n",
       );
     if (input.image) this.files.write(sourceKey(spaceId, id, "image"), input.image.bytes);
+    const pictures = (input.pictures ?? []).map(({ bytes, ...about }, i) => {
+      this.files.write(sourceKey(spaceId, id, `picture-${i + 1}`), bytes);
+      return about;
+    });
     this.#db
       .query(
         `INSERT INTO sources (id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId,
-           cardId, card, savedAt, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cardId, card, savedAt, body, pictures) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -670,6 +688,7 @@ export class Store {
         input.card ? JSON.stringify(input.card) : null,
         new Date().toISOString(),
         input.text ?? "",
+        JSON.stringify(pictures),
       );
     return this.source(spaceId, id)!;
   }
@@ -788,6 +807,14 @@ export class Store {
     const bytes =
       imageType && (await this.files.read(sourceKey(source.spaceId, source.id, "image")));
     return bytes ? { bytes, type: imageType } : null;
+  }
+
+  /** One of the pictures inside a page. The first is 1. */
+  async picture(source: Source, number: number): Promise<Image | null> {
+    const about = source.pictures[number - 1];
+    const key = sourceKey(source.spaceId, source.id, `picture-${number}`);
+    const bytes = about && (await this.files.read(key));
+    return bytes ? { bytes, type: about.type } : null;
   }
 
   /** Matches in this library first, then what only other spaces have. */

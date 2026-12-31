@@ -19,6 +19,15 @@ bun start
 
 Open http://localhost:4747. Your library is in the `Co-Bench` folder in your home folder.
 
+## On a server
+
+Claude Desktop is not needed, only Claude Code in the terminal. Follow the same steps there. When you run `claude` to sign
+in, press `c` to copy the link and open it in the browser on your own computer. Start Co-Bench inside `tmux`, so it keeps
+running after you disconnect.
+
+Co-Bench has no password, so it only answers the computer it runs on. Never open its port to the internet. Reach it with
+`ssh -L 4747:localhost:4747 you@your-server`, then open http://localhost:4747. YouTube may refuse requests from a server.
+
 ## Where your files are
 
 Copy `.env.example` to `.env` to change it, then start Co-Bench again.
