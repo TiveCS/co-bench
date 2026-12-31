@@ -260,7 +260,7 @@ test("the agent is told when only a link was saved", async () => {
       labels: [],
       folder: "X",
     }),
-  ).toContain("have not checked");
+  ).toContain("do not say what is inside");
   expect(tools.read(store.sources(space)[0].id)).toContain("Only the link");
 });
 
@@ -345,7 +345,7 @@ test("keeps attached files once, with a picture to look at and a document to sea
   expect(store.search(space, "short hair")[0]?.source.kind).toBe("image");
   expect(store.search(space, "boxes")[0]?.source.kind).toBe("file");
   const picture = store.search(space, "short hair")[0]!.source.id;
-  expect(tools.picture(picture)?.type).toBe("image/webp");
+  expect((await tools.picture(picture))?.type).toBe("image/webp");
 
   const other = store.createSpace("Japanese", "learn").id;
   const elsewhere = new LibraryTools(
@@ -576,7 +576,9 @@ test("a space made before purposes existed is for learning", () => {
   const old = mkdtempSync(join(tmpdir(), "co-bench-old-"));
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
-  db.exec("ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; PRAGMA user_version = 10;");
+  db.exec(
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; ALTER TABLE sources DROP COLUMN pictures; PRAGMA user_version = 10;",
+  );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();
   const now = new Store(old);
@@ -639,4 +641,80 @@ test("every ready rule fits the limits the agent has, and shows its source", () 
     expect(parsed.error?.issues ?? []).toEqual([]);
     for (const r of rules) if (r.source) expect(URL.canParse(r.source.url ?? "")).toBe(true);
   }
+});
+
+test("a search gives the paragraphs that match, and where to read on", () => {
+  const filler = "Sharpen the pencil and sit straight before you start. ".repeat(20);
+  const long = `${filler}\n\nThe thumb starts low, at the wrist.\n\n${filler}`;
+  const { id } = store.saveSource(space, source({ title: "Hands", text: long }));
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  const [hit] = JSON.parse(tools.search("thumb")) as {
+    passages: { text: string; start: number }[];
+  }[];
+  expect(hit!.passages).toHaveLength(1);
+  expect(hit!.passages[0]!.text).toContain("The thumb starts low, at the wrist.");
+  expect(hit!.passages[0]!.text.length).toBeLessThanOrEqual(600);
+  expect(tools.read(id, hit!.passages[0]!.start).slice(0, 700)).toContain("The thumb starts low");
+});
+
+test("the library list comes in pages, and one folder at a time", () => {
+  for (let i = 0; i < 45; i++)
+    store.saveSource(
+      space,
+      source({
+        title: `S${i}`,
+        url: `https://example.com/${i}`,
+        folder: i < 3 ? "Hands" : "Heads",
+      }),
+    );
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  const first = JSON.parse(tools.list());
+  expect([first.total, first.sources.length, first.more]).toEqual([
+    45,
+    40,
+    "Continue with start=40.",
+  ]);
+  const rest = JSON.parse(tools.list(undefined, 40));
+  expect([rest.sources.length, rest.more]).toEqual([5, undefined]);
+  expect(JSON.parse(tools.list("hands")).total).toBe(3);
+});
+
+test("pictures inside a page can be shown, looked at, and go when the page goes", async () => {
+  const picture = (n: number) => ({
+    caption: `Step ${n}`,
+    width: 9,
+    height: 9,
+    type: "image/webp",
+    bytes: Uint8Array.of(n),
+  });
+  const { id } = store.saveSource(
+    space,
+    source({ title: "Hands", pictures: [picture(1), picture(2)] }),
+  );
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  expect((await tools.picture(id, 2))!.bytes[0]).toBe(2);
+  await expect(tools.picture(id, 3)).rejects.toThrow("2 pictures");
+  const steps = (number: number) => () =>
+    tools.card({
+      kind: "steps",
+      title: "Hands",
+      steps: [1, 2].map(() => ({ title: "A", text: "B", sourceId: id, picture: number })),
+    });
+  expect(steps(2)()).toContain("The user will see this");
+  expect(steps(3)).toThrow("picture:3");
 });

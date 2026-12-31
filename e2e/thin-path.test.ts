@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, chromium, type Page } from "playwright";
 import { serve } from "../server/app.ts";
+import { StorageError } from "../server/bucket.ts";
 import { Skills } from "../server/skills.ts";
 import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
@@ -122,6 +123,23 @@ test.concurrent.each([
     await tab.getByRole("button", { name: "Library, 2" }).click();
     await shot("6-folders");
     await tab.getByRole("button", { name: /^Hands\s*2$/ }).click();
+    // A page keeps its own pictures. Each opens large, and Escape steps back one level at a time.
+    await tab.getByRole("button", { name: /^漫画の手の描き方/ }).click();
+    await tab.getByRole("button", { name: /指/ }).waitFor();
+    await shot("7-page-pictures");
+    await tab.getByRole("button", { name: /指/ }).click();
+    const large = tab.getByRole("button", { name: "Zoom in" });
+    await large.waitFor();
+    await shot("7-picture-large");
+    await tab.keyboard.press("Escape");
+    await large.waitFor({ state: "detached" });
+    await tab.getByRole("button", { name: "Read saved copy" }).click();
+    const inside = tab.getByRole("img", { name: "指" }).last();
+    await inside.waitFor();
+    expect(await inside.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    await shot("7-picture-inside");
+    await tab.keyboard.press("Escape");
+    await inside.waitFor({ state: "detached" });
     await tab
       .getByRole("dialog")
       .getByRole("button", { name: /Hands built/ })
@@ -168,7 +186,10 @@ test.concurrent(
     await tab.getByRole("button", { name: /stop/i }).click();
     await tab.getByText("This answer was stopped.").waitFor();
     await tab.getByRole("button", { name: "Ask again" }).click();
-    await tab.getByText("A hand is one flat box").waitFor({ timeout: 15_000 });
+    // On a busy computer the first source is saved before Stop is pressed. Asking again then finds that one.
+    await tab
+      .getByText(/A hand is one flat box|This is the one you described/)
+      .waitFor({ timeout: 15_000 });
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -241,6 +262,9 @@ test.concurrent(
     const top = async () => (await answer.boundingBox())!.y;
     const before = await top();
     await shot("10-writing");
+    // A short answer cannot be scrolled away, so there is no empty space under it.
+    await tab.locator("[data-conversation]").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    expect(await top()).toBe(before);
     await tab.getByRole("button", { name: /stop/i }).click();
     await tab.getByText("This answer was stopped.").waitFor();
     expect(await answer.innerText()).toContain("Good to know.");
@@ -712,7 +736,14 @@ test.concurrent.each([
     await shot("60-roadmap");
     await panel.getByRole("button", { name: /Heads/ }).click();
     await panel.getByText("Good enough when both eyes sit on one line.").waitFor();
-    await panel.getByRole("button", { name: "Close Heads" }).first().click();
+    // The same place closes it again, and another stage does not close by itself.
+    await panel.getByRole("button", { name: /Heads/ }).click();
+    await panel
+      .getByText("Good enough when both eyes sit on one line.")
+      .waitFor({ state: "detached" });
+    const lines = panel.getByRole("button", { name: /Lines and boxes/ });
+    expect(await lines.getAttribute("aria-expanded")).toBe("true");
+    await lines.click();
     await panel.getByRole("button", { name: /Lines and boxes.*You are here/s }).click();
     await panel.getByRole("checkbox", { name: /Draw 10 boxes/ }).click();
     // Finishing a stage opens the next one.
@@ -802,6 +833,28 @@ test.concurrent.each([
     await ask(tab, "Show me once more");
     await tab.getByRole("region", { name: "Hand from boxes" }).nth(2).waitFor();
     await shot("80-long");
+    // The scrollbar runs to the bottom of the window, and the newest question sits at the top.
+    const scroller = tab.locator("[data-conversation]");
+    const box = (await scroller.boundingBox())!;
+    expect(Math.round(box.y + box.height)).toBe(height);
+    const gap = async () =>
+      (await tab.locator("main > div > section").last().boundingBox())!.y - box.y;
+    expect(await gap()).toBeLessThan(40);
+    // The text box grows with every line and cuts none, also where a line wraps by itself.
+    const input = tab.getByRole("textbox");
+    const hidden = () => input.evaluate((el) => el.scrollHeight - el.clientHeight);
+    const words = "I already try tracing the existing art then the lineart ";
+    let tall = 0;
+    for (const times of [1, 2, 3, 4]) {
+      await input.fill(words.repeat(width > 600 ? times : 1 + times / 4));
+      expect(await hidden()).toBeLessThanOrEqual(0);
+      tall = (await input.boundingBox())!.height;
+    }
+    expect(tall).toBeGreaterThan(64);
+    await shot("81-long-text");
+    // Typing never moves the conversation.
+    expect(await gap()).toBeLessThan(40);
+    await input.fill("");
     await tab.getByRole("button", { name: /^Library/ }).waitFor();
     expect(await tab.evaluate(() => document.documentElement.scrollTop)).toBe(0);
     expect(errors).toEqual([]);
@@ -1313,6 +1366,52 @@ test.concurrent.each([
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "the user sees when files cannot reach S3, and that nothing is lost",
+  async () => {
+    const gone = () => Promise.reject(new StorageError("S3 cannot be reached (Timeout)."));
+    const store = new Store(join(dir, "s3"), {
+      name: "my-bucket",
+      write: gone,
+      read: gone,
+      size: gone,
+      savedAt: gone,
+      remove: gone,
+    });
+    const skills = new Skills(join(dir, "s3", "skills"), standInFetcher);
+    skills.enable("interview", false);
+    const server = serve({
+      store,
+      skills,
+      agent: standIn(60),
+      reader: standInReader,
+      page,
+      port: 0,
+    });
+    const { tab, shot } = await open(server.url, 1280, 800);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "I can't draw hands");
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+    await store.files.sync();
+    await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await tab.getByText("Your files are not in S3 yet").waitFor();
+    // The picture is still here, so it still shows.
+    const picture = tab.locator("section img").first();
+    await picture.waitFor();
+    expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await shot("99-s3-away");
+    await tab.getByRole("button", { name: /^Usage/ }).click();
+    await tab.getByRole("dialog").getByText("S3, my-bucket").waitFor();
+    await tab.getByRole("dialog").getByText("6 files").waitFor();
+    await shot("99-storage");
+    await tab.close();
+    await server.stop(true);
+    await store.files.stop();
   },
   60_000,
 );

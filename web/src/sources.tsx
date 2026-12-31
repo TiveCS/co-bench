@@ -19,6 +19,7 @@ import { Combobox } from "@/components/ui/combobox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { HighlightMatch } from "@/components/ui/highlight-match";
 import { IconButton } from "@/components/ui/icon-button";
+import { Lightbox, LightboxTrigger } from "@/components/ui/lightbox";
 import {
   MorphDialog,
   MorphDialogContent,
@@ -117,6 +118,7 @@ export function SourceCard({
                 No transcript was available, so the agent has not checked what is inside.
               </Callout>
             )}
+            {!!source.pictures.length && <Pictures source={source} />}
             <div className="flex flex-wrap gap-2">
               {link && (
                 <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
@@ -156,6 +158,31 @@ export function SourceCard({
         </div>
       </MorphDialogContent>
     </MorphDialog>
+  );
+}
+
+/** What is inside a saved page. Each opens large. */
+function Pictures({ source }: { source: Source }) {
+  return (
+    <Lightbox
+      images={source.pictures.map(({ caption, width, height }, i) => ({
+        src: api.picture(source.spaceId, source.id, i + 1),
+        alt: caption || `Picture ${i + 1}`,
+        width,
+        height,
+      }))}
+    >
+      <div className="grid w-full grid-cols-4 gap-2">
+        {source.pictures.map((_, i) => (
+          <LightboxTrigger
+            key={i}
+            index={i}
+            className="aspect-square overflow-hidden rounded-lg bg-white"
+            imgClassName="size-full object-contain"
+          />
+        ))}
+      </div>
+    </Lightbox>
   );
 }
 
@@ -465,7 +492,13 @@ function SavedText({ source }: { source: Source }) {
   return (
     <div className="pb-8">
       {typeof saved === "string" ? (
-        <Markdown text={saved} />
+        <Markdown
+          // The text names its pictures by number. They come from the library, also when the page is gone.
+          text={saved.replaceAll(
+            /\]\(picture:(\d+)\)/g,
+            (_, number) => `](${api.picture(source.spaceId, source.id, Number(number))})`,
+          )}
+        />
       ) : (
         <CardView id={source.cardId!} card={saved} spaceId={source.spaceId} />
       )}

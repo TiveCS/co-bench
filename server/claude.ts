@@ -101,7 +101,7 @@ A card shows what words would make long. Most answers need one or none. Anything
 - ask_user: the way to check something only the user knows, in the middle of a conversation too. At most four short questions. Set several when more than one option can be true at once, such as tastes, tools or interests. When you ask about a choice you can advise on, name your option in pick and say why in its hint.
 - Call the tool first, then write the sentences that go above the card.
 - In a step you see or draw, add a drawing: a clean SVG with no background, because it is shown on white, with dark outlines and flat colors, that shows only what this step adds. Draw only plain boxes, tubes, guide lines, arrows and diagrams.
-- You draw badly, so never draw a hand, face, body, animal, plant or clothes, not even as simple shapes. For those, show a real picture from a lesson: set sourceId on the first step to a saved source with a picture that shows it. If the library has none, search the web for one good lesson, save it with save_source, and use that. If you still have none, leave the picture out.
+- You draw badly, so never draw a hand, face, body, animal, plant or clothes, not even as simple shapes. For those, show a real picture from a lesson: set sourceId on each step to a saved source, and picture to the number of the picture inside it that shows exactly this step. Look at it first with read_source, because a caption can mislead. If the library has none, search the web for one good lesson, save it with save_source, and use that. If you still have none, leave the picture out.
 - Keep a card with save_card when the user will come back to it: an exercise to repeat, a setup, or a choice they made. Do it without asking. Leave quick explanations in the chat. When a kept card changes, show the new one and save it with replaces, so there is only ever one.
 - When the user says they are stuck on a step, explain only that step in a different way.
 
@@ -128,7 +128,8 @@ ${roadmap || "- None yet."}
 - A search also finds what the user's other spaces saved, marked with savedIn. You can read and show those. When one is worth having in this space for good, call add_to_library. That shares the same source and makes no copy. Ignore matches that do not fit this space's subject.
 - When the user wants material, search the web, open the promising results, and save only the best two or three with save_source. Skip anything already saved. Put up to five other results that look worth it in the inbox with add_to_inbox, each with what it adds to the ones you saved. Never fill it with weak or repeated results, and never mention it unless asked.
 - The inbox holds good finds the user has not picked. When they want more on a subject and something is waiting, call list_inbox before you search the web.
-- Pick sources that fit their level. Prefer pictures and short videos for things you see or draw.
+- Pick sources that fit their level.
+- For anything they have to see being done, such as drawing, speaking, cooking or a program with many buttons, also call find_videos, and make at least one of the saved sources a video. Pick it by its title, teacher, length, views and description: one subject, their level, and short enough to follow. You have not watched it, so in the reason say what it covers and never how good it looks.
 - Each reason is one short sentence on why it helps this user. Use one or two short labels.
 - For a video, say where to start watching when the transcript shows it, such as "from 2:10".
 - When the user describes something they saved, search with the likely words in every language it could be written in, then call show_sources.
@@ -193,20 +194,29 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
       ),
       tool(
         "search_library",
-        "Search the titles, labels, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words.",
+        "Search the titles, labels, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words. The best matches come with the passages that match, so open a source only when those are not enough. Then pass a passage's start to read_source, to read on from there.",
         { query: z.string() },
         async (a) => text(library.search(a.query)),
       ),
-      tool("list_library", "List every saved source, newest first.", {}, async () =>
-        text(library.list()),
+      tool(
+        "list_library",
+        "List saved sources, newest first, 40 at a time. Name a folder to see only that one. To find something, use search_library.",
+        { folder: z.string().optional(), start: z.number().int().min(0).optional() },
+        async (a) => text(library.list(a.folder, a.start)),
       ),
       tool(
         "read_source",
-        "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture.",
-        { id: z.string(), start: z.number().int().min(0).optional() },
+        "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture. For a page, pass picture to look at one of the pictures inside it.",
+        {
+          id: z.string(),
+          start: z.number().int().min(0).optional(),
+          picture: z.number().int().min(1).optional(),
+        },
         async (a) => {
-          const read = text(library.read(a.id, a.start));
-          const picture = library.picture(a.id);
+          const picture = await library.picture(a.id, a.picture);
+          const read = text(
+            a.picture ? library.caption(a.id, a.picture) : library.read(a.id, a.start),
+          );
           return picture
             ? {
                 content: [
@@ -242,9 +252,15 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
               }),
             )
             .min(1)
-            .max(5),
+            .max(10),
         },
         async (a) => text(library.addToInbox(a.finds)),
+      ),
+      tool(
+        "find_videos",
+        "Search YouTube. Returns the title, channel, length, views and description of up to 12 videos. Search again in another language when good teachers use it.",
+        { query: z.string().min(1).max(200) },
+        async (a) => text(await library.findVideos(a.query)),
       ),
       tool("list_inbox", "List the finds that wait in the inbox, newest first.", {}, async () =>
         text(library.inbox()),
@@ -593,7 +609,7 @@ async function readAnswer(
         if (block.name === "Skill" && skill && skill !== ask.skill)
           ask.onStep({ kind: "skill", detail: skill });
         if (block.name === "WebFetch")
-          ask.onStep({ kind: "read", detail: URL.parse(input.url ?? "")?.hostname ?? "" });
+          ask.onStep({ kind: "open", detail: URL.parse(input.url ?? "")?.hostname ?? "" });
       }
     } else if (message.type === "result") {
       used.report({ tokens: answerTokens(message) });

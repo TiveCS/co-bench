@@ -9,7 +9,7 @@ It runs on your computer and uses your own Claude plan through Claude Code. It n
 
 1. Install [Bun](https://bun.com/docs/installation) 1.5 or newer. If you already have it, run `bun upgrade`.
 2. Install [Claude Code](https://code.claude.com/docs/en/setup), run `claude`, and sign in with your Claude plan.
-3. For YouTube transcripts, install [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation). On Windows: `winget install yt-dlp`.
+3. For YouTube transcripts, install [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation). On Windows: `winget install yt-dlp`. It also searches YouTube, with no key. When that stops working, update it: `winget upgrade yt-dlp`.
 4. In this folder:
 
 ```
@@ -18,6 +18,29 @@ bun start
 ```
 
 Open http://localhost:4747. Your library is in the `Co-Bench` folder in your home folder.
+
+## On a server
+
+Claude Desktop is not needed, only Claude Code in the terminal. Follow the same steps there. When you run `claude` to sign
+in, press `c` to copy the link and open it in the browser on your own computer. Start Co-Bench inside `tmux`, so it keeps
+running after you disconnect.
+
+Co-Bench has no password, so it only answers the computer it runs on. Never open its port to the internet. Reach it with
+`ssh -L 4747:localhost:4747 you@your-server`, then open http://localhost:4747. YouTube may refuse requests from a server.
+
+## Where your files are
+
+Copy `.env.example` to `.env` to change it, then start Co-Bench again.
+
+- **Another folder:** stop Co-Bench, move the folder, and set `CO_BENCH_DATA`. Do not use a folder that OneDrive or Google
+  Drive syncs, because that can break the database.
+- **S3:** fill in the four `CO_BENCH_S3_` settings. Pages, pictures and uploads then move to your bucket and leave this
+  computer, the ones you already have too. When S3 is away, new files wait here and move later.
+- **The database stays on this computer,** because it cannot run from S3. It holds your chats and the text of your sources.
+  A copy goes to S3 at the start, every 15 minutes when something changed, and when you stop Co-Bench. The last seven days
+  are kept.
+- **Another computer:** set up the same `.env` there and run `bun start --restore`. Use one computer at a time, because
+  two do not see each other's changes.
 
 To look around without Claude, run `bun stand-in`. It gives sample answers and keeps its own library.
 
@@ -49,4 +72,4 @@ the interviews, turn off the Interview skill in that same list.
 | `bun run e2e`    | Tests the screens in a browser. Needs `bunx playwright install chromium` once |
 
 `server/` holds the engine, `web/` the page and `shared/` the types both use. The screen uses
-[stealth.pm](https://www.stealth.pm) components, copied unmodified into `web/src/components/ui`.
+[stealth.pm](https://www.stealth.pm) components, copied into `web/src/components/ui` (changes are listed in its `LICENSE.md`).

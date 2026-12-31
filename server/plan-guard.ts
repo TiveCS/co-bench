@@ -3,10 +3,11 @@ import { AgentError } from "./agent.ts";
 
 /**
  * Co-Bench only ever spends the user's Claude plan. Claude Code would silently prefer an API key, another
- * provider or another address when one is set, so none of those reach it.
+ * provider or another address when one is set, so none of those reach it. Neither do Co-Bench's own S3 keys.
  */
 export function planOnlyEnv(env: Record<string, string | undefined>): Record<string, string> {
-  const safe = (name: string) => name === "CLAUDE_CONFIG_DIR" || !/^(ANTHROPIC|CLAUDE)/.test(name);
+  const safe = (name: string) =>
+    name === "CLAUDE_CONFIG_DIR" || !/^(ANTHROPIC|CLAUDE|CO_BENCH)/.test(name);
   return Object.fromEntries(
     Object.entries(env).flatMap(([name, value]) =>
       value !== undefined && safe(name.toUpperCase()) ? [[name, value]] : [],

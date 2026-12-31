@@ -38,6 +38,14 @@ export const StepsInput = {
         text: z.string().min(1).max(3000).describe("Markdown. One or two sentences, plus code"),
         drawing: Drawing,
         sourceId: SourceId,
+        picture: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe(
+            "Which picture inside that source, such as 3 for picture:3. Without it, its cover",
+          ),
       }),
     )
     .min(2)
@@ -156,15 +164,15 @@ export function asText(card: KeptCard): string {
 }
 
 /** Says what is wrong in words the agent can fix, or returns null. */
-export function problem(card: Card, hasPicture: (sourceId: string) => boolean): string | null {
-  const shown =
-    card.kind === "steps"
-      ? card.steps.map((s) => s.sourceId)
-      : card.kind === "map"
-        ? card.parts.map((p) => p.sourceId)
-        : [];
-  const missing = shown.find((id) => id && !hasPicture(id));
-  if (missing) return `Source ${missing} is not in the library or has no picture. Leave it out.`;
+export function problem(
+  card: Card,
+  hasPicture: (sourceId: string, number?: number) => boolean,
+): string | null {
+  const shown: { sourceId?: string; picture?: number }[] =
+    card.kind === "steps" ? card.steps : card.kind === "map" ? card.parts : [];
+  const missing = shown.find((s) => s.sourceId && !hasPicture(s.sourceId, s.picture));
+  if (missing)
+    return `Source ${missing.sourceId} is not in the library or has no ${missing.picture ? `picture:${missing.picture}` : "picture"}. Leave it out.`;
   if (card.kind === "comparison") {
     const uneven = card.points.find((p) => p.values.length !== card.options.length);
     if (uneven) return `"${uneven.name}" needs exactly ${card.options.length} values.`;

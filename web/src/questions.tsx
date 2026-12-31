@@ -5,6 +5,7 @@ import type { Card, CardOf } from "../../shared/cards.ts";
 import type { Turn } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { CheckboxCard, CheckboxCardGroup } from "@/components/ui/checkbox-card";
+import { PresenceSwap } from "@/components/ui/presence-swap";
 import type { PromptAttachment } from "@/components/ui/prompt-input";
 import { RadioCard, RadioCardGroup } from "@/components/ui/radio-card";
 
@@ -157,55 +158,57 @@ export function Questions({
     );
   return (
     <section aria-label="Questions" className="flex flex-col gap-4">
-      <div>
-        {total > 1 && (
-          <p className="text-[14px] text-fg-2">
-            Question {number} of {total}
-          </p>
-        )}
-        <h3 className="text-[20px] leading-7 font-medium">{question.text}</h3>
-        <p className="text-[14px] text-fg-2">
-          {question.several ? "Pick all that fit" : "Pick one"}
-        </p>
-      </div>
-      {question.several ? (
-        <CheckboxCardGroup
-          key={number}
-          aria-label={question.text}
-          columns={1}
-          value={picked}
-          onValueChange={onPick}
-        >
-          {question.options.map(({ name, hint }) => (
-            <CheckboxCard
-              key={name}
-              value={name}
-              title={<span className="text-[16px] whitespace-normal">{name}</span>}
-              badge={question.pick?.includes(name) ? "My pick" : undefined}
-              description={hint ? <span className="text-[14px]">{hint}</span> : undefined}
-            />
-          ))}
-          <CheckboxCard {...own} />
-        </CheckboxCardGroup>
-      ) : (
-        <RadioCardGroup
-          key={number}
-          aria-label={question.text}
-          value={picked[0] ?? ""}
-          onValueChange={(name) => onPick([name])}
-        >
-          {question.options.map(({ name, hint }) => (
-            <RadioCard
-              key={name}
-              value={name}
-              title={<span className="text-[16px]">{name}</span>}
-              badge={question.pick?.includes(name) ? "My pick" : undefined}
-              description={hint && <span className="text-[14px]">{hint}</span>}
-            />
-          ))}
-          <RadioCard {...own} />
-        </RadioCardGroup>
-      )}
+      <PresenceSwap value={number}>
+        <div className="flex flex-col gap-4">
+          <div>
+            {total > 1 && (
+              <p className="text-[14px] text-fg-2">
+                Question {number} of {total}
+              </p>
+            )}
+            <h3 className="text-[20px] leading-7 font-medium">{question.text}</h3>
+            <p className="text-[14px] text-fg-2">
+              {question.several ? "Pick all that fit" : "Pick one"}
+            </p>
+          </div>
+          {question.several ? (
+            <CheckboxCardGroup
+              aria-label={question.text}
+              columns={1}
+              value={picked}
+              onValueChange={onPick}
+            >
+              {question.options.map(({ name, hint }) => (
+                <CheckboxCard
+                  key={name}
+                  value={name}
+                  title={<span className="text-[16px] whitespace-normal">{name}</span>}
+                  badge={question.pick?.includes(name) ? "My pick" : undefined}
+                  description={hint ? <span className="text-[14px]">{hint}</span> : undefined}
+                />
+              ))}
+              <CheckboxCard {...own} />
+            </CheckboxCardGroup>
+          ) : (
+            <RadioCardGroup
+              aria-label={question.text}
+              value={picked[0] ?? ""}
+              onValueChange={(name) => onPick([name])}
+            >
+              {question.options.map(({ name, hint }) => (
+                <RadioCard
+                  key={name}
+                  value={name}
+                  title={<span className="text-[16px]">{name}</span>}
+                  badge={question.pick?.includes(name) ? "My pick" : undefined}
+                  description={hint && <span className="text-[14px]">{hint}</span>}
+                />
+              ))}
+              <RadioCard {...own} />
+            </RadioCardGroup>
+          )}
+        </div>
+      </PresenceSwap>
       {!!files.length && (
         <p className="text-[14px] text-fg-2">
           {files.length === 1 ? "1 file goes" : `${files.length} files go`} with your answers

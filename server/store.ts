@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { KEEP_DELETED_DAYS, KEEP_FINDS_DAYS } from "../shared/types.ts";
 import type {
@@ -22,7 +22,10 @@ import type { Teaching } from "../shared/teaching.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
 import { asText, type Card, type KeptCard } from "../shared/cards.ts";
+import type { Bucket } from "./bucket.ts";
+import { Files } from "./files.ts";
 import type { Upload } from "./uploads.ts";
+import type { NewPicture } from "./reader.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
@@ -32,13 +35,15 @@ export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labe
   card?: KeptCard;
   text: string | null;
   image: Image | null;
+  pictures?: NewPicture[];
 };
 
 type About = Pick<Source, "reason" | "labels" | "folder">;
 
-type SourceRow = Omit<Source, "labels" | "here" | "hasCopy" | "hasImage"> & {
+type SourceRow = Omit<Source, "labels" | "here" | "hasCopy" | "hasImage" | "pictures"> & {
   here: number;
   labels: string;
+  pictures: string;
   hasCopy: number;
   imageType: string | null;
 };
@@ -51,7 +56,7 @@ type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments
 };
 
 // `shelves` holds what is in each space's library. $space is the space that is looking.
-const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType,
+const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType, s.pictures,
   s.attachmentId, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
   CASE WHEN s.spaceId <> $space THEN COALESCE(spaces.deletedName, spaces.name) END AS "from"`;
 const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
@@ -65,12 +70,13 @@ const TURN =
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
-const toSource = ({ labels, here, hasCopy, imageType, ...row }: SourceRow): Source => ({
+const toSource = ({ labels, here, hasCopy, imageType, pictures, ...row }: SourceRow): Source => ({
   ...row,
   labels: JSON.parse(labels),
   here: !!here,
   hasCopy: !!hasCopy,
   hasImage: imageType !== null,
+  pictures: JSON.parse(pictures),
 });
 
 /** The same page shared with a different tracking tag is still the same source. */
@@ -95,13 +101,17 @@ export function youtubeId(url: URL): string | null {
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
 
+const sourceKey = (spaceId: string, id: string, kind: string) => `sources/${spaceId}/${id}.${kind}`;
+const attachmentKey = (spaceId: string, id: string) => `attachments/${spaceId}/${id}`;
+
 /** Spaces, sources and conversations. Facts live in SQLite; the readable copies are plain files the user can open. */
 export class Store {
   #db: Database;
-  #dir: string;
 
-  constructor(dir: string) {
-    this.#dir = dir;
+  readonly files: Files;
+
+  /** With a bucket, files move there. The database always stays in `dir`. */
+  constructor(dir: string, bucket: Bucket | null = null) {
     mkdirSync(dir, { recursive: true });
     this.#db = new Database(join(dir, "library.db"));
     this.#db.exec(`
@@ -249,6 +259,25 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 13) {
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE library (id TEXT NOT NULL);
+        INSERT INTO library VALUES (lower(hex(randomblob(16))));
+        PRAGMA user_version = 13;
+        COMMIT;
+      `);
+    }
+    if (version < 14) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN pictures TEXT NOT NULL DEFAULT '[]';
+        PRAGMA user_version = 14;
+        COMMIT;
+      `);
+    }
+    const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
+    this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
     this.#eraseSources("deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
     // A dismissed find keeps its row, so the agent never offers it again.
@@ -257,6 +286,16 @@ export class Store {
       .run(daysAgo(KEEP_FINDS_DAYS));
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
+  }
+
+  /** Grows with every change since the program started. */
+  changes(): number {
+    return (this.#db.query("SELECT total_changes() AS n").get() as { n: number }).n;
+  }
+
+  /** The whole database as it is now. */
+  copy(): Uint8Array {
+    return this.#db.serialize();
   }
 
   close() {
@@ -324,7 +363,7 @@ export class Store {
         .all(id) as { id: string }[];
       for (const file of files) {
         this.#db.query("DELETE FROM attachments WHERE id = ?").run(file.id);
-        rmSync(join(this.#dir, "attachments", id, file.id), { force: true });
+        this.files.remove(attachmentKey(id, file.id));
       }
       this.#db
         .query("DELETE FROM turns WHERE spaceId = ? AND id NOT IN (SELECT turnId FROM attachments)")
@@ -581,13 +620,15 @@ export class Store {
   #eraseSources(where: string, ...values: string[]) {
     const gone = this.#db
       .query(
-        `SELECT id, spaceId FROM sources
+        `SELECT id, spaceId, json_array_length(pictures) AS pictures FROM sources
          WHERE deletedAt IS NOT NULL AND id NOT IN (SELECT sourceId FROM shared) AND ${where}`,
       )
-      .all(...values) as { id: string; spaceId: string }[];
-    for (const { id, spaceId } of gone) {
+      .all(...values) as { id: string; spaceId: string; pictures: number }[];
+    for (const { id, spaceId, pictures } of gone) {
       this.#db.query("DELETE FROM sources WHERE id = ?").run(id);
-      for (const kind of ["md", "image"]) rmSync(this.#path(spaceId, id, kind), { force: true });
+      const inside = Array.from({ length: pictures }, (_, i) => `picture-${i + 1}`);
+      for (const kind of ["md", "image", ...inside])
+        this.files.remove(sourceKey(spaceId, id, kind));
     }
   }
 
@@ -616,17 +657,20 @@ export class Store {
       return this.source(spaceId, held.id)!;
     }
     this.#pickFind(spaceId, url);
-    mkdirSync(join(this.#dir, "sources", spaceId), { recursive: true });
     if (input.text !== null)
-      writeFileSync(
-        this.#path(spaceId, id, "md"),
+      this.files.write(
+        sourceKey(spaceId, id, "md"),
         [`# ${input.title}`, url, input.text].filter(Boolean).join("\n\n") + "\n",
       );
-    if (input.image) writeFileSync(this.#path(spaceId, id, "image"), input.image.bytes);
+    if (input.image) this.files.write(sourceKey(spaceId, id, "image"), input.image.bytes);
+    const pictures = (input.pictures ?? []).map(({ bytes, ...about }, i) => {
+      this.files.write(sourceKey(spaceId, id, `picture-${i + 1}`), bytes);
+      return about;
+    });
     this.#db
       .query(
         `INSERT INTO sources (id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId,
-           cardId, card, savedAt, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cardId, card, savedAt, body, pictures) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -644,6 +688,7 @@ export class Store {
         input.card ? JSON.stringify(input.card) : null,
         new Date().toISOString(),
         input.text ?? "",
+        JSON.stringify(pictures),
       );
     return this.source(spaceId, id)!;
   }
@@ -692,7 +737,7 @@ export class Store {
     { id, spaceId: home, kind }: Source,
     input: About & { title: string; text: string; cardId?: string; card?: KeptCard },
   ): Source {
-    writeFileSync(this.#path(home, id, "md"), `# ${input.title}\n\n${input.text}\n`);
+    this.files.write(sourceKey(home, id, "md"), `# ${input.title}\n\n${input.text}\n`);
     this.#db
       .query(
         "UPDATE sources SET title = ?, reason = ?, labels = ?, body = ?, cardId = ?, card = ?, kind = ? WHERE id = ?",
@@ -755,13 +800,21 @@ export class Store {
     ).body;
   }
 
-  image(source: Source): Image | null {
+  async image(source: Source): Promise<Image | null> {
     const { imageType } = this.#db
       .query("SELECT imageType FROM sources WHERE id = ?")
       .get(source.id) as { imageType: string | null };
-    return imageType
-      ? { bytes: readFileSync(this.#path(source.spaceId, source.id, "image")), type: imageType }
-      : null;
+    const bytes =
+      imageType && (await this.files.read(sourceKey(source.spaceId, source.id, "image")));
+    return bytes ? { bytes, type: imageType } : null;
+  }
+
+  /** One of the pictures inside a page. The first is 1. */
+  async picture(source: Source, number: number): Promise<Image | null> {
+    const about = source.pictures[number - 1];
+    const key = sourceKey(source.spaceId, source.id, `picture-${number}`);
+    const bytes = about && (await this.files.read(key));
+    return bytes ? { bytes, type: about.type } : null;
   }
 
   /** Matches in this library first, then what only other spaces have. */
@@ -817,7 +870,7 @@ export class Store {
     }));
   }
 
-  attachment(spaceId: string, id: string): { name: string; isImage: boolean; path: string } | null {
+  attachment(spaceId: string, id: string): { name: string; isImage: boolean; key: string } | null {
     const row = this.#db
       .query("SELECT name, width FROM attachments WHERE id = ? AND spaceId = ?")
       .get(id, spaceId) as { name: string; width: number | null } | null;
@@ -825,16 +878,14 @@ export class Store {
       row && {
         name: row.name,
         isImage: row.width !== null,
-        path: join(this.#dir, "attachments", spaceId, id),
+        key: attachmentKey(spaceId, id),
       }
     );
   }
 
   #saveAttachment(turnId: string, spaceId: string, upload: Upload) {
     const id = randomUUID();
-    const folder = join(this.#dir, "attachments", spaceId);
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, id), upload.bytes);
+    this.files.write(attachmentKey(spaceId, id), upload.bytes);
     const [width, height] = upload.kind === "image" ? [upload.width, upload.height] : [null, null];
     this.#db
       .query(
@@ -909,9 +960,5 @@ export class Store {
       totals.set(key, total);
     }
     return [...totals.values()].toSorted((a, b) => b.answers - a.answers);
-  }
-
-  #path(spaceId: string, id: string, extension: string) {
-    return join(this.#dir, "sources", spaceId, `${id}.${extension}`);
   }
 }

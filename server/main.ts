@@ -8,11 +8,14 @@ import { claude } from "./claude.ts";
 import { readWeb } from "./reader.ts";
 import { fromGitHub, Skills } from "./skills.ts";
 import { standIn, standInFetcher, standInReader } from "./stand-in.ts";
+import { keepBackups, restore } from "./backup.ts";
+import { type Bucket, bucketFrom, StorageError } from "./bucket.ts";
 import { Store } from "./store.ts";
 
 const { values } = parseArgs({
   options: {
-    data: { type: "string", default: join(homedir(), "Co-Bench") },
+    data: { type: "string", default: process.env.CO_BENCH_DATA || join(homedir(), "Co-Bench") },
+    restore: { type: "boolean", default: false },
     port: { type: "string", default: "4747" },
     "stand-in": { type: "boolean", default: false },
     dev: { type: "boolean", default: false },
@@ -21,12 +24,30 @@ const { values } = parseArgs({
 
 // Sample answers never mix with the real library.
 const data = values["stand-in"] ? join(values.data, "stand-in") : values.data;
+const fail = (error: unknown): never => {
+  if (!(error instanceof StorageError)) throw error;
+  console.error(error.message);
+  process.exit(1);
+};
+let bucket: Bucket | null = null;
+try {
+  if (!values["stand-in"]) bucket = bucketFrom(process.env);
+  if (values.restore) {
+    if (!bucket) throw new StorageError("Set up S3 in your .env file before you restore.");
+    const at = await restore(bucket, data);
+    console.log(`Restored your library as it was on ${at.toLocaleString()}.`);
+  }
+} catch (error) {
+  fail(error);
+}
 const agentFolder = join(data, "agent");
 mkdirSync(agentFolder, { recursive: true });
 
+const store = new Store(data, bucket);
+const skillsFolder = join(data, "skills");
 const server = serve({
-  store: new Store(data),
-  skills: new Skills(join(data, "skills"), values["stand-in"] ? standInFetcher : fromGitHub),
+  store,
+  skills: new Skills(skillsFolder, values["stand-in"] ? standInFetcher : fromGitHub),
   port: Number(values.port),
   development: values.dev,
   page,
@@ -34,4 +55,17 @@ const server = serve({
     ? { agent: standIn(), reader: standInReader }
     : { agent: claude(agentFolder), reader: readWeb }),
 });
-console.log(`Co-Bench is running at ${server.url}\nYour library is in ${data}`);
+if (bucket) {
+  void store.files.sync();
+  const stopBackups = keepBackups(store, store.files, skillsFolder);
+  // A last backup before it stops. A second Ctrl+C stops at once.
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, () => {
+      console.log("Saving the last changes to S3. Press Ctrl+C again to stop now.");
+      process.once(signal, () => process.exit(1));
+      void Promise.all([store.files.stop(), stopBackups()]).finally(() => process.exit(0));
+    });
+}
+console.log(
+  `Co-Bench is running at ${server.url}\nYour library is in ${data}${bucket ? `, and its files are in the S3 bucket ${bucket.name}` : ""}`,
+);

@@ -7,6 +7,7 @@ import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
+import { useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -22,6 +23,7 @@ import {
   type SpaceView,
   type Step,
   type StepKind,
+  type StorageStatus,
   type Turn,
 } from "../../shared/types.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../../shared/space-purpose.ts";
@@ -35,6 +37,7 @@ import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
 import { Toaster, ToastProvider, useToast } from "@/components/ui/toast";
 import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { api } from "./api.ts";
+import { Arrive } from "./arrive.tsx";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
 import { Cards } from "./cards.tsx";
@@ -61,6 +64,7 @@ function App() {
   const [login, setLogin] = useState<LoginStatus | null>(null);
   const [spaces, setSpaces] = useState<Space[] | null>(null);
   const [current, setCurrent] = useState<string | null>(() => localStorage.getItem(LAST_SPACE));
+  const [storage, setStorage] = useState<StorageStatus | null>(null);
   const [skills, setSkills] = useState<SkillList>({ skills: [], markets: [] });
   const [error, setError] = useState<string | null>(null);
   const models = login?.ok ? login.models : NO_MODELS;
@@ -73,15 +77,24 @@ function App() {
   const checkLogin = useCallback(() => {
     api.login().then(setLogin, (e) => setLogin({ ok: false, reason: message(e) }));
   }, []);
-  useEffect(() => {
+  const checkStorage = useCallback(() => void api.storage().then(setStorage, () => {}), []);
+  /** Runs after each answer, when both may have changed. */
+  const checkUsage = useCallback(() => {
     checkLogin();
+    checkStorage();
+  }, [checkLogin, checkStorage]);
+  useEffect(() => {
+    checkUsage();
     api.spaces().then(setSpaces, (e) => setError(message(e)));
     api.skills().then(setSkills, (e) => setError(message(e)));
     // Another tab may have added or deleted a space.
-    const refresh = () => void api.spaces().then(setSpaces, () => {});
+    const refresh = () => {
+      void api.spaces().then(setSpaces, () => {});
+      checkStorage();
+    };
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [checkLogin]);
+  }, [checkUsage, checkStorage]);
 
   const select = (id: string) => {
     localStorage.setItem(LAST_SPACE, id);
@@ -134,6 +147,7 @@ function App() {
   const notices = (
     <Notices
       login={login}
+      storage={storage}
       error={error}
       onRetry={() => {
         setLogin(null);
@@ -166,7 +180,7 @@ function App() {
       onPick={pick}
       skills={skills}
       onSkillsChange={setSkills}
-      onUsageChange={checkLogin}
+      onUsageChange={checkUsage}
       onSelect={select}
       onCreate={(name) => setNaming(name.trim())}
       onDelete={() => remove(space)}
@@ -176,10 +190,12 @@ function App() {
 
 function Notices({
   login,
+  storage,
   error,
   onRetry,
 }: {
   login: LoginStatus | null;
+  storage: StorageStatus | null;
   error: string | null;
   onRetry: () => void;
 }) {
@@ -197,6 +213,12 @@ function Notices({
           }
         >
           {login.reason}
+        </Callout>
+      )}
+      {storage?.error && (
+        <Callout tone="warning" title="Your files are not in S3 yet">
+          {storage.error} {storage.waiting > 0 && `${storage.waiting} waiting on this computer.`}{" "}
+          Co-Bench keeps trying, and nothing is lost.
         </Callout>
       )}
       {login?.ok && login.account.extraUsage && (
@@ -264,7 +286,6 @@ function NewSpace({
         label="Name of the new space"
         disabled={making}
         onSend={(m) => void make(m.text)}
-        className="text-[16px] [&_textarea]:text-[16px]"
       />
       {onCancel && (
         <Button variant="ghost" onClick={onCancel} className="self-center">
@@ -352,6 +373,16 @@ function SpaceScreen({
   const [reading, setReading] = useState<Source | null>(null);
   const toast = useToast();
   const last = useRef<HTMLElement>(null);
+  const [dock, setDock] = useState(0);
+  // The prompt grows with its text, and the newest question fills exactly what is left above it.
+  const measureDock = useCallback((footer: HTMLElement | null) => {
+    if (!footer) return;
+    const measure = () => setDock(footer.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(footer);
+    return () => observer.disconnect();
+  }, []);
 
   const load = useCallback(
     () => api.space(space.id).then(setView, (e) => setError(message(e))),
@@ -388,9 +419,18 @@ function SpaceScreen({
 
   const turns = view?.turns ?? [];
   const busy = turns.at(-1)?.status === "running";
+  // What was here when the space opened. Only what comes after that moves in.
+  const [before, setBefore] = useState<Set<string> | null>(null);
+  if (view && !before) setBefore(new Set(turns.map((t) => t.id)));
+  const newest = turns.at(-1)?.id;
+  const fresh = !!newest && !!before && !before.has(newest);
+  const reduce = useReducedMotion();
   useEffect(() => {
-    last.current?.scrollIntoView({ block: "start" });
-  }, [turns.length]);
+    last.current?.scrollIntoView({
+      block: "start",
+      behavior: fresh && !reduce ? "smooth" : "instant",
+    });
+  }, [newest, fresh, reduce]);
 
   // A skill that was just turned off or removed is no longer picked.
   const skill = skills.skills.find((s) => s.enabled && s.name === picked)?.name ?? null;
@@ -566,8 +606,7 @@ function SpaceScreen({
         placeholder={
           skill ? "What about?" : answering ? "Type your own answer" : "Ask, or type / for skills"
         }
-        minRows={turns.length ? 1 : 2}
-        className="text-[16px] [&_textarea]:text-[16px]"
+        minRows={turns.length ? 2 : 3}
       />
       <ModelChoice models={models} choice={choice} onPick={onPick}>
         <Button
@@ -700,16 +739,22 @@ function SpaceScreen({
         </Home>
       )}
       {!!turns.length && (
-        <>
-          {/* "relative" keeps hidden screen reader text in here. Without it, that text makes the whole page scroll. */}
-          <main className="relative [container-type:size] min-h-0 flex-1 overflow-auto px-4">
-            <div className="mx-auto flex max-w-[680px] flex-col gap-8 py-6">
+        // The conversation and the prompt share one scroller, so its scrollbar runs to the bottom of the window.
+        // "relative" keeps hidden screen reader text in here. Without it, that text makes the whole page scroll.
+        <div
+          data-conversation
+          style={{ "--dock": `${dock}px` } as React.CSSProperties}
+          className="relative [container-type:size] min-h-0 flex-1 overflow-auto"
+        >
+          {/* Moving with the Tab key never lands behind the prompt. On the scroller itself, this would move the page while you type. */}
+          <main className="px-4 [&_:focus-visible]:scroll-mb-(--dock)">
+            <div className="mx-auto flex max-w-[680px] flex-col gap-8 pt-4">
               {turns.map((turn, i) => (
                 <section
                   key={turn.id}
                   ref={i === turns.length - 1 ? last : undefined}
                   // The newest question fills the screen, so it stays at the top while its answer grows.
-                  className="flex scroll-mt-4 flex-col gap-4 last:min-h-[calc(100cqh-40px)]"
+                  className="flex scroll-mt-4 flex-col gap-4 pb-2 last:min-h-[calc(100cqh-var(--dock)-16px)]"
                 >
                   <Attachments turn={turn} />
                   {turn.steps[0]?.kind === "skill" && (
@@ -719,12 +764,15 @@ function SpaceScreen({
                     </p>
                   )}
                   {turn.question && (
-                    <p className="max-w-[85%] self-end rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
-                      {turn.question}
-                    </p>
+                    <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
+                      <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
+                        {turn.question}
+                      </p>
+                    </Arrive>
                   )}
                   <Reply
                     turn={turn}
+                    fresh={!before?.has(turn.id)}
                     onRead={setReading}
                     onShelve={shelve}
                     kept={kept}
@@ -737,24 +785,33 @@ function SpaceScreen({
                     onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
                   />
                   {i === turns.length - 1 && questions && (
-                    <Questions
-                      {...questions}
-                      typed={!!draft.trim()}
-                      onType={() => setTimeout(() => box.current?.focus())}
-                      onNext={() => void answer(draft.trim(), attached, questions.picked)}
-                      onSkip={() => void answer("", attached, [])}
-                      onBack={() => setDraft(questions.onBack())}
-                    />
+                    <Arrive fresh={!before?.has(turn.id)}>
+                      <Questions
+                        {...questions}
+                        typed={!!draft.trim()}
+                        onType={() => setTimeout(() => box.current?.focus())}
+                        onNext={() => void answer(draft.trim(), attached, questions.picked)}
+                        onSkip={() => void answer("", attached, [])}
+                        onBack={() => setDraft(questions.onBack())}
+                      />
+                    </Arrive>
                   )}
                 </section>
               ))}
             </div>
           </main>
-          <footer className="mx-auto flex w-full max-w-[712px] flex-col gap-3 px-4 pt-2 pb-4">
-            {notices}
-            {prompt}
+          <footer ref={measureDock} className="sticky bottom-0 z-10 bg-page px-4 pb-4">
+            {/* What scrolls under the prompt fades out instead of being cut. */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 bottom-full h-6 bg-linear-to-t from-page to-transparent"
+            />
+            <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 pt-2">
+              {notices}
+              {prompt}
+            </div>
           </footer>
-        </>
+        </div>
       )}
       {view && (
         <Library
@@ -806,6 +863,8 @@ function SpaceScreen({
 const STEP: Record<StepKind, string> = {
   library: "Looking in your library",
   web: "Searching the web",
+  videos: "Looking for videos",
+  open: "Opening a page",
   read: "Reading",
   save: "Saving",
   remember: "Remembering",
@@ -827,6 +886,7 @@ const grouped = (steps: Step[]) =>
 
 function Reply({
   turn,
+  fresh,
   onRead,
   onShelve,
   kept,
@@ -839,6 +899,8 @@ function Reply({
   onAsk,
 }: {
   turn: Turn;
+  /** It came in while the page was open. */
+  fresh: boolean;
   onRead: (source: Source) => void;
   onShelve: (source: Source, on: boolean) => void;
   kept: Set<string | null>;
@@ -854,6 +916,7 @@ function Reply({
   const cards = (
     <Cards
       turn={turn}
+      fresh={fresh}
       onAsk={onAsk}
       kept={kept}
       roadmap={roadmap}
@@ -895,11 +958,16 @@ function Reply({
       {cards}
       {!!turn.sources.length && (
         <div className="grid gap-4 sm:grid-cols-2">
-          {turn.sources.map((source) => (
-            <div key={source.id} className="flex flex-col gap-2">
+          {turn.sources.map((source, i) => (
+            <Arrive
+              key={source.id}
+              fresh={fresh}
+              delay={Math.min(i, 7) * 0.05}
+              className="flex min-w-0 flex-col gap-2"
+            >
               <SourceCard source={source} onRead={onRead} onShelve={onShelve} />
               <p className="px-3 text-[15px] leading-5">{source.reason}</p>
-            </div>
+            </Arrive>
           ))}
         </div>
       )}

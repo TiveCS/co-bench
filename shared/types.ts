@@ -27,6 +27,8 @@ export type Source = {
   /** Whether the text (or transcript) was saved, not only the link. */
   hasCopy: boolean;
   hasImage: boolean;
+  /** The pictures inside a saved page, in reading order. Its text points at them as picture:1, picture:2 and so on. */
+  pictures: Picture[];
   /** The attached file it was made from, when it is one of the user's own. */
   attachmentId: string | null;
   /** The card in the conversation it was made from. */
@@ -38,6 +40,8 @@ export type TurnStatus = "running" | "done" | "stopped" | "failed";
 export type StepKind =
   | "library"
   | "web"
+  | "videos"
+  | "open"
   | "read"
   | "save"
   | "remember"
@@ -55,6 +59,8 @@ export type Tokens = { read: number; cached: number; written: number };
 
 /** Tokens are null when an answer ended before Claude reported them. */
 export type AnswerUsage = { model: string; effort: string | null; tokens: Tokens | null };
+
+export type Picture = { caption: string; width: number; height: number; type: string };
 
 /** A file the user sent with a question. Pictures carry their size so the page can hold their place. */
 export type Attachment = {
@@ -120,6 +126,14 @@ export type SpaceView = {
   teaching: Teaching | null;
   turns: Turn[];
   facts: Fact[];
+};
+
+/** Where the files are. `waiting` counts the ones still on this computer that belong in the bucket. */
+export type StorageStatus = {
+  folder: string;
+  bucket: string | null;
+  waiting: number;
+  error: string | null;
 };
 
 export type PlanLimit = { label: string; usedPercent: number; resetsAt: string | null };

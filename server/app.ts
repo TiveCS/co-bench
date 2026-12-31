@@ -7,7 +7,7 @@ import type { Agent } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import type { Reader } from "./reader.ts";
 import { SkillError, type Skills } from "./skills.ts";
-import type { Store } from "./store.ts";
+import type { Image, Store } from "./store.ts";
 import { MAX_BYTES, MAX_FILES, readUpload, type Upload, UploadError } from "./uploads.ts";
 import { Turns } from "./turns.ts";
 
@@ -64,6 +64,17 @@ async function field(req: Request, name: string, max: number): Promise<string | 
   const value = body?.[name];
   return typeof value === "string" && value.trim() && value.length <= max ? value.trim() : null;
 }
+
+/** Pictures come from the web. The sandbox keeps a crafted SVG from running as a page. */
+const picture = ({ bytes, type }: Image) =>
+  new Response(bytes as BodyInit, {
+    headers: {
+      "content-type": type,
+      "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+      "x-content-type-options": "nosniff",
+      "cache-control": "max-age=31536000, immutable",
+    },
+  });
 
 export function serve({ store, agent, reader, skills, page, port, development = false }: Config) {
   const turns = new Turns(store, agent, reader, skills);
@@ -170,6 +181,7 @@ export function serve({ store, agent, reader, skills, page, port, development = 
           trySkills(() => skills.look(new URL(req.url).searchParams.get("place") ?? "")),
         ),
       },
+      "/api/storage": { GET: local(() => Response.json(store.files.status())) },
       "/api/spaces": {
         GET: local(() => Response.json(store.spaces())),
         POST: local(async (req) => {
@@ -349,30 +361,27 @@ export function serve({ store, agent, reader, skills, page, port, development = 
           return text === null ? notFound() : new Response(text);
         }),
       },
-      "/api/spaces/:id/sources/:source/image": {
-        GET: inSpace((space, _req, params) => {
+      "/api/spaces/:id/sources/:source/pictures/:number": {
+        GET: inSpace(async (space, _req, params) => {
           const source = store.source(space.id, params.source);
-          const image = source && store.image(source);
-          // The picture came from the web. The sandbox keeps a crafted SVG from running as a page.
-          return image
-            ? new Response(image.bytes as BodyInit, {
-                headers: {
-                  "content-type": image.type,
-                  "content-security-policy":
-                    "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-                  "x-content-type-options": "nosniff",
-                  "cache-control": "max-age=31536000, immutable",
-                },
-              })
-            : notFound();
+          const image = source && (await store.picture(source, Number(params.number)));
+          return image ? picture(image) : notFound();
+        }),
+      },
+      "/api/spaces/:id/sources/:source/image": {
+        GET: inSpace(async (space, _req, params) => {
+          const source = store.source(space.id, params.source);
+          const image = source && (await store.image(source));
+          return image ? picture(image) : notFound();
         }),
       },
       "/api/spaces/:id/attachments/:attachment": {
-        GET: inSpace((space, _req, params) => {
+        GET: inSpace(async (space, _req, params) => {
           const attachment = store.attachment(space.id, params.attachment);
-          if (!attachment) return notFound();
+          const bytes = attachment && (await store.files.read(attachment.key));
+          if (!bytes) return notFound();
           // Pictures were re-encoded here. Anything else is only ever downloaded, never opened as a page.
-          return new Response(Bun.file(attachment.path), {
+          return new Response(bytes as BodyInit, {
             headers: {
               "content-type": attachment.isImage ? "image/webp" : "application/octet-stream",
               "x-content-type-options": "nosniff",

@@ -342,7 +342,7 @@ export function PromptInput({
 
   const hasFiles = (e: React.DragEvent) => allowAttachments && !disabled && Array.from(e.dataTransfer.types).includes("Files");
 
-  const lineHeight = 20;
+  const lineHeight = 24;
   const padY = 12 + 4;
   const sizeStyle = { minHeight: minRows * lineHeight + padY, maxHeight: maxRows * lineHeight + padY } as React.CSSProperties;
   const noticeId = `${id}-notice`;
@@ -437,7 +437,7 @@ export function PromptInput({
           <div
             aria-hidden
             style={sizeStyle}
-            className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre-wrap px-3.5 pt-3 pb-1 text-base leading-5 [overflow-wrap:anywhere] sm:text-[13px]"
+            className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre-wrap px-3.5 pt-3 pb-1 text-base leading-6 [overflow-wrap:anywhere]"
           >
             {value + " "}
           </div>
@@ -468,7 +468,7 @@ export function PromptInput({
             spellCheck
             style={sizeStyle}
             className={cn(
-              "col-start-1 row-start-1 resize-none overflow-y-auto overscroll-contain bg-transparent px-3.5 pt-3 pb-1 text-base leading-5 text-fg outline-none [overflow-wrap:anywhere] sm:text-[13px]",
+              "col-start-1 row-start-1 resize-none overflow-y-auto overscroll-contain bg-transparent px-3.5 pt-3 pb-1 text-base leading-6 text-fg outline-none [overflow-wrap:anywhere]",
               "placeholder:text-fg-4 disabled:cursor-not-allowed [scrollbar-width:thin]",
             )}
           />
