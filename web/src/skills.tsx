@@ -1,5 +1,6 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
+import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { MicroscopeIcon } from "@phosphor-icons/react/dist/csr/Microscope";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
@@ -32,8 +33,11 @@ const message = (error: unknown) =>
 export const skillTitle = (name: string) =>
   name.charAt(0).toUpperCase() + name.slice(1).replaceAll("-", " ");
 
-export const SkillIcon = ({ name, size = 16 }: { name: string; size?: number }) =>
-  name === "deep-research" ? <MicroscopeIcon size={size} /> : <LightningIcon size={size} />;
+export const SkillIcon = ({ name, size = 16 }: { name: string; size?: number }) => {
+  if (name === "deep-research") return <MicroscopeIcon size={size} />;
+  if (name === "interview") return <ChatsCircleIcon size={size} />;
+  return <LightningIcon size={size} />;
+};
 
 export function SkillPalette({
   skills,

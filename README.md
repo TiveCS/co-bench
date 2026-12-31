@@ -27,6 +27,9 @@ Type `/` in the prompt box to pick a skill, such as deep research. "Add or turn 
 write your own or add them from a marketplace, which can be any public GitHub repository that holds skills. Only a
 skill's own folder is copied. Its programs, hooks and connectors never run.
 
+A new space starts with a short interview about your goal, level, time and taste. You can skip any question. To stop
+the interviews, turn off the Interview skill in that same list.
+
 ## How it stays on your plan
 
 - API keys and settings for other providers are removed before Claude starts.
