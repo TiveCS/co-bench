@@ -194,6 +194,39 @@ test.concurrent.each([
   60_000,
 );
 
+test.concurrent(
+  "an answer shows while it is written, and stopping keeps the text so far",
+  async () => {
+    const server = start("stream", 1000);
+    const { tab, errors, shot } = await open(server.url, 1280, 500);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "I am new to this");
+    await tab.getByText("Good to know.").waitFor();
+    const answer = tab.locator("section").last();
+    expect(await answer.innerText()).not.toContain("Dockerfile");
+    const top = async () => (await answer.boundingBox())!.y;
+    const before = await top();
+    await shot("10-writing");
+    await tab.getByRole("button", { name: /stop/i }).click();
+    await tab.getByText("This answer was stopped.").waitFor();
+    expect(await answer.innerText()).toContain("Good to know.");
+    expect(await answer.innerText()).not.toContain("Dockerfile");
+    expect(await top()).toBe(before);
+
+    await tab.getByRole("button", { name: "Ask again" }).click();
+    await tab.locator("section").nth(1).getByText("Good to know.").waitFor();
+    const second = await top();
+    expect(second).toBeLessThan(120);
+    await tab.locator("section").nth(1).getByText("Dockerfile").waitFor({ timeout: 15_000 });
+    expect(await top()).toBe(second);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
 test.concurrent("another website cannot reach the program", async () => {
   const server = start("guard");
   const spaces = new URL("/api/spaces", server.url);

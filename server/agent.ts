@@ -12,6 +12,8 @@ export type Ask = {
   profile: ProfileTools;
   signal: AbortSignal;
   onStep: (step: Step) => void;
+  /** The answer as written so far. It starts over when the agent goes back to work. */
+  onText: (text: string) => void;
   /** Called again whenever more is known. The last call wins. */
   onUsage: (usage: AnswerUsage) => void;
   onSession: (id: string | null) => void;

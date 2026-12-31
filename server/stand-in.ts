@@ -64,13 +64,22 @@ export const standIn = (pause = 700): Agent => ({
       extraUsage: false,
     },
   }),
-  async ask({ question, tools, profile, signal, onStep, onUsage }) {
+  async ask({ question, tools, profile, signal, onStep, onText, onUsage }) {
     const step = () => wait(pause, undefined, { signal });
+    const write = async (answer: string) => {
+      for (const { index } of answer.matchAll(/\s/g)) {
+        onText(answer.slice(0, index));
+        await wait(pause / 12, undefined, { signal });
+      }
+      return answer;
+    };
     if (/^i am /i.test(question)) {
       await step();
       profile.remember({ topic: "Work", text: question, everywhere: true });
       profile.remember({ topic: "Level", text: "Beginner", everywhere: false });
-      return "Good to know. You won't have to tell me again. In an empty folder, run:\n\n```sh\ndotnet new webapi -n CloudApi\n```\n\nThen add a `Dockerfile`.";
+      return write(
+        "Good to know. You won't have to tell me again. In an empty folder, run:\n\n```sh\ndotnet new webapi -n CloudApi\n```\n\nThen add a `Dockerfile`.",
+      );
     }
     const found = tools.search(question);
     const usage = { model: "claude-sonnet-5-6", effort: "medium" };
@@ -79,7 +88,7 @@ export const standIn = (pause = 700): Agent => ({
     if (found.startsWith("[")) {
       tools.show([JSON.parse(found)[0].id]);
       onUsage({ ...usage, tokens: { read: 9_200, cached: 8_100, written: 140 } });
-      return "This is the one you described.";
+      return write("This is the one you described.");
     }
     onStep({ kind: "web", detail: question });
     await step();
@@ -88,6 +97,8 @@ export const standIn = (pause = 700): Agent => ({
       await step();
     }
     onUsage({ ...usage, tokens: { read: 48_300, cached: 31_000, written: 1_250 } });
-    return "Start with the first one. **A hand is one flat box with small boxes on top.**\n\nTry it now: draw the palm box three times, then add the fingers.";
+    return write(
+      "Start with the first one. **A hand is one flat box with small boxes on top.**\n\nTry it now: draw the palm box three times, then add the fingers.",
+    );
   },
 });

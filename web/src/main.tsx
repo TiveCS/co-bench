@@ -23,7 +23,7 @@ import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
 import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { api } from "./api.ts";
-import { Markdown } from "./markdown.tsx";
+import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { Library, SavedCopy, SourceCard } from "./sources.tsx";
 import { AnswerFacts, UsagePanel } from "./usage.tsx";
@@ -244,7 +244,7 @@ function SpaceScreen({
   const busy = turns.at(-1)?.status === "running";
   useEffect(() => {
     last.current?.scrollIntoView({ block: "start" });
-  }, [turns.length, busy]);
+  }, [turns.length]);
 
   const ask = async (question: string) => {
     if (!question.trim() || busy) return;
@@ -350,13 +350,14 @@ function SpaceScreen({
       )}
       {!!turns.length && (
         <>
-          <main className="min-h-0 flex-1 overflow-auto px-4">
+          <main className="[container-type:size] min-h-0 flex-1 overflow-auto px-4">
             <div className="mx-auto flex max-w-[680px] flex-col gap-8 py-6">
               {turns.map((turn, i) => (
                 <section
                   key={turn.id}
                   ref={i === turns.length - 1 ? last : undefined}
-                  className="flex scroll-mt-4 flex-col gap-4"
+                  // The newest question fills the screen, so it stays at the top while its answer grows.
+                  className="flex scroll-mt-4 flex-col gap-4 last:min-h-[calc(100cqh-40px)]"
                 >
                   <p className="max-w-[85%] self-end rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
                     {turn.question}
@@ -430,6 +431,7 @@ function Reply({
   onRetry?: () => void;
 }) {
   if (turn.status === "running") {
+    if (turn.answer) return <GrowingMarkdown text={turn.answer} />;
     const steps = grouped(turn.steps);
     return (
       <TaskSteps aria-label="What the agent is doing">

@@ -201,6 +201,7 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
         },
         mcpServers: { library: libraryServer(ask.tools, ask.profile) },
         maxTurns: 40,
+        includePartialMessages: true,
         hooks: used.hooks,
       },
     );
@@ -242,12 +243,25 @@ async function readAnswer(
   ask: Ask,
   used: ReturnType<typeof watchUsage>,
 ): Promise<string> {
+  let written = "";
   for await (const message of run) {
     if (message.type === "system" && message.subtype === "init") {
       if (message.apiKeySource !== "none" && message.apiKeySource !== "oauth")
         throw new AgentError("Claude switched to an API key, so this was stopped.");
       ask.onSession(message.session_id);
       used.report({ model: message.model });
+    } else if (message.type === "stream_event") {
+      const { event } = message;
+      const before = written;
+      // Text before a tool call is only the agent thinking aloud, so the steps take its place.
+      if (
+        event.type === "message_start" ||
+        (event.type === "content_block_start" && event.content_block.type === "tool_use")
+      )
+        written = "";
+      else if (event.type === "content_block_delta" && event.delta.type === "text_delta")
+        written += event.delta.text;
+      if (written !== before) ask.onText(written);
     } else if (message.type === "rate_limit_event") {
       requireWithinPlan(message.rate_limit_info);
     } else if (message.type === "assistant") {

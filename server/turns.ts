@@ -6,6 +6,9 @@ import type { Reader } from "./reader.ts";
 import type { Store } from "./store.ts";
 
 type Running = { turn: Turn; abort: AbortController };
+/** Words arrive faster than anyone can see, so the page hears about them in small batches. */
+const TEXT_PAUSE = 50;
+
 type Listener = (turn: Turn) => void;
 
 /** Runs one question at a time per space. A turn belongs to the server, so closing the page does not end it. */
@@ -54,6 +57,14 @@ export class Turns {
       this.#publish(turn);
     };
     const tools = new LibraryTools(this.#store, this.#reader, space.id, onStep);
+    let waiting: Timer | null = null;
+    const onText = (text: string) => {
+      turn.answer = text;
+      waiting ??= setTimeout(() => {
+        waiting = null;
+        this.#publish(turn);
+      }, TEXT_PAUSE);
+    };
     let status: Exclude<TurnStatus, "running">;
     try {
       turn.answer = await this.#agent.ask({
@@ -65,6 +76,7 @@ export class Turns {
         profile: new ProfileTools(this.#store, space.id, onStep),
         signal: abort.signal,
         onStep,
+        onText,
         onUsage: (usage) => {
           turn.usage = usage;
         },
@@ -81,6 +93,7 @@ export class Turns {
         console.error(error);
       }
     }
+    if (waiting) clearTimeout(waiting);
     const finished = Object.assign(turn, {
       status,
       sources: [...tools.shown.values()],
