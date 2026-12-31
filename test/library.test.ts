@@ -454,6 +454,46 @@ test("labels ignore letter case, and the agent sees and fixes them", () => {
   expect(() => tools.setLabels([{ ids: ["x"], labels: [] }])).toThrow("No source");
 });
 
+test("a renamed picture keeps its file, labels and folder, and is found by its new name", async () => {
+  const steps: string[] = [];
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    (step) => steps.push(step.detail),
+  );
+  const image = { bytes: new Uint8Array([1, 2, 3]), type: "image/webp" };
+  const before = store.saveSource(
+    space,
+    source({
+      url: null,
+      kind: "image",
+      title: "IMG_2031",
+      labels: ["Mine"],
+      folder: "Hands",
+      image,
+    }),
+  );
+  const other = store.createSpace("Anatomy", "learn").id;
+  store.share(other, before, null);
+  tools.rename([{ id: before.id, title: "My work: praying hands" }]);
+  const after = store.source(space, before.id)!;
+  expect(after).toEqual({ ...before, title: "My work: praying hands" });
+  expect((await store.image(after))?.bytes).toEqual(image.bytes);
+  expect(store.search(space, "praying").map((h) => h.source.id)).toEqual([before.id]);
+  expect(store.source(other, before.id)?.title).toBe("My work: praying hands");
+  expect(tools.shown.get(before.id)?.title).toBe("My work: praying hands");
+  expect(steps).toEqual(["My work: praying hands"]);
+  // One wrong id changes nothing at all.
+  expect(() =>
+    tools.rename([
+      { id: before.id, title: "Half" },
+      { id: "x", title: "Done" },
+    ]),
+  ).toThrow("No source");
+  expect(store.source(space, before.id)?.title).toBe("My work: praying hands");
+});
+
 test("a deleted space comes back whole, and another space keeps what it uses", () => {
   const other = store.createSpace("Cloud", "learn").id;
   const kept = store.saveSource(space, source({ title: "Kept" }));

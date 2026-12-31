@@ -157,6 +157,7 @@ ${library || "- Empty."}
 - Everything goes into a folder named after what the user would look for, in one or two words, such as Hands or Docker. Name folders by subject, never by kind, such as Videos. Reuse a folder before you make a new one.
 - If anything above is not in a folder, call organize this turn. When a folder grows past about 12, split it. When two mean the same or hold one item each, merge them. Leave folders that work alone, because the user learns where things are.
 - The user filters the library by label, so a label says what a folder cannot, such as the level, the language or the type of lesson. Reuse the labels above, and only make one that will fit several sources. Fix labels that mean the same or fit one item with set_labels.
+- Give everything a title the user recognizes in a list. For a file they made, say that it is their own work and what it shows, such as "My work: hand sketch 1". Change titles with rename_sources, never by deleting and saving again.
 - The user can move things too. Keep their choices.
 - Call delete_sources only when the user asks you to delete something, and only for what they clearly mean. If you think something is worth deleting, such as a duplicate, suggest it in one sentence.
 
@@ -390,6 +391,17 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
             .max(20),
         },
         async (a) => text(library.organize(a.moves)),
+      ),
+      tool(
+        "rename_sources",
+        "Give saved sources, files or pictures another title. Everything else about them stays.",
+        {
+          names: z
+            .array(z.object({ id: z.string(), title: z.string().trim().min(1).max(200) }))
+            .min(1)
+            .max(50),
+        },
+        async (a) => text(library.rename(a.names)),
       ),
       tool(
         "set_labels",

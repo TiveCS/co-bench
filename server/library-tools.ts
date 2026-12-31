@@ -202,7 +202,7 @@ export class LibraryTools {
     const existing = this.#store.sourceByAttachment(this.#spaceId, id);
     if (existing) {
       this.shown.set(existing.id, existing);
-      return `Already in the library with id ${existing.id}.`;
+      return `Already in the library as "${existing.title}" with id ${existing.id}. Nothing was changed. Use rename_sources for another title.`;
     }
     this.#onStep({ kind: "save", detail: input.title });
     const bytes = await this.#store.files.read(attachment.key);
@@ -346,6 +346,17 @@ export class LibraryTools {
       this.#store.moveSources(this.#spaceId, ids, folder);
     }
     return this.outline();
+  }
+
+  /** A source keeps one name in every space that uses it. */
+  rename(names: { id: string; title: string }[]): string {
+    for (const { id } of names) this.#requireHere(id);
+    for (const { id, title } of names) {
+      this.#onStep({ kind: "organize", detail: title });
+      this.#store.rename(id, title);
+      this.shown.set(id, this.#requireHere(id));
+    }
+    return "Renamed. The user sees them under their new names.";
   }
 
   setLabels(changes: { ids: string[]; labels: string[] }[]): string {

@@ -726,6 +726,10 @@ export class Store {
     for (const id of ids) for (const move of [own, shared]) move.run(name, id, spaceId);
   }
 
+  rename(id: string, title: string) {
+    this.#db.query("UPDATE sources SET title = ? WHERE id = ?").run(title, id);
+  }
+
   setLabels(spaceId: string, ids: string[], labels: string[]) {
     const known = JSON.stringify(this.#labelNames(spaceId, labels));
     const change = this.#db.query("UPDATE sources SET labels = ? WHERE id = ?");
