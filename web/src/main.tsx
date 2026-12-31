@@ -1,6 +1,7 @@
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
+import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
@@ -10,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import type {
   Account,
   Choice,
+  Find,
   LoginStatus,
   ModelOption,
   SkillList,
@@ -35,7 +37,7 @@ import { Cards } from "./cards.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
-import { Library, SavedCopy, SourceCard } from "./sources.tsx";
+import { Library, type LibraryView, SavedCopy, SourceCard } from "./sources.tsx";
 import { AnswerFacts, UsagePanel } from "./usage.tsx";
 
 const NO_MODELS: ModelOption[] = [];
@@ -248,7 +250,7 @@ function SpaceScreen({
   const [picked, setPicked] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
   const [managing, setManaging] = useState(false);
-  const [library, setLibrary] = useState(false);
+  const [library, setLibrary] = useState<LibraryView | null>(null);
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
@@ -352,6 +354,20 @@ function SpaceScreen({
         title: source.from ? "Taken out of this library" : "Deleted",
         description: source.title,
         action: { label: "Undo", onClick: () => shelve(source, true) },
+      });
+    };
+    change(move());
+  };
+  const dismiss = (finds: Find[]) => {
+    const move = async () => {
+      await api.dismissFinds(space.id, finds, true);
+      toast.add({
+        title: "Dismissed",
+        description: finds.length > 1 ? `${finds.length} finds` : finds[0]?.title,
+        action: {
+          label: "Undo",
+          onClick: () => change(api.dismissFinds(space.id, finds, false)),
+        },
       });
     };
     change(move());
@@ -478,7 +494,7 @@ function SpaceScreen({
           <Button
             variant="secondary"
             leadingIcon={<BooksIcon size={16} />}
-            onClick={() => setLibrary(true)}
+            onClick={() => setLibrary("library")}
           >{`Library, ${view?.sources.length ?? 0}`}</Button>
         </div>
       </header>
@@ -517,6 +533,7 @@ function SpaceScreen({
                     kept={kept}
                     onKeep={(at) => change(api.keepCard(turn, at))}
                     onProfile={() => setProfile(true)}
+                    onInbox={() => setLibrary("inbox")}
                     onAsk={
                       i === turns.length - 1 && !busy ? (question) => void ask(question) : undefined
                     }
@@ -539,8 +556,11 @@ function SpaceScreen({
           deleted={view.deleted}
           onMove={(source, folder) => change(api.move(space.id, source, folder))}
           onShelve={shelve}
-          open={library}
-          onOpenChange={setLibrary}
+          inbox={view.inbox}
+          view={library}
+          onView={setLibrary}
+          onSaveFind={(find) => api.saveFind(space.id, find).then(load)}
+          onDismiss={dismiss}
           onRead={setReading}
           onAsk={(q) => void ask(q)}
         />
@@ -575,6 +595,7 @@ const STEP: Record<StepKind, string> = {
   remember: "Remembering",
   organize: "Tidying your library",
   delete: "Deleting",
+  inbox: "Leaving more in your inbox",
   skill: "Using a skill",
 };
 
@@ -592,6 +613,7 @@ function Reply({
   kept,
   onKeep,
   onProfile,
+  onInbox,
   onRetry,
   onAsk,
 }: {
@@ -601,6 +623,7 @@ function Reply({
   kept: Set<string | null>;
   onKeep: (at: number) => void;
   onProfile: () => void;
+  onInbox: () => void;
   onRetry?: () => void;
   /** Missing while an answer is on its way, and for older answers. */
   onAsk?: (question: string) => void;
@@ -639,6 +662,7 @@ function Reply({
       </TaskSteps>
     );
   }
+  const more = turn.steps.filter((s) => s.kind === "inbox").length;
   return (
     <>
       {turn.answer && <Markdown text={turn.answer} />}
@@ -666,6 +690,17 @@ function Reply({
         >
           {turn.error ?? "This answer was stopped."}
         </Callout>
+      )}
+      {!!more && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="self-start"
+          leadingIcon={<TrayIcon size={16} />}
+          onClick={onInbox}
+        >
+          {`${more} more in your inbox`}
+        </Button>
       )}
       {turn.steps.some((s) => s.kind === "remember") && (
         <Button

@@ -16,6 +16,19 @@ const picture = (color: string, shapes: string): Image => ({
   ),
 });
 
+const EXTRA = [
+  {
+    url: "https://example.com/thumbs",
+    title: "Why thumbs look wrong",
+    reason: "Fixes the part most beginners get wrong.",
+  },
+  {
+    url: "https://example.com/gone",
+    title: "Hands from every angle",
+    reason: "More angles once the boxes feel easy.",
+  },
+];
+
 const PAGES = [
   {
     url: "https://example.com/box-hands",
@@ -46,6 +59,8 @@ const PAGES = [
 ];
 
 export const standInReader: Reader = async (url) => {
+  if (url === EXTRA[0]!.url)
+    return { kind: "page", text: "The thumb starts at the wrist.", image: null };
   const page = PAGES.find((p) => p.url === url);
   if (!page) throw new Error("The stand-in only knows its sample pages.");
   return { kind: page.kind, text: page.text, image: page.image };
@@ -359,6 +374,7 @@ export const standIn = (pause = 700): Agent => ({
       await tools.save({ url, title, reason, labels, folder });
       await step();
     }
+    tools.addToInbox(EXTRA);
     onUsage({ ...usage, tokens: { read: 48_300, cached: 31_000, written: 1_250 } });
     return write(
       "Start with the first one. **A hand is one flat box with small boxes on top.**\n\nTry it now: draw the palm box three times, then add the fingers.",
