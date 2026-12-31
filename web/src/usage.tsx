@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import type { Account, AnswerUsage, ModelTotal, Turn } from "../../shared/types.ts";
+import type { Account, AnswerUsage, ModelTotal, PlanLimit, Turn } from "../../shared/types.ts";
 import { Callout } from "@/components/ui/callout";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { UsageMeter } from "@/components/ui/usage-meter";
 import { api } from "./api.ts";
+import { cn } from "@/lib/cn";
 
 const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -23,6 +24,38 @@ function duration({ startedAt, finishedAt }: Turn) {
   const seconds = Math.max(1, Math.round((Date.parse(finishedAt) - Date.parse(startedAt)) / 1000));
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
+
+const NEAR = 60;
+const CLOSE = 80;
+const heat = (percent: number) =>
+  percent >= CLOSE ? "text-danger" : percent >= NEAR ? "text-warning" : undefined;
+
+/** The two limits everyone has. One for a single model joins them once it is close. */
+export function LimitsNow({ limits }: { limits: PlanLimit[] }) {
+  const shown = limits.filter(
+    (l) => l.label === "5 hours" || l.label === "Week" || l.usedPercent >= CLOSE,
+  );
+  const fullest = limits.toSorted((a, b) => b.usedPercent - a.usedPercent)[0];
+  return (
+    <>
+      <span className="flex gap-3 max-sm:hidden">
+        {shown.map(({ label, usedPercent }) => (
+          <span key={label}>
+            {label} <span className={cn("tabular", heat(usedPercent))}>{usedPercent}%</span>
+          </span>
+        ))}
+      </span>
+      {fullest && (
+        <span className={cn("tabular sm:hidden", heat(fullest.usedPercent))}>
+          {fullest.usedPercent}%
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The meter has one warning color, so close to the limit that color becomes red. */
+const RED = { "--warning": "var(--danger)" } as React.CSSProperties;
 
 export function AnswerFacts({ turn }: { turn: Turn }) {
   if (!turn.usage) return null;
@@ -52,7 +85,15 @@ function Limits({ account }: { account: Account }) {
     return <Callout tone="note">Claude did not report your plan's limits.</Callout>;
   return account.limits.map(({ label, usedPercent, resetsAt }) => (
     <div key={label} className="flex flex-col gap-1.5">
-      <UsageMeter label={label} value={usedPercent} max={100} unit="%" size="sm" />
+      <UsageMeter
+        label={label}
+        value={usedPercent}
+        max={100}
+        unit="%"
+        size="sm"
+        warnAt={NEAR / 100}
+        style={usedPercent >= CLOSE ? RED : undefined}
+      />
       {resetsAt && <p className="text-[13px] text-fg-3">Resets {resetTime(resetsAt)}</p>}
     </div>
   ));

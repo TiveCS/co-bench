@@ -6,26 +6,29 @@ import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type {
-  Account,
-  Choice,
-  Find,
-  LoginStatus,
-  ModelOption,
-  SkillList,
-  Source,
-  Space,
-  SpaceView,
-  Step,
-  StepKind,
-  Turn,
+import {
+  type Account,
+  type Choice,
+  type Find,
+  KEEP_DELETED_DAYS,
+  type LoginStatus,
+  type ModelOption,
+  type SkillList,
+  type Source,
+  type Space,
+  type SpaceView,
+  type Step,
+  type StepKind,
+  type Turn,
 } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { IconButton } from "@/components/ui/icon-button";
+import { Popconfirm } from "@/components/ui/popconfirm";
 import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
@@ -36,11 +39,12 @@ import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
 import { Cards } from "./cards.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
+import { Questions, useQuestions } from "./questions.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
 import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
 import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
-import { AnswerFacts, UsagePanel } from "./usage.tsx";
+import { AnswerFacts, LimitsNow, UsagePanel } from "./usage.tsx";
 
 const NO_MODELS: ModelOption[] = [];
 const LAST_SPACE = "co-bench:space";
@@ -89,6 +93,28 @@ function App() {
     }
   };
 
+  const toast = useToast();
+  const restore = async (space: Space) => {
+    setError(null);
+    try {
+      await api.restoreSpace(space.id);
+      setSpaces(await api.spaces());
+      select(space.id);
+      setNaming(false);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  const remove = async (space: Space) => {
+    await api.deleteSpace(space.id);
+    setSpaces(await api.spaces());
+    toast.add({
+      title: "Space deleted",
+      description: space.name,
+      action: { label: "Undo", onClick: () => void restore(space) },
+    });
+  };
+
   const [naming, setNaming] = useState(false);
   const space = spaces?.find((s) => s.id === current) ?? spaces?.[0];
   const notices = (
@@ -104,11 +130,14 @@ function App() {
   if (!spaces) return <div className="mx-auto max-w-[680px] p-4">{notices}</div>;
   if (!space || naming)
     return (
-      <NewSpace
-        notices={notices}
-        onCancel={space && (() => setNaming(false))}
-        onCreate={(name) => create(name).then(() => setNaming(false))}
-      />
+      <div className="flex h-dvh flex-col bg-page">
+        <NewSpace
+          notices={notices}
+          onCancel={space && (() => setNaming(false))}
+          onCreate={(name) => create(name).then(() => setNaming(false))}
+          onRestore={(gone) => void restore(gone)}
+        />
+      </div>
     );
   return (
     <SpaceScreen
@@ -125,6 +154,7 @@ function App() {
       onUsageChange={checkLogin}
       onSelect={select}
       onCreate={(name) => (name.trim() ? void create(name.trim()) : setNaming(true))}
+      onDelete={() => remove(space)}
     />
   );
 }
@@ -171,11 +201,16 @@ function NewSpace({
   notices,
   onCreate,
   onCancel,
+  onRestore,
 }: {
   notices: React.ReactNode;
   onCreate: (name: string) => void;
   onCancel?: () => void;
+  onRestore: (space: Space) => void;
 }) {
+  const [deleted, setDeleted] = useState<Space[]>([]);
+  // Without this list, a new space can still be made.
+  useEffect(() => void api.deletedSpaces().then(setDeleted, () => {}), []);
   return (
     <Home title="What do you want to learn?" notices={notices}>
       <PromptInput
@@ -191,6 +226,18 @@ function NewSpace({
         <Button variant="ghost" onClick={onCancel} className="self-center">
           Cancel
         </Button>
+      )}
+      {!!deleted.length && (
+        <section aria-label="Deleted spaces" className="flex flex-col items-center gap-2">
+          <p className="text-[14px] text-fg-2">Deleted in the last {KEEP_DELETED_DAYS} days</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            {deleted.map((space) => (
+              <Button key={space.id} onClick={() => onRestore(space)}>
+                {`Restore ${space.name}`}
+              </Button>
+            ))}
+          </div>
+        </section>
       )}
     </Home>
   );
@@ -231,6 +278,7 @@ function SpaceScreen({
   onUsageChange,
   onSelect,
   onCreate,
+  onDelete,
 }: {
   space: Space;
   spaces: Space[];
@@ -244,6 +292,7 @@ function SpaceScreen({
   onUsageChange: () => void;
   onSelect: (id: string) => void;
   onCreate: (name: string) => void;
+  onDelete: () => Promise<void>;
 }) {
   const [view, setView] = useState<SpaceView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -324,10 +373,8 @@ function SpaceScreen({
     }
   };
 
-  // The limit closest to full is the one that will stop the next answer.
-  const fullest = account?.limits?.length
-    ? Math.max(...account.limits.map((l) => l.usedPercent))
-    : null;
+  const questions = useQuestions(turns.at(-1), (answers, files) => void ask(answers, files));
+  const answering = questions && !questions.away && !skill ? questions : null;
   const askAgain = async (turn: Turn) => {
     try {
       const files = await api.files(turn);
@@ -415,7 +462,11 @@ function SpaceScreen({
           setPalette(true);
         }}
         textareaRef={box}
-        onSend={(m) => void ask(m.text, m.attachments, skill)}
+        onSend={(m) =>
+          answering
+            ? answering.onType(m.text, m.attachments ?? [])
+            : void ask(m.text, m.attachments, skill)
+        }
         tools={
           skill
             ? [
@@ -434,7 +485,9 @@ function SpaceScreen({
         onAttachmentsChange={setAttached}
         generating={busy}
         onStop={() => void api.stop(space.id)}
-        placeholder={skill ? "What about?" : "Ask, or type / for skills"}
+        placeholder={
+          skill ? "What about?" : answering ? "Type your own answer" : "Ask, or type / for skills"
+        }
         minRows={turns.length ? 1 : 2}
         className="text-[16px] [&_textarea]:text-[16px]"
       />
@@ -476,16 +529,35 @@ function SpaceScreen({
   return (
     <div className="flex h-dvh flex-col bg-page text-fg">
       <header className="flex items-center justify-between gap-3 px-4 py-3">
-        <div className="w-44 min-w-0">
-          <WorkspaceSwitcher
-            compact
-            shortcut={false}
-            aria-label="Space"
-            workspaces={spaces}
-            value={space.id}
-            onValueChange={onSelect}
-            onCreate={onCreate}
-          />
+        <div className="flex min-w-0 items-center gap-1">
+          <div className="w-44 min-w-0">
+            <WorkspaceSwitcher
+              compact
+              shortcut={false}
+              aria-label="Space"
+              workspaces={spaces}
+              value={space.id}
+              onValueChange={onSelect}
+              onCreate={onCreate}
+            />
+          </div>
+          <Popconfirm
+            title={`Delete ${space.name}?`}
+            description={`Its chat, library and roadmap go too. You can restore it for ${KEEP_DELETED_DAYS} days.`}
+            confirmLabel="Delete"
+            tone="danger"
+            align="start"
+            onConfirm={onDelete}
+            errorMessage={message}
+          >
+            <Button
+              variant="ghost"
+              className="text-fg-2 max-sm:hidden"
+              leadingIcon={<TrashIcon size={16} />}
+            >
+              Delete space
+            </Button>
+          </Popconfirm>
         </div>
         <div className="flex shrink-0 gap-2">
           <IconButton label="About you" tooltipSide="bottom" onClick={() => setProfile(true)}>
@@ -506,20 +578,17 @@ function SpaceScreen({
           {account && (
             <Button
               variant="ghost"
+              aria-label={[
+                "Usage",
+                ...(account.limits ?? []).map((l) => `${l.label} ${l.usedPercent}%`),
+              ].join(", ")}
               leadingIcon={<GaugeIcon size={16} />}
               onClick={() => {
                 onUsageChange();
                 setUsage(true);
               }}
             >
-              {fullest === null ? (
-                "Usage"
-              ) : (
-                <span>
-                  <span className="max-sm:sr-only">Usage, </span>
-                  {fullest}%
-                </span>
-              )}
+              {account.limits?.length ? <LimitsNow limits={account.limits} /> : "Usage"}
             </Button>
           )}
           <Button
@@ -572,6 +641,7 @@ function SpaceScreen({
                     onProfile={() => setProfile(true)}
                     onRoadmap={() => setPlanning(true)}
                     roadmap={roadmap && <RoadmapStages {...roadmap} />}
+                    questions={i === turns.length - 1 && questions && <Questions {...questions} />}
                     onInbox={() => setLibrary("inbox")}
                     onAsk={
                       i === turns.length - 1 && !busy ? (question) => void ask(question) : undefined
@@ -668,6 +738,7 @@ function Reply({
   onInbox,
   onRoadmap,
   roadmap,
+  questions,
   onRetry,
   onAsk,
 }: {
@@ -680,6 +751,7 @@ function Reply({
   onInbox: () => void;
   onRoadmap: () => void;
   roadmap: React.ReactNode;
+  questions: React.ReactNode;
   onRetry?: () => void;
   /** Missing while an answer is on its way, and for older answers. */
   onAsk?: (question: string) => void;
@@ -690,6 +762,7 @@ function Reply({
       onAsk={onAsk}
       kept={kept}
       roadmap={roadmap}
+      questions={questions}
       onKeep={turn.status === "running" ? undefined : onKeep}
     />
   );

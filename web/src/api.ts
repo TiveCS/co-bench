@@ -46,6 +46,9 @@ export const api = {
   usage: () => call<ModelTotal[]>("/usage"),
   spaces: () => call<Space[]>("/spaces"),
   createSpace: (name: string) => call<Space>("/spaces", { name }),
+  deletedSpaces: () => call<Space[]>("/spaces/deleted"),
+  deleteSpace: (id: string) => call<void>(`/spaces/${id}/delete`, {}),
+  restoreSpace: (id: string) => call<void>(`/spaces/${id}/restore`, {}),
   space: (id: string) => call<SpaceView>(`/spaces/${id}`),
   ask: (
     id: string,

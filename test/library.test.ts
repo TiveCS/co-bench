@@ -448,3 +448,57 @@ test("labels ignore letter case, and the agent sees and fixes them", () => {
   expect(store.sources(space).map((s) => s.labels)).toEqual([["Video"], ["Video"]]);
   expect(() => tools.setLabels([{ ids: ["x"], labels: [] }])).toThrow("No source");
 });
+
+test("a deleted space comes back whole, and another space keeps what it uses", () => {
+  const other = store.createSpace("Cloud").id;
+  const kept = store.saveSource(space, source({ title: "Kept" }));
+  store.saveSource(space, source({ url: "https://example.com/b", title: "Left" }));
+  store.share(other, kept, null);
+  store.saveFact(space, { topic: "Goal", text: "Hands", everywhere: false });
+  store.startTurn(space, "Hands?");
+  store.deleteSpace(space);
+  expect(store.spaces().map((s) => s.name)).toEqual(["Cloud"]);
+  expect(store.deletedSpaces()).toEqual([{ id: space, name: "Drawing" }]);
+  expect(store.source(other, kept.id)?.from).toBe("Drawing");
+  expect(store.search(other, "left")).toEqual([]);
+
+  const fresh = store.createSpace("drawing");
+  expect(fresh.id).not.toBe(space);
+  expect(store.view(fresh)).toMatchObject({ sources: [], turns: [], facts: [] });
+  store.restoreSpace({ id: space, name: "Drawing" });
+  expect(store.spaces().map((s) => s.name)).toEqual(["Drawing 2", "Cloud", "drawing"]);
+  const back = store.view(store.space(space)!);
+  expect([back.sources.length, back.turns.length, back.facts.length]).toEqual([2, 1, 1]);
+});
+
+test("after 30 days a deleted space is gone, except for what another space uses", async () => {
+  const other = store.createSpace("Cloud").id;
+  const file = await readUpload(new File(["My goal"], "goal.txt"));
+  const turn = store.startTurn(space, "Hands?", [file, file]);
+  const [used, unused] = turn.attachments;
+  const attached = store.saveSource(
+    space,
+    source({ url: null, title: "Goal", attachmentId: used!.id }),
+  );
+  store.saveSource(space, source({ title: "Left" }));
+  store.saveFact(space, { topic: "Goal", text: "Hands", everywhere: false });
+  store.share(other, attached, null);
+  store.deleteSpace(space);
+  store.close();
+  setSystemTime(new Date(Date.now() + 31 * 86_400_000));
+  store = new Store(dir);
+  expect(store.deletedSpaces()).toEqual([]);
+  setSystemTime();
+  expect(store.sources(other).map((s) => s.title)).toEqual(["Goal"]);
+  expect(store.sources(space)).toEqual([]);
+  expect(store.facts(space)).toEqual([]);
+  expect(store.attachment(space, used!.id)).not.toBeNull();
+  expect(store.attachment(space, unused!.id)).toBeNull();
+  // Once nothing uses it any more, the rest goes too.
+  store.remove(other, attached.id);
+  store.close();
+  setSystemTime(new Date(Date.now() + 62 * 86_400_000));
+  store = new Store(dir);
+  setSystemTime();
+  expect(store.space(space)).toBeNull();
+});

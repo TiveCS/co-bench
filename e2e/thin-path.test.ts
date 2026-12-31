@@ -92,7 +92,7 @@ test.concurrent.each([
     await tab.getByText(/Sonnet 5\.6, medium effort · 49\.6K tokens · \d+ s/).waitFor();
     await shot("3-found");
 
-    await tab.getByRole("button", { name: "Usage, 83%" }).click();
+    await tab.getByRole("button", { name: "Usage, 5 hours 42%, Week 83%" }).click();
     const usage = tab.getByRole("dialog");
     await usage.getByRole("meter", { name: "5 hours" }).waitFor();
     await usage.getByText("1 answer, 49.6K tokens").waitFor();
@@ -222,7 +222,7 @@ test.concurrent.each([
 test.concurrent(
   "an answer shows while it is written, and stopping keeps the text so far",
   async () => {
-    const server = start("stream", 1000);
+    const server = start("stream", 1500);
     const { tab, errors, shot } = await open(server.url, 1280, 500);
     await ask(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
@@ -573,7 +573,7 @@ test.concurrent.each([
     const roadmap = tab.getByRole("region", { name: "Roadmap" });
     await ask(tab, "Drawing");
     await goal.waitFor();
-    await tab.getByText("Or type your own answer below").waitFor();
+    await tab.getByText("Pick one, or type your own below").waitFor();
     await shot("40-interview");
     await tab.getByRole("radio", { name: "Draw my own anime character" }).click();
     await tab.getByRole("button", { name: "Next", exact: true }).click();
@@ -792,3 +792,73 @@ test.concurrent.each([
   },
   60_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "typed answers and files keep the questions going (%i wide)",
+  async (width, height) => {
+    const server = start(`typed-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "Plan my week");
+    const first = tab.getByRole("heading", { name: "How much time do you have?" });
+    const second = tab.getByRole("heading", { name: "What do you want first?" });
+    await first.waitFor();
+    // Something else can come first, and the questions wait.
+    await tab.getByRole("button", { name: "Ask something else" }).click();
+    await tab.getByRole("button", { name: "Back to the questions" }).click();
+    await tab
+      .locator('input[type="file"]')
+      .setInputFiles({ name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Boxes") });
+    await tab.getByPlaceholder("Type your own answer").fill("Two hours on Sunday");
+    await tab.keyboard.press("Enter");
+    await second.waitFor();
+    await tab.getByText("1 file goes with your answers").waitFor();
+    await tab.getByRole("checkbox", { name: "Clean lines" }).click();
+    await shot("90-typed");
+    await ask(tab, "Hands");
+    await tab
+      .getByText(
+        "You said: How much time do you have? Two hours on Sunday / What do you want first? Clean lines, Hands",
+      )
+      .waitFor();
+    await tab.getByText("plan.txt").first().waitFor();
+    await tab.getByPlaceholder("Ask, or type / for skills").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test("a deleted space can come back, and its name is free for a fresh start", async () => {
+  const server = start("delete-space");
+  const { tab, errors, shot } = await open(server.url, 1280, 800);
+  const home = tab.getByRole("heading", { name: "What are you stuck on?" });
+  await ask(tab, "Drawing");
+  await home.waitFor();
+  await ask(tab, "I can't draw hands");
+  await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+  const remove = async () => {
+    await tab.getByRole("button", { name: "Delete space" }).click();
+    const sure = tab.getByRole("alertdialog", { name: "Delete Drawing?" });
+    await sure.waitFor();
+    await shot("91-delete-space");
+    await sure.getByRole("button", { name: "Delete", exact: true }).click();
+  };
+  await remove();
+  await tab.getByRole("button", { name: "Undo" }).click();
+  await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+  await remove();
+  await tab.getByRole("button", { name: "Restore Drawing" }).waitFor();
+  await shot("92-deleted-space");
+  await ask(tab, "Drawing");
+  await home.waitFor();
+  await tab.getByRole("button", { name: "Library, 0" }).waitFor();
+  expect(errors).toEqual([]);
+  await tab.close();
+  await server.stop(true);
+}, 60_000);
