@@ -1,5 +1,5 @@
 import { type Card, problem } from "../shared/cards.ts";
-import type { Source, Step } from "../shared/types.ts";
+import type { Find, Source, Step } from "../shared/types.ts";
 import type { Reader } from "./reader.ts";
 import type { Image, Store } from "./store.ts";
 import { readUpload } from "./uploads.ts";
@@ -23,7 +23,7 @@ export type SaveInput = {
   title: string;
   reason: string;
   labels: string[];
-  folder: string;
+  folder: string | null;
 };
 export type NoteInput = Omit<SaveInput, "url"> & { text: string; id?: string };
 
@@ -98,6 +98,19 @@ export class LibraryTools {
     return source.hasCopy
       ? `Saved with id ${source.id}. It starts: ${page.text!.slice(0, 600)}`
       : `Saved the link only, with id ${source.id}. No transcript was available, so say you have not checked what is inside.`;
+  }
+
+  /** Leaves good finds for the user to pick from, without reading or saving them. */
+  addToInbox(finds: Pick<Find, "url" | "title" | "reason">[]): string {
+    const added = finds.filter((find) => this.#store.addFind(this.#spaceId, find));
+    for (const { title } of added) this.#onStep({ kind: "inbox", detail: title });
+    return `${added.length} added. The user can see how many, so do not list them. The rest they already have or did not want.`;
+  }
+
+  inbox(): string {
+    return JSON.stringify(
+      this.#store.inbox(this.#spaceId).map(({ url, title, reason }) => ({ url, title, reason })),
+    );
   }
 
   saveNote({ id, ...input }: NoteInput): string {
@@ -189,7 +202,9 @@ export class LibraryTools {
     const folders = Map.groupBy(sources, (s) => s.folder);
     const loose = folders.get(null) ?? [];
     folders.delete(null);
+    const waiting = this.#store.inbox(this.#spaceId).length;
     return [
+      ...(waiting ? [`- Waiting in the inbox: ${waiting}`] : []),
       ...[...folders].map(([name, inside]) => `- ${name}: ${inside.length}`),
       ...loose.map((s) => `- Not in a folder: "${s.title}", id ${s.id}`),
     ].join("\n");

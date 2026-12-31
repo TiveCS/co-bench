@@ -2,10 +2,11 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { KEEP_DELETED_DAYS } from "../shared/types.ts";
+import { KEEP_DELETED_DAYS, KEEP_FINDS_DAYS } from "../shared/types.ts";
 import type {
   Attachment,
   Fact,
+  Find,
   AnswerUsage,
   ModelTotal,
   SearchHit,
@@ -56,7 +57,7 @@ const ALIVE = "(s.deletedAt IS NULL OR s.id IN (SELECT sourceId FROM shared))";
 const TURN =
   "id, spaceId, question, status, steps, answer, cards, sourceIds, error, usage, startedAt, finishedAt";
 
-const oldestDeleted = () => new Date(Date.now() - KEEP_DELETED_DAYS * 86_400_000).toISOString();
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
 const toSource = ({ labels, here, hasCopy, imageType, ...row }: SourceRow): Source => ({
   ...row,
@@ -196,7 +197,21 @@ export class Store {
         COMMIT;
       `);
     }
-    this.#erase("s.deletedAt < ?", oldestDeleted());
+    if (version < 8) {
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE inbox (
+          id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), url TEXT NOT NULL, title TEXT NOT NULL,
+          reason TEXT NOT NULL, foundAt TEXT NOT NULL, dismissedAt TEXT, UNIQUE (spaceId, url));
+        PRAGMA user_version = 8;
+        COMMIT;
+      `);
+    }
+    this.#erase("s.deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
+    // A dismissed find keeps its row, so the agent never offers it again.
+    this.#db
+      .query("DELETE FROM inbox WHERE dismissedAt IS NULL AND foundAt < ?")
+      .run(daysAgo(KEEP_FINDS_DAYS));
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
   }
@@ -227,6 +242,7 @@ export class Store {
       space,
       sources: this.sources(space.id),
       deleted: this.deleted(space.id),
+      inbox: this.inbox(space.id),
       turns: this.turns(space.id),
       facts: this.facts(space.id),
     };
@@ -297,6 +313,42 @@ export class Store {
     return this.#find(spaceId, "s.url = $value", canonicalUrl(url))[0] ?? null;
   }
 
+  inbox(spaceId: string): Find[] {
+    return this.#db
+      .query(
+        `SELECT id, url, title, reason, foundAt FROM inbox WHERE spaceId = ? AND dismissedAt IS NULL
+         ORDER BY rowid DESC`,
+      )
+      .all(spaceId) as Find[];
+  }
+
+  /** Returns false for a page the user already has, deleted or dismissed. */
+  addFind(
+    spaceId: string,
+    { url, title, reason }: Pick<Find, "url" | "title" | "reason">,
+  ): boolean {
+    const link = canonicalUrl(url);
+    const deleted = this.deleted(spaceId).some((s) => s.url === link);
+    if (deleted || this.sourceByUrl(spaceId, link)?.here) return false;
+    return (
+      this.#db
+        .query(
+          "INSERT OR IGNORE INTO inbox (id, spaceId, url, title, reason, foundAt) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(randomUUID(), spaceId, link, title, reason, new Date().toISOString()).changes > 0
+    );
+  }
+
+  dismissFinds(spaceId: string, ids: string[], dismissed: boolean) {
+    const change = this.#db.query("UPDATE inbox SET dismissedAt = ? WHERE spaceId = ? AND id = ?");
+    for (const id of ids) change.run(dismissed ? new Date().toISOString() : null, spaceId, id);
+  }
+
+  /** Once a page is in the library it no longer waits. */
+  #pickFind(spaceId: string, url: string | null) {
+    this.#db.query("DELETE FROM inbox WHERE spaceId = ? AND url = ?").run(spaceId, url);
+  }
+
   /** Puts another space's source in this library too. Returns what is there when the same page already was. */
   share(spaceId: string, source: Source, folder: string | null): Source {
     if (source.spaceId === spaceId) {
@@ -304,6 +356,7 @@ export class Store {
         this.moveSources(spaceId, [source.id], folder);
       return this.source(spaceId, source.id)!;
     }
+    this.#pickFind(spaceId, source.url);
     const twin = source.url === null ? null : this.sourceByUrl(spaceId, source.url);
     if (twin?.here) return twin;
     this.#db
@@ -332,7 +385,7 @@ export class Store {
         `SELECT ${SOURCE} FROM ${SOURCES} WHERE s.spaceId = $space AND s.deletedAt >= $oldest
          ORDER BY s.deletedAt DESC, s.rowid DESC`,
       )
-      .all({ $space: spaceId, $oldest: oldestDeleted() });
+      .all({ $space: spaceId, $oldest: daysAgo(KEEP_DELETED_DAYS) });
     return (rows as SourceRow[]).map(toSource);
   }
 
@@ -388,6 +441,7 @@ export class Store {
     const url = input.url === null ? null : canonicalUrl(input.url);
     // Saved again after it was deleted, so the fresh copy takes its place.
     if (url) this.#erase("s.spaceId = ? AND s.url = ?", spaceId, url);
+    this.#pickFind(spaceId, url);
     mkdirSync(join(this.#dir, "sources", spaceId), { recursive: true });
     if (input.text !== null)
       writeFileSync(

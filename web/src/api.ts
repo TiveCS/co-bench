@@ -3,6 +3,7 @@ import type {
   Attachment,
   Choice,
   Fact,
+  Find,
   LoginStatus,
   Market,
   ModelTotal,
@@ -91,6 +92,9 @@ export const api = {
   /** Puts another space's source in this space's library, or takes it out again. */
   shelve: (id: string, s: Source, on: boolean) =>
     call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),
+  saveFind: (id: string, find: Find) => call<void>(`/spaces/${id}/inbox/${find.id}/save`, {}),
+  dismissFinds: (id: string, finds: Find[], dismissed: boolean) =>
+    call<void>(`/spaces/${id}/inbox/dismiss`, { ids: finds.map((f) => f.id), dismissed }),
   keepCard: (turn: Turn, at: number) =>
     call<void>(`/spaces/${turn.spaceId}/cards/${turn.id}:${at}/keep`, {}),
   card: (s: Source) => call<KeptCard>(`${sourcePath(s)}/card`),

@@ -350,3 +350,39 @@ test("keeps attached files once, with a picture to look at and a document to sea
   );
   expect(elsewhere.saveFile({ ...about, id: goal!.id, text: "x" })).rejects.toThrow("No attached");
 });
+
+test("the inbox holds each find once, until it is saved, dismissed or old", async () => {
+  const tools = new LibraryTools(
+    store,
+    async () => ({ kind: "page", text: "Thumbs", image: null }),
+    space,
+    () => {},
+  );
+  const find = (name: string) => ({
+    url: `https://example.com/${name}?utm_source=x`,
+    title: name,
+    reason: "R",
+  });
+  const waiting = () => store.inbox(space).map((f) => f.title);
+  store.saveSource(space, source({ url: "https://example.com/have" }));
+  const deleted = store.saveSource(space, source({ url: "https://example.com/deleted" }));
+  store.remove(space, deleted.id);
+  const all = ["have", "deleted", "a", "b", "c"].map(find);
+  expect(tools.addToInbox(all)).toContain("3 added");
+  expect(waiting()).toEqual(["c", "b", "a"]);
+  expect(store.search(space, "thumbs")).toEqual([]);
+
+  await tools.save({ ...find("a"), labels: [], folder: null });
+  const b = store.inbox(space).find((f) => f.title === "b")!;
+  store.dismissFinds(space, [b.id], true);
+  expect(tools.addToInbox(all)).toContain("0 added");
+  expect(waiting()).toEqual(["c"]);
+  store.dismissFinds(space, [b.id], false);
+  expect(waiting()).toEqual(["c", "b"]);
+
+  store.close();
+  setSystemTime(new Date(Date.now() + 31 * 86_400_000));
+  store = new Store(dir);
+  setSystemTime();
+  expect(waiting()).toEqual([]);
+});

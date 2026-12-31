@@ -625,3 +625,43 @@ test.concurrent.each([
   },
   60_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "extra finds wait in the inbox to be saved or dismissed (%i wide)",
+  async (width, height) => {
+    const server = start(`inbox-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "How do I draw hands?");
+    const more = tab.getByRole("button", { name: "2 more in your inbox" });
+    await more.waitFor();
+    await shot("50-answer");
+    await more.click();
+    const library = tab.getByRole("dialog", { name: "Library" });
+    await library.getByText("Why thumbs look wrong").waitFor();
+    await shot("51-inbox");
+
+    // A page that cannot be read stays, with the reason.
+    await library.getByRole("button", { name: "Save Hands from every angle" }).click();
+    await library.getByText("No copy could be saved.").waitFor();
+    await shot("52-not-saved");
+    await library.getByRole("button", { name: "Save Why thumbs look wrong" }).click();
+    await library.getByText("Why thumbs look wrong").waitFor({ state: "hidden" });
+    await library.getByRole("button", { name: "Dismiss Hands from every angle" }).click();
+    await library.getByText("Nothing is waiting").waitFor();
+    await tab.getByRole("button", { name: "Undo" }).click();
+    await library.getByText("Hands from every angle").waitFor();
+    await library.getByRole("button", { name: "Library" }).click();
+    await library.getByRole("button", { name: "Inbox, 1" }).waitFor();
+    await library.getByRole("button", { name: /^Why thumbs look wrong/ }).waitFor();
+    await shot("53-library");
+    expect(errors.filter((e) => !e.includes("502"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);

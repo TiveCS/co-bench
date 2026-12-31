@@ -12,7 +12,7 @@ If no topic is given, use what the conversation is about. If it is still unclear
 3. **Search widely.** Run at least two differently worded searches for each question, several at the same time. Search in other languages when good material exists there, such as Japanese for anime art.
 4. **Open the best eight to twelve results.** Prefer the people who made or tested the thing, official documentation and recent dates. Do not rely on search snippets.
 5. **Check what matters.** Confirm each important claim in two independent sources. When sources disagree, find out why. Search once for the strongest argument against your conclusion.
-6. **Save the best four to six sources** with save_source, all in one fitting folder.
+6. **Save the best four to six sources** with save_source, all in one fitting folder. Leave up to five other good ones with add_to_inbox.
 7. **Write the findings** as one note with save_note, in the same folder, in this order:
    - The answer, in two or three sentences.
    - What it means for this user, as steps they can start today.

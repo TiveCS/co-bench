@@ -3,6 +3,7 @@ import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
+import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { ListNumbersIcon } from "@phosphor-icons/react/dist/csr/ListNumbers";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
@@ -11,7 +12,7 @@ import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { useEffect, useState } from "react";
 import type { KeptCard } from "../../shared/cards.ts";
-import { KEEP_DELETED_DAYS, type SearchHit, type Source } from "../../shared/types.ts";
+import { type Find, KEEP_DELETED_DAYS, type SearchHit, type Source } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Combobox } from "@/components/ui/combobox";
@@ -31,6 +32,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { api } from "./api.ts";
 import { CardView } from "./cards.tsx";
+import { Inbox } from "./inbox.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Masonry } from "./masonry.tsx";
 
@@ -189,12 +191,17 @@ function FolderCard({
   );
 }
 
+export type LibraryView = "library" | "inbox";
+
 export function Library({
   spaceId,
   sources,
   deleted,
-  open,
-  onOpenChange,
+  inbox,
+  view,
+  onView,
+  onSaveFind,
+  onDismiss,
   onRead,
   onShelve,
   onMove,
@@ -203,8 +210,12 @@ export function Library({
   spaceId: string;
   sources: Source[];
   deleted: Source[];
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  inbox: Find[];
+  /** What the panel shows. Null when it is closed. */
+  view: LibraryView | null;
+  onView: (view: LibraryView | null) => void;
+  onSaveFind: (find: Find) => Promise<void>;
+  onDismiss: (finds: Find[]) => void;
   onRead: (source: Source) => void;
   onShelve: (source: Source, on: boolean) => void;
   onMove: (source: Source, folder: string | null) => void;
@@ -274,104 +285,123 @@ export function Library({
     </Masonry>
   );
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={view !== null} onOpenChange={(open) => !open && onView(null)}>
       <SheetContent defaultWidth={520} maxWidth={760} resizable>
         <SheetHeader>
           <SheetTitle>Library</SheetTitle>
         </SheetHeader>
         <SheetBody>
-          <div className="flex flex-col gap-4 pb-6">
-            <SearchField
-              value={query}
-              onValueChange={setQuery}
-              shortcut={false}
-              size="lg"
-              aria-label="Search the library"
-              placeholder="Search titles and what is inside"
+          {view === "inbox" ? (
+            <Inbox
+              finds={inbox}
+              onBack={() => onView("library")}
+              onSave={onSaveFind}
+              onDismiss={onDismiss}
             />
-            {!searching && folder && (
-              <div className="flex items-center gap-1">
-                <IconButton label="All folders" onClick={() => setOpened(null)}>
-                  <ArrowLeftIcon size={18} />
-                </IconButton>
-                <h3 className="text-[17px] font-medium">{folder.id}</h3>
-              </div>
-            )}
-            {!searching && !folder && !!folders.length && (
-              <Masonry items={folders} height={(f) => (f.inside.some((s) => s.hasImage) ? 3 : 1)}>
-                {(f) => (
-                  <FolderCard name={f.id} sources={f.inside} onOpen={() => setOpened(f.id)} />
-                )}
-              </Masonry>
-            )}
-            {results(shown.filter((hit) => hit.source.here))}
-            {shown.some((hit) => !hit.source.here) && (
-              <section aria-label="In your other spaces" className="flex flex-col gap-3">
-                <h3 className="text-[17px] font-medium">In your other spaces</h3>
-                {results(shown.filter((hit) => !hit.source.here))}
-              </section>
-            )}
-            {!shown.length &&
-              (searching || !sources.length) &&
-              (wanted ? (
-                <EmptyState
-                  variant="no-results"
-                  heading={`Nothing saved about “${wanted}”`}
-                  description="The agent can look for it on the web."
-                >
-                  <Button
-                    variant="primary"
-                    onClick={() => {
-                      onOpenChange(false);
-                      onAsk(`Find sources about ${wanted}`);
-                    }}
-                  >
-                    Ask the agent to find it
-                  </Button>
-                </EmptyState>
-              ) : (
-                <EmptyState
-                  variant="first-use"
-                  heading="Nothing saved yet"
-                  description="Ask for something and the best sources land here."
-                />
-              ))}
-            {!searching && !folder && !!deleted.length && (
-              <section className="flex flex-col gap-2 border-t border-line pt-4">
+          ) : (
+            <div className="flex flex-col gap-4 pb-6">
+              <SearchField
+                value={query}
+                onValueChange={setQuery}
+                shortcut={false}
+                size="lg"
+                aria-label="Search the library"
+                placeholder="Search titles and what is inside"
+              />
+              {!searching && !folder && !!inbox.length && (
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   className="self-start"
-                  aria-expanded={bin}
-                  leadingIcon={<TrashIcon size={16} />}
-                  onClick={() => setBin(!bin)}
+                  leadingIcon={<TrayIcon size={16} />}
+                  onClick={() => onView("inbox")}
                 >
-                  {`Recently deleted, ${deleted.length}`}
+                  {`Inbox, ${inbox.length}`}
                 </Button>
-                {bin && (
-                  <>
-                    <p className="px-2.5 text-[14px] text-fg-2">
-                      Gone for good after {KEEP_DELETED_DAYS} days.
-                    </p>
-                    <ul>
-                      {deleted.map((source) => (
-                        <li key={source.id} className="flex items-center gap-3 px-2.5 py-1.5">
-                          <span className="min-w-0 flex-1 truncate text-[15px]">
-                            {source.title}
-                          </span>
-                          <Button
-                            aria-label={`Restore ${source.title}`}
-                            onClick={() => onShelve(source, true)}
-                          >
-                            Restore
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-              </section>
-            )}
-          </div>
+              )}
+              {!searching && folder && (
+                <div className="flex items-center gap-1">
+                  <IconButton label="All folders" onClick={() => setOpened(null)}>
+                    <ArrowLeftIcon size={18} />
+                  </IconButton>
+                  <h3 className="text-[17px] font-medium">{folder.id}</h3>
+                </div>
+              )}
+              {!searching && !folder && !!folders.length && (
+                <Masonry items={folders} height={(f) => (f.inside.some((s) => s.hasImage) ? 3 : 1)}>
+                  {(f) => (
+                    <FolderCard name={f.id} sources={f.inside} onOpen={() => setOpened(f.id)} />
+                  )}
+                </Masonry>
+              )}
+              {results(shown.filter((hit) => hit.source.here))}
+              {shown.some((hit) => !hit.source.here) && (
+                <section aria-label="In your other spaces" className="flex flex-col gap-3">
+                  <h3 className="text-[17px] font-medium">In your other spaces</h3>
+                  {results(shown.filter((hit) => !hit.source.here))}
+                </section>
+              )}
+              {!shown.length &&
+                (searching || !sources.length) &&
+                (wanted ? (
+                  <EmptyState
+                    variant="no-results"
+                    heading={`Nothing saved about “${wanted}”`}
+                    description="The agent can look for it on the web."
+                  >
+                    <Button
+                      variant="primary"
+                      onClick={() => {
+                        onView(null);
+                        onAsk(`Find sources about ${wanted}`);
+                      }}
+                    >
+                      Ask the agent to find it
+                    </Button>
+                  </EmptyState>
+                ) : (
+                  <EmptyState
+                    variant="first-use"
+                    heading="Nothing saved yet"
+                    description="Ask for something and the best sources land here."
+                  />
+                ))}
+              {!searching && !folder && !!deleted.length && (
+                <section className="flex flex-col gap-2 border-t border-line pt-4">
+                  <Button
+                    variant="ghost"
+                    className="self-start"
+                    aria-expanded={bin}
+                    leadingIcon={<TrashIcon size={16} />}
+                    onClick={() => setBin(!bin)}
+                  >
+                    {`Recently deleted, ${deleted.length}`}
+                  </Button>
+                  {bin && (
+                    <>
+                      <p className="px-2.5 text-[14px] text-fg-2">
+                        Gone for good after {KEEP_DELETED_DAYS} days.
+                      </p>
+                      <ul>
+                        {deleted.map((source) => (
+                          <li key={source.id} className="flex items-center gap-3 px-2.5 py-1.5">
+                            <span className="min-w-0 flex-1 truncate text-[15px]">
+                              {source.title}
+                            </span>
+                            <Button
+                              aria-label={`Restore ${source.title}`}
+                              onClick={() => onShelve(source, true)}
+                            >
+                              Restore
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </section>
+              )}
+            </div>
+          )}
         </SheetBody>
       </SheetContent>
     </Sheet>

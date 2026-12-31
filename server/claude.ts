@@ -55,7 +55,8 @@ A card shows what words would make long. Most answers need one or none. Short fa
 ## Sources
 - Search the library first when the user asks for something they may already have, and before you search the web.
 - A search also finds what the user's other spaces saved, marked with savedIn. You can read and show those. When one is worth having in this space for good, call add_to_library. That shares the same source and makes no copy. Ignore matches that do not fit this space's subject.
-- When the user wants material, search the web, open the promising results, and save only the best two or three with save_source. Skip anything already saved.
+- When the user wants material, search the web, open the promising results, and save only the best two or three with save_source. Skip anything already saved. Put up to five other results that look worth it in the inbox with add_to_inbox, each with what it adds to the ones you saved. Never fill it with weak or repeated results, and never mention it unless asked.
+- The inbox holds good finds the user has not picked. When they want more on a subject and something is waiting, call list_inbox before you search the web.
 - Pick sources that fit a beginner. Prefer pictures and short videos for things you see or draw.
 - Each reason is one short sentence on why it helps this user. Use one or two short labels, and reuse labels that exist.
 - For a video, say where to start watching when the transcript shows it, such as "from 2:10".
@@ -155,6 +156,26 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
           folder: FOLDER,
         },
         async (a) => text(await library.save(a)),
+      ),
+      tool(
+        "add_to_inbox",
+        "Leave good results you did not save for the user to look at later. Keeps only the link.",
+        {
+          finds: z
+            .array(
+              z.object({
+                url: z.url({ protocol: /^https?$/ }),
+                title: z.string().min(1).max(200),
+                reason: z.string().min(1).max(200).describe("Why it could help this user"),
+              }),
+            )
+            .min(1)
+            .max(5),
+        },
+        async (a) => text(library.addToInbox(a.finds)),
+      ),
+      tool("list_inbox", "List the finds that wait in the inbox, newest first.", {}, async () =>
+        text(library.inbox()),
       ),
       tool(
         "save_note",

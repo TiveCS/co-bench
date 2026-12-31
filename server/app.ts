@@ -3,6 +3,7 @@ import type { HTMLBundle } from "bun";
 import { z } from "zod";
 import { EFFORTS, MAX_FACT, type Space } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
+import { LibraryTools } from "./library-tools.ts";
 import type { Reader } from "./reader.ts";
 import { SkillError, type Skills } from "./skills.ts";
 import type { Store } from "./store.ts";
@@ -29,6 +30,7 @@ const FactKey = z.object({ topic: z.string().min(1), everywhere: z.boolean() });
 const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) });
 
 const MoveInput = z.object({ folder: z.string().trim().min(1).max(30).nullable() });
+const DismissInput = z.object({ ids: z.array(z.string()).min(1), dismissed: z.boolean() });
 const ShelfInput = z.object({ on: z.boolean() });
 const AskInput = z.object({
   question: z.string().trim().max(20_000),
@@ -241,6 +243,34 @@ export function serve({ store, agent, reader, skills, page, port, development = 
             if (!store.putBack(space.id, id)) return notFound();
           } else store.remove(space.id, id);
           return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/inbox/dismiss": {
+        POST: inSpace(async (space, req) => {
+          const input = DismissInput.safeParse(await req.json().catch(() => null));
+          if (!input.success) return notFound();
+          store.dismissFinds(space.id, input.data.ids, input.data.dismissed);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/inbox/:find/save": {
+        POST: inSpace(async (space, req, params) => {
+          const find = store.inbox(space.id).find((f) => f.id === params.find);
+          if (!find) return notFound();
+          server.timeout(req, 0);
+          try {
+            // No folder yet, as with a kept card.
+            const { url, title, reason } = find;
+            const tools = new LibraryTools(store, reader, space.id, () => {});
+            await tools.save({ url, title, reason, labels: [], folder: null });
+            return new Response(null, { status: 204 });
+          } catch (error) {
+            const why = error instanceof Error ? error.message : "";
+            return Response.json(
+              { error: `No copy could be saved. ${why}`.trim() },
+              { status: 502 },
+            );
+          }
         }),
       },
       "/api/spaces/:id/cards/:card/keep": {
