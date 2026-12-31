@@ -68,10 +68,11 @@ export type StepKind =
   | "purpose"
   | "teaching"
   | "skill"
-  | "worker";
+  | "worker"
+  | "shorten";
 export type Step = { kind: StepKind; detail: string };
 
-/** `read` counts everything the model took in. `cached` is the part of it that was reused and costs far less. */
+/** `read` counts everything the model took in. `cached` is the part of it that was reused because each step reads the conversation again. */
 export type Tokens = { read: number; cached: number; written: number };
 
 /** Tokens are null when an answer ended before Claude reported them. */
