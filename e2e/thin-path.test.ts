@@ -1726,3 +1726,76 @@ test.concurrent.each([
   },
   40_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "work is reviewed on its task, and the user ticks it (%i wide)",
+  async (width, height) => {
+    const server = start(`review-${width}`, 60, true);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    await skip.click();
+    await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
+    await skip.click();
+    await tab.getByRole("button", { name: "Use this roadmap" }).click();
+    const openRoadmap = tab.getByRole("button", { name: /^Roadmap, \d+%/ });
+    await openRoadmap.click();
+    const panel = tab.getByRole("dialog", { name: "Roadmap" });
+    // What was typed before stays, and picking another task does not pile up.
+    await panel.getByRole("button", { name: "Review my work" }).click();
+    await panel.waitFor({ state: "hidden" });
+    await openRoadmap.click();
+    await panel.getByRole("button", { name: "Review my work" }).click();
+    await tab.getByText("Attach a photo, or paste your text or code.").first().waitFor();
+    const box = tab.getByRole("textbox");
+    expect(await box.inputValue()).toBe("Review my work: Draw 20 straight lines. ");
+    await box.press("Enter");
+    await tab.getByText("I can't judge what I don't see.").waitFor();
+
+    const picture = { mimeType: "image/png", buffer: await tab.screenshot() };
+    const review = async (name: string) => {
+      await tab
+        .locator('input[type="file"]')
+        .first()
+        .setInputFiles({ name, ...picture });
+      await tab.getByRole("button", { name: /^Remove/ }).waitFor();
+      await ask(tab, "Review my work: Draw 20 straight lines. Is it good?");
+    };
+    await review("first.png");
+    const card = tab.locator('section[aria-label="Draw 20 straight lines"]');
+    await card.getByText("Not yet", { exact: true }).waitFor();
+    await card.getByText("Nothing yet.").waitFor();
+    await tab.getByText("The boxes look bent.").waitFor();
+    expect(await card.getByRole("button", { name: "Tick this task" }).count()).toBe(0);
+    await shot("130-not-yet");
+
+    await tab.reload();
+    await review("second.png");
+    await tab.getByText("This is good enough.").waitFor();
+    await card.last().getByText("Better. Last time the far edges spread apart.").waitFor();
+    await shot("131-good-enough");
+    await openRoadmap.click();
+    await panel.getByText("Good enough", { exact: true }).first().waitFor();
+    await panel.getByRole("button", { name: /^See .*Not yet$/ }).click();
+    await panel.getByText("Nothing yet.").waitFor();
+    await shot("132-on-the-task");
+    await panel.getByRole("button", { name: "View second.png" }).click();
+    await tab.waitForTimeout(400);
+    await shot("133-picture");
+    await tab.keyboard.press("Escape");
+    await panel.getByRole("button", { name: "Close" }).click();
+    await panel.waitFor({ state: "hidden" });
+    // The agent never ticks after a review.
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await card.last().getByRole("button", { name: "Tick this task" }).click();
+    await card.last().getByText("Ticked on your roadmap.").waitFor();
+    await tab.getByRole("button", { name: "Roadmap, 25%" }).waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  40_000,
+);

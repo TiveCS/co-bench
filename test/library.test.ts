@@ -672,6 +672,67 @@ test("a task that stays open for a week is asked about once", () => {
   rmSync(home, { recursive: true, force: true });
 });
 
+test("a review stays on its task, says both sides, and leaves the tick to the user", async () => {
+  const work: { kind: "image"; name: string; bytes: Uint8Array; width: number; height: number } = {
+    kind: "image",
+    name: "boxes.webp",
+    bytes: new Uint8Array([1, 2, 3]),
+    width: 1,
+    height: 1,
+  };
+  const turn = startTurn(store, space, "Review my work: Box", [work]);
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+    (card) => store.addCard(turn, card),
+  );
+  const task = (title: string, id?: string) => ({ title, how: "H", minutes: 10, id });
+  const plan = (...tasks: ReturnType<typeof task>[]) => ({
+    goal: "Draw",
+    stages: [
+      { name: "Lines", result: "R", tasks },
+      { name: "Heads", result: "R", tasks: [task("Circle")] },
+    ],
+  });
+  tools.setRoadmap(plan(task("Box")), { withoutResearch: true });
+  store.settleRoadmap(space, "new");
+  const { id } = tasksOf(store.roadmap(space)!)[0]!;
+  const point = { what: "The far edges spread apart.", where: "Top left box" };
+  const base = { taskId: id, title: "Box", next: "Draw 5 boxes." };
+  expect((await tools.lastWork(id)).text).toContain("not reviewed before");
+
+  // One side alone is only allowed at the ends.
+  const partly = { ...base, result: "partly there" } as const;
+  expect(() => tools.review({ ...partly, good: [point], missing: [] })).toThrow("missing");
+  expect(() => tools.review({ ...partly, good: [], missing: [point] })).toThrow("good");
+  expect(() =>
+    tools.review({ ...base, result: "good enough", good: [], missing: [point] }),
+  ).toThrow("not yet");
+  expect(() =>
+    tools.review({ ...base, taskId: "nope", result: "not yet", good: [], missing: [point] }),
+  ).toThrow("read_roadmap");
+  expect(store.turns(space)[0]!.cards.filter((c) => c.kind === "review")).toEqual([]);
+
+  tools.review({ ...base, result: "not yet", good: [], missing: [point] });
+  expect(tools.roadmapNow()).toContain(`[to do] Box, id ${id}, last review: not yet`);
+  const last = await tools.lastWork(id);
+  expect(last.text).toContain("The far edges spread apart.");
+  expect(last.pictures).toEqual([work.bytes]);
+
+  tools.review({ ...base, result: "good enough", good: [point], missing: [] });
+  expect(tasksOf(store.roadmap(space)!)[0]!.done).toBe(false);
+  tools.setRoadmap(plan(task("Bigger box", id)));
+  expect(store.lastReview(space, id)?.review.result).toBe("good enough");
+  // Work outside the roadmap can be reviewed too, and a review is not kept as a card.
+  tools.review({ title: "A poem", next: "N", result: "not yet", good: [], missing: [point] });
+  const at = store.turns(space)[0]!.cards.length - 1;
+  expect(() =>
+    tools.saveCard({ id: `${turn.id}:${at}`, reason: "R", labels: [], folder: null }),
+  ).toThrow("can be kept");
+});
+
 test("a space made before purposes existed is for learning", () => {
   const old = mkdtempSync(join(tmpdir(), "co-bench-old-"));
   new Store(old).close();

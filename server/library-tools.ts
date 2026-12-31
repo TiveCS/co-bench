@@ -1,4 +1,4 @@
-import { type Card, problem } from "../shared/cards.ts";
+import { type Card, type CardOf, problem } from "../shared/cards.ts";
 import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
 import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
@@ -317,6 +317,38 @@ export class LibraryTools {
     return `Updated: ${found.map((t) => t.title).join(", ")}.\n${this.roadmapNow()}`;
   }
 
+  /** Judges the user's work. The review stays on its task, and only the user ticks it. */
+  review(input: Omit<CardOf<"review">, "kind">): string {
+    const roadmap = this.#store.roadmap(this.#spaceId);
+    const task = roadmap && tasksOf(roadmap).find((t) => t.id === input.taskId);
+    if (input.taskId && !task)
+      throw new Error("No task has that id. Call read_roadmap to get ids, or leave taskId out.");
+    this.card({ kind: "review", ...input });
+    // Work that was shown is movement, so nobody asks whether they are stuck.
+    if (task) this.#store.saveRoadmap(this.#spaceId, roadmap);
+    return `The user sees the review under your answer${task ? " and on the task. They tick it themselves, so do not call tick_tasks" : ""}. Do not repeat what is in it.`;
+  }
+
+  /** The last review of a task with the work itself, to compare new work with. */
+  async lastWork(taskId: string): Promise<{ text: string; pictures: Uint8Array[] }> {
+    const last = this.#store.lastReview(this.#spaceId, taskId);
+    if (!last) return { text: "This task was not reviewed before.", pictures: [] };
+    const { turn, review } = last;
+    const about = `Reviewed on ${turn.startedAt?.slice(0, 10)}: ${JSON.stringify(review)}\nTheir message: ${turn.question}`;
+    try {
+      const work = await this.#store.uploads(turn);
+      return {
+        text: [
+          about,
+          ...work.flatMap((w) => (w.kind === "text" ? `${w.name}:\n${w.text.slice(0, PAGE)}` : [])),
+        ].join("\n\n"),
+        pictures: work.flatMap((w) => (w.kind === "image" ? w.bytes : [])),
+      };
+    } catch {
+      return { text: `${about}\nThe work itself can't be opened, so say so.`, pictures: [] };
+    }
+  }
+
   roadmap(): string {
     const roadmap = this.#store.roadmap(this.#spaceId);
     return JSON.stringify(roadmap && { ...roadmap, draft: !!roadmap.draft });
@@ -332,9 +364,10 @@ export class LibraryTools {
       `- Goal: ${roadmap.goal}`,
       `- Stages: ${roadmap.stages.map((s) => `${s.name} ${s.tasks.filter((t) => t.done).length}/${s.tasks.length}`).join(", ")}`,
       ...(now
-        ? now.tasks.map(
-            (t) => `- ${now.name}: ${t.done ? "[done]" : "[to do]"} ${t.title}, id ${t.id}`,
-          )
+        ? now.tasks.map((t) => {
+            const last = this.#store.lastReview(this.#spaceId, t.id);
+            return `- ${now.name}: ${t.done ? "[done]" : "[to do]"} ${t.title}, id ${t.id}${last ? `, last review: ${last.review.result}` : ""}`;
+          })
         : ["- Everything is done."]),
     ].join("\n");
   }

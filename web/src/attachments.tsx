@@ -6,8 +6,9 @@ import { api } from "./api.ts";
 /** Two rows of three. The rest is a press away. */
 const MOST_TILES = 6;
 
-const isImage = (a: Attachment): a is Attachment & { image: NonNullable<Attachment["image"]> } =>
-  a.image !== null;
+export const hasImage = (
+  a: Attachment,
+): a is Attachment & { image: NonNullable<Attachment["image"]> } => a.image !== null;
 
 /** Several pictures sent together stay together. A press shows each one whole. */
 function PictureGroup({ names }: { names: string[] }) {
@@ -46,8 +47,8 @@ function PictureGroup({ names }: { names: string[] }) {
 }
 
 export function Attachments({ turn }: { turn: Turn }) {
-  const images = turn.attachments.filter(isImage);
-  const files = turn.attachments.filter((a) => !isImage(a));
+  const images = turn.attachments.filter(hasImage);
+  const files = turn.attachments.filter((a) => !hasImage(a));
   return (
     <>
       {!!images.length && (

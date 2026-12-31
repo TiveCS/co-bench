@@ -32,7 +32,7 @@ import {
 import type { Teaching } from "../shared/teaching.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
-import { asText, type Card, type KeptCard } from "../shared/cards.ts";
+import { asText, type Card, type CardOf, type KeptCard } from "../shared/cards.ts";
 import type { Bucket } from "./bucket.ts";
 import { Files } from "./files.ts";
 import { readUpload, type Upload } from "./uploads.ts";
@@ -608,6 +608,14 @@ export class Store {
     return found;
   }
 
+  /** The newest review of a task, and the message that held the work. */
+  lastReview(spaceId: string, taskId: string): { turn: Turn; review: CardOf<"review"> } | null {
+    for (const turn of this.turns(spaceId).toReversed())
+      for (const card of turn.cards.toReversed())
+        if (card.kind === "review" && card.taskId === taskId) return { turn, review: card };
+    return null;
+  }
+
   inbox(spaceId: string): Find[] {
     return this.#db
       .query(
@@ -856,7 +864,8 @@ export class Store {
   /** Keeps a card from the conversation, or puts it in place of an older one. Null when there is no such card. */
   keepCard(spaceId: string, cardId: string, about: About, older?: Source): Source | null {
     const card = this.#card(spaceId, cardId);
-    if (!card || card.kind === "questions" || card.kind === "roadmap") return null;
+    if (!card || card.kind === "questions" || card.kind === "roadmap" || card.kind === "review")
+      return null;
     const kept = this.#find(spaceId, "shelves.sourceId IS NOT NULL AND s.cardId = $value", cardId);
     if (kept[0]) return kept[0];
     const input = { ...about, title: card.title, text: asText(card), cardId, card };

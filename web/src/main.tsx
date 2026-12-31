@@ -50,7 +50,10 @@ import { Questions, useQuestions } from "./questions.tsx";
 import { Queue } from "./queue.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
+import type { CardOf } from "../../shared/cards.ts";
+import { tasksOf } from "../../shared/roadmap.ts";
 import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
+import { reviewsByTask } from "./review.tsx";
 import { StuckQuestion } from "./stuck.tsx";
 import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
 import { Gate } from "./gate.tsx";
@@ -573,7 +576,35 @@ function SpaceScreen({
     setDraft(`Change my roadmap: ${draft}`);
     setTimeout(() => box.current?.focus(), 300);
   };
+  const reviews = reviewsByTask(turns);
+  const reviewTask = (title: string) => {
+    setPlanning(false);
+    questions?.onOpen(false);
+    setDraft(`Review my work: ${title}. ${draft.replace(/^Review my work: .*?\. /, "")}`);
+    toast.add({
+      title: "Add your work",
+      description: "Attach a photo, or paste your text or code. Then send it.",
+    });
+    setTimeout(() => box.current?.focus(), 300);
+  };
+  /** Only the newest review of a task can end it, and only the user does. */
+  const tickReviewed = (card: CardOf<"review">) => {
+    const task = view?.roadmap && tasksOf(view.roadmap).find((t) => t.id === card.taskId);
+    if (!task || card.result !== "good enough") return null;
+    if (task.done) return <p className="text-[14px] text-fg-2">Ticked on your roadmap.</p>;
+    if (reviews.get(task.id)?.at(-1)?.card !== card) return null;
+    return (
+      <Button
+        variant="primary"
+        className="self-start"
+        onClick={() => change(api.tick(space.id, task.id, true))}
+      >
+        Tick this task
+      </Button>
+    );
+  };
   const roadmap = view?.roadmap && {
+    reviews,
     roadmap: view.roadmap,
     sources: view.sources,
     onTick: (task: string, done: boolean) => change(api.tick(space.id, task, done)),
@@ -583,12 +614,11 @@ function SpaceScreen({
       if (link) window.open(link, "_blank", "noopener");
       else setReading(source);
     },
-    onAsk: busy
-      ? undefined
-      : (question: string) => {
-          setPlanning(false);
-          void ask(question);
-        },
+    busy,
+    onAsk: (question: string) => {
+      setPlanning(false);
+      void ask(question);
+    },
   };
   const kept = new Set(view?.sources.map((s) => s.cardId));
 
@@ -876,9 +906,18 @@ function SpaceScreen({
                     onKeep={(at) => change(api.keepCard(turn, at))}
                     onProfile={() => setProfile(true)}
                     onRoadmap={() => setPlanning(true)}
-                    roadmap={roadmap && <RoadmapStages {...roadmap} onChangeIt={changeRoadmap} />}
+                    roadmap={
+                      roadmap && (
+                        <RoadmapStages
+                          {...roadmap}
+                          onChangeIt={changeRoadmap}
+                          onReview={reviewTask}
+                        />
+                      )
+                    }
                     onInbox={() => setLibrary("inbox")}
-                    onAsk={busy ? undefined : (question) => void ask(question)}
+                    tick={tickReviewed}
+                    onAsk={(question) => void ask(question)}
                     onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
                   />
                   {i === turns.length - 1 && questions && (
@@ -940,6 +979,7 @@ function SpaceScreen({
         <RoadmapPanel
           {...roadmap}
           onChangeIt={changeRoadmap}
+          onReview={reviewTask}
           open={planning}
           onOpenChange={setPlanning}
         />
@@ -991,6 +1031,7 @@ function Reply({
   onInbox,
   onRoadmap,
   roadmap,
+  tick,
   onRetry,
   onAsk,
 }: {
@@ -1005,9 +1046,9 @@ function Reply({
   onInbox: () => void;
   onRoadmap: () => void;
   roadmap: React.ReactNode;
+  tick: (card: CardOf<"review">) => React.ReactNode;
   onRetry?: () => void;
-  /** Missing while an answer is on its way. */
-  onAsk?: (question: string) => void;
+  onAsk: (question: string) => void;
 }) {
   const cards = (
     <Cards
@@ -1016,6 +1057,7 @@ function Reply({
       onAsk={onAsk}
       kept={kept}
       roadmap={roadmap}
+      tick={tick}
       onKeep={turn.status === "running" ? undefined : onKeep}
     />
   );

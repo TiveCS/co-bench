@@ -2,6 +2,7 @@ import { useState } from "react";
 import { basisOf, currentStage, type Roadmap, type Stage, tasksOf } from "../../shared/roadmap.ts";
 import { purposeText } from "../../shared/purpose.ts";
 import type { Source } from "../../shared/types.ts";
+import { ResultBadge, type Reviewed, TaskReviews } from "./review.tsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -23,10 +24,13 @@ export const doneShare = (roadmap: Roadmap) => {
 type Props = {
   roadmap: Roadmap;
   sources: Source[];
+  reviews: Map<string, Reviewed[]>;
+  onReview: (title: string) => void;
   onTick: (task: string, done: boolean) => void;
   onSource: (source: Source) => void;
-  /** Missing while an answer is on its way. */
-  onAsk?: (question: string) => void;
+  /** An answer is on its way, and it may still change the roadmap. */
+  busy: boolean;
+  onAsk: (question: string) => void;
   onSettle: (use: "new" | "old") => void;
   onChangeIt: () => void;
 };
@@ -35,8 +39,11 @@ type Props = {
 export function RoadmapStages({
   roadmap,
   sources,
+  reviews,
+  onReview,
   onTick,
   onSource,
+  busy,
   onAsk,
   onSettle,
   onChangeIt,
@@ -47,7 +54,7 @@ export function RoadmapStages({
   return (
     <section aria-label="Roadmap" className="flex flex-col gap-3">
       <h3 className="text-[20px] leading-6 font-medium">{roadmap.goal}</h3>
-      {roadmap.draft && <Draft {...{ roadmap, onSettle, onChangeIt }} busy={!onAsk} />}
+      {roadmap.draft && <Draft {...{ roadmap, busy, onSettle, onChangeIt }} />}
       <ExpandableCardGroup single={false}>
         {roadmap.stages.map((stage, i) => (
           <StageCard
@@ -57,6 +64,8 @@ export function RoadmapStages({
             open={toggled[i] ?? stage === current}
             onOpenChange={(open) => setToggled({ ...toggled, [i]: open })}
             sources={sources}
+            reviews={reviews}
+            onReview={onReview}
             onTick={(task, done) => {
               // A finished stage makes way for the next one.
               if (done && stage.tasks.every((t) => t.done || t.id === task)) setToggled({});
@@ -77,7 +86,7 @@ function Draft({
   busy,
   onSettle,
   onChangeIt,
-}: Pick<Props, "roadmap" | "onSettle" | "onChangeIt"> & { busy: boolean }) {
+}: Pick<Props, "roadmap" | "busy" | "onSettle" | "onChangeIt">) {
   const read = basisOf(roadmap).length;
   return (
     <Callout tone={read ? "info" : "warning"} title="This is a draft">
@@ -143,6 +152,8 @@ function StageCard({
   open,
   onOpenChange,
   sources,
+  reviews,
+  onReview,
   onTick,
   onSource,
   onAsk,
@@ -151,7 +162,7 @@ function StageCard({
   here: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-} & Pick<Props, "sources" | "onTick" | "onSource" | "onAsk">) {
+} & Pick<Props, "sources" | "reviews" | "onReview" | "onTick" | "onSource" | "onAsk">) {
   const done = stage.tasks.filter((t) => t.done).length;
   const minutes = stage.tasks.reduce((sum, t) => sum + (t.done ? 0 : (t.minutes ?? 0)), 0);
   const progress = `${done} of ${stage.tasks.length} done${minutes ? ` · about ${minutes} min left` : ""}`;
@@ -186,6 +197,7 @@ function StageCard({
             }}
             tasks={stage.tasks.map((task) => {
               const source = sources.find((s) => s.id === task.sourceId);
+              const seen = reviews.get(task.id);
               return {
                 id: task.id,
                 title: task.title,
@@ -199,20 +211,21 @@ function StageCard({
                     )}
                   </>
                 ),
+                details: seen && <TaskReviews reviews={seen} />,
+                tag: seen && <ResultBadge result={seen.at(-1)!.card.result} />,
                 minutes: task.minutes,
                 action: (
                   <>
+                    <Button onClick={() => onReview(task.title)}>
+                      {seen ? "Review again" : "Review my work"}
+                    </Button>
                     {source && <Button onClick={() => onSource(source)}>Open source</Button>}
-                    {onAsk && (
-                      <>
-                        <Button onClick={() => onAsk(`Help me with this task: ${task.title}`)}>
-                          Help me with this
-                        </Button>
-                        <Button onClick={() => onAsk(`I'm stuck on this task: ${task.title}`)}>
-                          I'm stuck
-                        </Button>
-                      </>
-                    )}
+                    <Button onClick={() => onAsk(`Help me with this task: ${task.title}`)}>
+                      Help me with this
+                    </Button>
+                    <Button onClick={() => onAsk(`I'm stuck on this task: ${task.title}`)}>
+                      I'm stuck
+                    </Button>
                   </>
                 ),
               };

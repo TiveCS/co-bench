@@ -61,6 +61,12 @@ Copy `.env.example` to `.env` to change it, then start Co-Bench again.
 
 To look around without Claude, run `bun stand-in`. It gives sample answers and keeps its own library.
 
+## Reviews of your work
+
+Press "Review my work" on a roadmap task and add a photo, text or code. The review says what is good, what is missing and
+what to do next, and it stays on the task, so the next one can compare. The result is "Not yet", "Partly there" or "Good
+enough", and only you tick the task. Claude can misread a small or blurry picture, so every point says where to look.
+
 ## When you are stuck
 
 Every open task on the roadmap has an "I'm stuck" button. When you tick nothing for seven days, Co-Bench also asks once
