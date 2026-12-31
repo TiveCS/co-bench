@@ -5,7 +5,6 @@ import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -25,6 +24,7 @@ import {
   type StepKind,
   type Turn,
 } from "../../shared/types.ts";
+import { PURPOSE_TEXT, type SpacePurpose } from "../../shared/space-purpose.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { IconButton } from "@/components/ui/icon-button";
@@ -38,6 +38,7 @@ import { api } from "./api.ts";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
 import { Cards } from "./cards.tsx";
+import { PurposeChoice, PurposeList } from "./space-purpose.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
 import { useDraft } from "./draft.ts";
 import { Questions, useQuestions } from "./questions.tsx";
@@ -65,6 +66,10 @@ function App() {
   const models = login?.ok ? login.models : NO_MODELS;
   const { choice, pick } = useChoice(models);
 
+  const toast = useToast();
+  /** The name so far of the space being made, or null when none is. */
+  const [naming, setNaming] = useState<string | null>(null);
+
   const checkLogin = useCallback(() => {
     api.login().then(setLogin, (e) => setLogin({ ok: false, reason: message(e) }));
   }, []);
@@ -82,30 +87,35 @@ function App() {
     localStorage.setItem(LAST_SPACE, id);
     setCurrent(id);
   };
-  const create = async (name: string) => {
+  const create = async (name: string, purpose: SpacePurpose) => {
     setError(null);
     try {
-      const space = await api.createSpace(name);
+      const space = await api.createSpace(name, purpose);
       const isNew = !spaces?.some((s) => s.id === space.id);
       // Asked before the space opens, so it never looks empty first.
       // The login may still be loading. The server checks it before anything is sent.
       if (isNew && login?.ok !== false && canInterview(await api.skills()))
         await api.ask(space.id, "", [], choice, INTERVIEW).catch((e) => setError(message(e)));
+      else if (!isNew)
+        toast.add({
+          title: `You already have ${space.name}`,
+          description: "This is the one you made before.",
+        });
       setSpaces(await api.spaces());
       select(space.id);
+      setNaming(null);
     } catch (e) {
       setError(message(e));
     }
   };
 
-  const toast = useToast();
   const restore = async (space: Space) => {
     setError(null);
     try {
       await api.restoreSpace(space.id);
       setSpaces(await api.spaces());
       select(space.id);
-      setNaming(false);
+      setNaming(null);
     } catch (e) {
       setError(message(e));
     }
@@ -120,7 +130,6 @@ function App() {
     });
   };
 
-  const [naming, setNaming] = useState(false);
   const space = spaces?.find((s) => s.id === current) ?? spaces?.[0];
   const notices = (
     <Notices
@@ -133,13 +142,14 @@ function App() {
     />
   );
   if (!spaces) return <div className="mx-auto max-w-[680px] p-4">{notices}</div>;
-  if (!space || naming)
+  if (!space || naming !== null)
     return (
       <div className="flex h-dvh flex-col bg-page">
         <NewSpace
           notices={notices}
-          onCancel={space && (() => setNaming(false))}
-          onCreate={(name) => create(name).then(() => setNaming(false))}
+          firstName={naming ?? ""}
+          onCancel={space && (() => setNaming(null))}
+          onCreate={create}
           onRestore={(gone) => void restore(gone)}
         />
       </div>
@@ -158,7 +168,7 @@ function App() {
       onSkillsChange={setSkills}
       onUsageChange={checkLogin}
       onSelect={select}
-      onCreate={(name) => (name.trim() ? void create(name.trim()) : setNaming(true))}
+      onCreate={(name) => setNaming(name.trim())}
       onDelete={() => remove(space)}
     />
   );
@@ -203,28 +213,57 @@ function Notices({
 }
 
 function NewSpace({
+  firstName,
   notices,
   onCreate,
   onCancel,
   onRestore,
 }: {
+  firstName: string;
   notices: React.ReactNode;
-  onCreate: (name: string) => void;
+  onCreate: (name: string, purpose: SpacePurpose) => Promise<void>;
   onCancel?: () => void;
   onRestore: (space: Space) => void;
 }) {
+  const [name, setName] = useState(firstName);
+  const [purpose, setPurpose] = useState<SpacePurpose | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [making, setMaking] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const make = async (text: string) => {
+    // The box empties itself after this, so the name goes back in until the space is there.
+    queueMicrotask(() => setName(text));
+    if (purpose) {
+      setMaking(true);
+      await onCreate(text.trim(), purpose);
+      setMaking(false);
+    } else setMissing(true);
+  };
   const [deleted, setDeleted] = useState<Space[]>([]);
   // Without this list, a new space can still be made.
   useEffect(() => void api.deletedSpaces().then(setDeleted, () => {}), []);
   return (
-    <Home title="What do you want to learn?" notices={notices}>
+    <Home title="What is this space for?" notices={notices}>
+      <PurposeList
+        value={purpose}
+        onPick={(picked) => {
+          setPurpose(picked);
+          setMissing(false);
+        }}
+        // A click or tap is done choosing. Arrow keys may still be moving through the list.
+        onDone={() => box.current?.focus()}
+      />
+      {missing && <Callout tone="warning">Pick what it is for first.</Callout>}
       <PromptInput
-        autoFocus
+        value={name}
+        onValueChange={setName}
+        textareaRef={box}
         allowAttachments={false}
         maxLength={60}
-        placeholder="Name it, such as Drawing"
+        placeholder={`Name it, such as ${PURPOSE_TEXT[purpose ?? "learn"].example}`}
         label="Name of the new space"
-        onSend={(m) => onCreate(m.text.trim())}
+        disabled={making}
+        onSend={(m) => void make(m.text)}
         className="text-[16px] [&_textarea]:text-[16px]"
       />
       {onCancel && (
@@ -473,16 +512,14 @@ function SpaceScreen({
   };
   const kept = new Set(view?.sources.map((s) => s.cardId));
 
+  const purpose = view?.space.purpose ?? space.purpose;
   const suggestions = [
     ...(canInterview(skills)
       ? [{ text: "Interview me first", Icon: ChatsCircleIcon, use: INTERVIEW }]
       : []),
     ...(view?.sources.length
       ? []
-      : [
-          { text: "Find good beginner sources", Icon: MagnifyingGlassIcon, use: null },
-          { text: "What should I learn first?", Icon: CompassIcon, use: null },
-        ]),
+      : PURPOSE_TEXT[purpose].starts.map((text) => ({ text, Icon: CompassIcon, use: null }))),
   ];
   const prompt = (
     <div className="flex w-full flex-col gap-3">
@@ -582,6 +619,19 @@ function SpaceScreen({
               onCreate={onCreate}
             />
           </div>
+          <PurposeChoice
+            value={purpose}
+            onPick={(next) => {
+              const move = async () => {
+                await api.setPurpose(space.id, next);
+                toast.add({
+                  title: `This space is now for: ${PURPOSE_TEXT[next].name}`,
+                  description: "It counts from your next question.",
+                });
+              };
+              change(move());
+            }}
+          />
           <Popconfirm
             title={`Delete ${space.name}?`}
             description={`Its chat, library and roadmap go too. You can restore it for ${KEEP_DELETED_DAYS} days.`}
@@ -645,7 +695,7 @@ function SpaceScreen({
         </div>
       </header>
       {view && !turns.length && (
-        <Home title="What are you stuck on?" notices={notices}>
+        <Home title={PURPOSE_TEXT[purpose].title} notices={notices}>
           {prompt}
         </Home>
       )}
@@ -762,6 +812,7 @@ const STEP: Record<StepKind, string> = {
   delete: "Deleting",
   inbox: "Leaving more in your inbox",
   roadmap: "Updating your roadmap",
+  purpose: "Changing what this space is for",
   skill: "Using a skill",
 };
 

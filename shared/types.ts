@@ -1,7 +1,8 @@
 import type { Card } from "./cards.ts";
 import type { Roadmap } from "./roadmap.ts";
+import type { SpacePurpose } from "./space-purpose.ts";
 
-export type Space = { id: string; name: string };
+export type Space = { id: string; name: string; purpose: SpacePurpose };
 
 /** A source as one space sees it. It is stored once, and other spaces can put it in their library too. */
 export type Source = {
@@ -43,6 +44,7 @@ export type StepKind =
   | "delete"
   | "inbox"
   | "roadmap"
+  | "purpose"
   | "skill";
 export type Step = { kind: StepKind; detail: string };
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ let space: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "co-bench-test-"));
   store = new Store(dir);
-  space = store.createSpace("Drawing").id;
+  space = store.createSpace("Drawing", "learn").id;
 });
 afterEach(() => {
   store.close();
@@ -78,7 +79,7 @@ test("the same page is saved once, whatever tracking tags the link has", () => {
 });
 
 test("a source can be in two libraries without a copy, each with its own folder", () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const saved = store.saveSource(space, source({ title: "Palm", folder: "Hands" }));
   expect(store.sources(other)).toEqual([]);
   const [hit] = store.search(other, "palm");
@@ -130,7 +131,7 @@ test("a deleted source can come back, and is erased with its files after 30 days
 });
 
 test("deleting a source leaves it in the other spaces that have it", () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const saved = store.saveSource(space, source({ title: "Palm" }));
   store.share(other, saved, null);
   store.remove(space, saved.id);
@@ -148,7 +149,7 @@ test("deleting a source leaves it in the other spaces that have it", () => {
 });
 
 test("this library's matches come before other spaces', and the same page shows once", () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   store.saveSource(other, source({ title: "Palm palm", url: "https://example.com/other" }));
   store.saveSource(other, source({ title: "Palm twin", url: "https://example.com/twin" }));
   store.saveSource(
@@ -159,7 +160,7 @@ test("this library's matches come before other spaces', and the same page shows 
 });
 
 test("the agent borrows from another space instead of downloading again", async () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const saved = store.saveSource(space, source({ title: "Palm" }));
   const tools = new LibraryTools(
     store,
@@ -342,7 +343,7 @@ test("keeps attached files once, with a picture to look at and a document to sea
   const picture = store.search(space, "short hair")[0]!.source.id;
   expect(tools.picture(picture)?.type).toBe("image/webp");
 
-  const other = store.createSpace("Japanese").id;
+  const other = store.createSpace("Japanese", "learn").id;
   const elsewhere = new LibraryTools(
     store,
     () => Promise.reject(new Error("no web")),
@@ -427,7 +428,7 @@ test("the roadmap keeps what the user finished when the agent changes it", () =>
   expect(tools.roadmapNow()).toContain("Lines 0/1");
   expect(() => tools.tickTasks(["nope"], true)).toThrow("read_roadmap");
   expect(shown).toEqual(["roadmap"]);
-  expect(store.roadmap(store.createSpace("Cloud").id)).toBeNull();
+  expect(store.roadmap(store.createSpace("Cloud", "learn").id)).toBeNull();
 });
 
 test("labels ignore letter case, and the agent sees and fixes them", () => {
@@ -450,7 +451,7 @@ test("labels ignore letter case, and the agent sees and fixes them", () => {
 });
 
 test("a deleted space comes back whole, and another space keeps what it uses", () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const kept = store.saveSource(space, source({ title: "Kept" }));
   store.saveSource(space, source({ url: "https://example.com/b", title: "Left" }));
   store.share(other, kept, null);
@@ -458,11 +459,11 @@ test("a deleted space comes back whole, and another space keeps what it uses", (
   store.startTurn(space, "Hands?");
   store.deleteSpace(space);
   expect(store.spaces().map((s) => s.name)).toEqual(["Cloud"]);
-  expect(store.deletedSpaces()).toEqual([{ id: space, name: "Drawing" }]);
+  expect(store.deletedSpaces()).toEqual([{ id: space, name: "Drawing", purpose: "learn" }]);
   expect(store.source(other, kept.id)?.from).toBe("Drawing");
   expect(store.search(other, "left")).toEqual([]);
 
-  const fresh = store.createSpace("drawing");
+  const fresh = store.createSpace("drawing", "learn");
   expect(fresh.id).not.toBe(space);
   expect(store.view(fresh)).toMatchObject({ sources: [], turns: [], facts: [] });
   store.restoreSpace({ id: space, name: "Drawing" });
@@ -472,7 +473,7 @@ test("a deleted space comes back whole, and another space keeps what it uses", (
 });
 
 test("after 30 days a deleted space is gone, except for what another space uses", async () => {
-  const other = store.createSpace("Cloud").id;
+  const other = store.createSpace("Cloud", "learn").id;
   const file = await readUpload(new File(["My goal"], "goal.txt"));
   const turn = store.startTurn(space, "Hands?", [file, file]);
   const [used, unused] = turn.attachments;
@@ -549,4 +550,33 @@ test("a new roadmap needs sources that were read, and stays a draft until the us
   expect(store.roadmap(space)!.goal).toBe("First");
   expect(tasksOf(store.roadmap(space)!)[0]!.done).toBe(true);
   expect(store.settleRoadmap(space, "new")).toBe(false);
+});
+
+test("a space keeps its purpose through deleting, and the agent can change it", () => {
+  const { id } = store.createSpace("Coffee", "research");
+  store.deleteSpace(id);
+  store.restoreSpace({ id, name: "Coffee" });
+  expect(store.createSpace("coffee", "learn")).toEqual({ id, name: "Coffee", purpose: "research" });
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  tools.setPurpose("build");
+  expect(store.space(space)?.purpose).toBe("build");
+  expect(store.space(id)?.purpose).toBe("research");
+});
+
+test("a space made before purposes existed is for learning", () => {
+  const old = mkdtempSync(join(tmpdir(), "co-bench-old-"));
+  new Store(old).close();
+  const db = new Database(join(old, "library.db"));
+  db.exec("ALTER TABLE spaces DROP COLUMN purpose; PRAGMA user_version = 10;");
+  db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
+  db.close();
+  const now = new Store(old);
+  expect(now.spaces()).toEqual([{ id: "a", name: "Drawing", purpose: "learn" }]);
+  now.close();
+  rmSync(old, { recursive: true, force: true });
 });

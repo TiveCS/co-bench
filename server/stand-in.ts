@@ -247,6 +247,21 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
   },
 ];
 
+const GUESS: Card = {
+  kind: "questions",
+  questions: [
+    {
+      text: "What do you want from this Coffee shops space?",
+      several: false,
+      options: [
+        { name: "See if I could open one", hint: "You told me you want your own shop one day" },
+        { name: "Know who I would compete with", hint: "Then I start with the shops near you" },
+        { name: "Find out what people pay", hint: "Then I start with menus and reviews" },
+      ],
+      pick: ["See if I could open one"],
+    },
+  ],
+};
 const SECOND_ROUND: Card = {
   kind: "questions",
   questions: [
@@ -367,6 +382,7 @@ export const standIn = (pause = 700): Agent => ({
   async ask({
     question,
     skill,
+    space,
     attachments,
     choice,
     tools,
@@ -387,6 +403,15 @@ export const standIn = (pause = 700): Agent => ({
     if (/^(I'm stuck|Help me with|Tell me more|How much time)/.test(question)) {
       await step();
       return write(`You said: ${question.replaceAll("\n", " / ")}`);
+    }
+    if (skill === "interview" && space.purpose !== "learn") {
+      await step();
+      tools.card(GUESS);
+      return write("These are my guesses. Pick the closest one, or type your own.");
+    }
+    if (question === "Make this a Build space") {
+      tools.setPurpose("build");
+      return write("Done. From now on we work toward something finished.");
     }
     if (skill && skill !== "interview") {
       onStep({ kind: "web", detail: question });

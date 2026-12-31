@@ -27,7 +27,8 @@ Type `/` in the prompt box to pick a skill, such as deep research. "Add or turn 
 write your own or add them from a marketplace, which can be any public GitHub repository that holds skills. Only a
 skill's own folder is copied. Its programs, hooks and connectors never run.
 
-A new space starts with a short interview about your goal, level, time and taste. You can skip any question. To stop
+Pick what a new space is for: learn, research, decide, build, create or general. The agent works differently in each, and you
+can change it later. It then starts with a short interview: it guesses what you want, and you confirm or correct it. You can skip any question. To stop
 the interviews, turn off the Interview skill in that same list.
 
 ## How it stays on your plan

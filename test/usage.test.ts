@@ -39,7 +39,10 @@ test("adds up each model and effort across spaces, and skips what was not measur
   const store = new Store(dir);
   const answer = (space: string, usage: AnswerUsage | null) =>
     store.finishTurn({ ...store.startTurn(space, "Q"), status: "done", usage });
-  const [a, b] = [store.createSpace("Drawing").id, store.createSpace("Japanese").id];
+  const [a, b] = [
+    store.createSpace("Drawing", "learn").id,
+    store.createSpace("Japanese", "learn").id,
+  ];
   const tokens = { read: 100, cached: 60, written: 10 };
   answer(a, { model: "claude-opus-5-6", effort: "medium", tokens });
   answer(b, { model: "claude-opus-5-6", effort: "medium", tokens });

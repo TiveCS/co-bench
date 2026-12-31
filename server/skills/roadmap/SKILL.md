@@ -13,6 +13,8 @@ If you do not know their goal and what they can do today, ask first with ask_use
 2. Search for how people are really taught this: full courses, course outlines, books and teachers known for exactly this goal and starting level. Use at least three differently worded searches, also in the language the skill comes from when that helps, such as Japanese for anime art.
 3. Open three to five that show an order of learning, not only one lesson. Prefer teachers whose own work or students show that it works, and official outlines for exams and tools. Skip lists written only to sell or rank.
 4. Compare them. What do most of them teach first? What do they leave until later? Where do they disagree, and why?
+   When the space is not for learning, look for how people really did this, such as finished projects and official guides, in place of courses.
+
 5. Search once for what goes wrong with the popular order, such as where beginners quit.
 6. Save the ones you build on with save_source, all in one folder named after the goal. Read only parts of a page you need, and never use a page you could not open.
 

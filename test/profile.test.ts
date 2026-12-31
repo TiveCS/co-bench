@@ -17,7 +17,10 @@ afterEach(() => {
 const known = (space: string) => store.facts(space).map((f) => `${f.topic}: ${f.text}`);
 
 test("shares a fact with every space, and keeps a space's own facts apart", () => {
-  const [cloud, drawing] = [store.createSpace("Cloud").id, store.createSpace("Drawing").id];
+  const [cloud, drawing] = [
+    store.createSpace("Cloud", "learn").id,
+    store.createSpace("Drawing", "learn").id,
+  ];
   store.saveFact(cloud, { topic: "Work", text: "Developer", everywhere: true });
   store.saveFact(cloud, { topic: "Level", text: "Runs a VPS", everywhere: false });
   store.saveFact(drawing, { topic: "Level", text: "Beginner", everywhere: false });
@@ -26,7 +29,7 @@ test("shares a fact with every space, and keeps a space's own facts apart", () =
 });
 
 test("newer news about a topic replaces the older, whatever the letter case", () => {
-  const cloud = store.createSpace("Cloud").id;
+  const cloud = store.createSpace("Cloud", "learn").id;
   store.saveFact(cloud, { topic: "Work", text: "Student", everywhere: true });
   store.saveFact(cloud, { topic: "work", text: "Developer", everywhere: true });
   expect(known(cloud)).toEqual(["Work: Developer"]);

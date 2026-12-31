@@ -18,6 +18,7 @@ import type {
   TurnStatus,
 } from "../shared/types.ts";
 import { type Roadmap, type Task, tasksOf } from "../shared/roadmap.ts";
+import type { SpacePurpose } from "../shared/space-purpose.ts";
 import { asText, type Card, type KeptCard } from "../shared/cards.ts";
 import type { Upload } from "./uploads.ts";
 import { excerpt, normalize, rank } from "./search.ts";
@@ -228,6 +229,15 @@ export class Store {
         COMMIT;
       `);
     }
+    // Every space made before this was for learning. The user can change it.
+    if (version < 11) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE spaces ADD COLUMN purpose TEXT NOT NULL DEFAULT 'learn';
+        PRAGMA user_version = 11;
+        COMMIT;
+      `);
+    }
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
     this.#eraseSources("deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
     // A dismissed find keeps its row, so the agent never offers it again.
@@ -244,14 +254,14 @@ export class Store {
 
   spaces(): Space[] {
     return this.#db
-      .query("SELECT id, name FROM spaces WHERE deletedAt IS NULL ORDER BY rowid")
+      .query("SELECT id, name, purpose FROM spaces WHERE deletedAt IS NULL ORDER BY rowid")
       .all() as Space[];
   }
 
   /** Also finds a deleted space, because other spaces can still use its sources. */
   space(id: string): Space | null {
     return this.#db
-      .query("SELECT id, COALESCE(deletedName, name) AS name FROM spaces WHERE id = ?")
+      .query("SELECT id, COALESCE(deletedName, name) AS name, purpose FROM spaces WHERE id = ?")
       .get(id) as Space | null;
   }
 
@@ -259,7 +269,7 @@ export class Store {
   deletedSpaces(): Space[] {
     return this.#db
       .query(
-        "SELECT id, deletedName AS name FROM spaces WHERE deletedAt >= ? ORDER BY deletedAt DESC",
+        "SELECT id, deletedName AS name, purpose FROM spaces WHERE deletedAt >= ? ORDER BY deletedAt DESC",
       )
       .all(daysAgo(KEEP_DELETED_DAYS)) as Space[];
   }
@@ -273,7 +283,7 @@ export class Store {
   }
 
   /** When a new space took the name, the old one comes back as "Drawing 2". */
-  restoreSpace({ id, name }: Space) {
+  restoreSpace({ id, name }: Pick<Space, "id" | "name">) {
     const taken = new Set(this.spaces().map((s) => s.name.toLowerCase()));
     let free = name;
     for (let i = 2; taken.has(free.toLowerCase()); i++) free = `${name} ${i}`;
@@ -316,10 +326,16 @@ export class Store {
     }
   }
 
-  /** Returns the existing space when the name is taken. */
-  createSpace(name: string): Space {
-    this.#db.query("INSERT OR IGNORE INTO spaces (id, name) VALUES (?, ?)").run(randomUUID(), name);
-    return this.#db.query("SELECT id, name FROM spaces WHERE name = ?").get(name) as Space;
+  /** Returns the existing space, with its own purpose, when the name is taken. */
+  createSpace(name: string, purpose: SpacePurpose): Space {
+    this.#db
+      .query("INSERT OR IGNORE INTO spaces (id, name, purpose) VALUES (?, ?, ?)")
+      .run(randomUUID(), name, purpose);
+    return this.#db.query("SELECT id, name, purpose FROM spaces WHERE name = ?").get(name) as Space;
+  }
+
+  setPurpose(id: string, purpose: SpacePurpose) {
+    this.#db.query("UPDATE spaces SET purpose = ? WHERE id = ?").run(purpose, id);
   }
 
   view(space: Space): SpaceView {

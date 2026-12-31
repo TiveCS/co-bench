@@ -64,6 +64,11 @@ const ask = async (tab: Page, text: string) => {
   await tab.keyboard.press("Enter");
 };
 
+const create = async (tab: Page, name: string, purpose = "Learn") => {
+  await tab.getByRole("radio", { name: purpose, exact: true }).click();
+  await ask(tab, name);
+};
+
 test.concurrent.each([
   [1280, 800],
   [390, 844],
@@ -72,9 +77,9 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`path-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await tab.getByRole("heading", { name: "What do you want to learn?" }).waitFor();
+    await tab.getByRole("heading", { name: "What is this space for?" }).waitFor();
     await shot("1-first-run");
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await shot("2-home");
 
@@ -153,7 +158,7 @@ test.concurrent(
   async () => {
     const server = start("stop", 1500);
     const { tab, errors, shot } = await open(server.url, 1280, 800);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "I can't draw hands");
     await tab.getByText("Looking in your library", { exact: true }).waitFor();
@@ -179,7 +184,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`profile-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Cloud");
+    await create(tab, "Cloud");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "I am a .NET developer with two years of experience, and I studied software");
     await tab.getByRole("button", { name: "Remembered about you" }).click();
@@ -198,7 +203,10 @@ test.concurrent.each([
     expect(mono).toBe(true);
     await shot("9-remembered");
 
-    await fetch(new URL("/api/spaces", server.url), { method: "POST", body: '{"name":"Drawing"}' });
+    await fetch(new URL("/api/spaces", server.url), {
+      method: "POST",
+      body: '{"name":"Drawing","purpose":"learn"}',
+    });
     await tab.evaluate(async () => {
       const spaces = (await (await fetch("/api/spaces")).json()) as { id: string; name: string }[];
       localStorage.setItem("co-bench:space", spaces.find((s) => s.name === "Drawing")!.id);
@@ -224,7 +232,7 @@ test.concurrent(
   async () => {
     const server = start("stream", 1500);
     const { tab, errors, shot } = await open(server.url, 1280, 500);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "I am new to this");
     await tab.getByText("Good to know.").waitFor();
@@ -260,7 +268,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`files-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await tab.getByRole("combobox", { name: "Model" }).click();
     await tab.getByRole("option", { name: /Haiku/ }).waitFor();
@@ -316,7 +324,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`code-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Cloud");
+    await create(tab, "Cloud");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "Give me a Dockerfile");
     await tab.getByRole("button", { name: "Library, 1" }).waitFor();
@@ -345,7 +353,11 @@ test.concurrent("another website cannot reach the program", async () => {
   const server = start("guard");
   const spaces = new URL("/api/spaces", server.url);
   const post = (origin: string) =>
-    fetch(spaces, { method: "POST", headers: { origin }, body: '{"name":"Drawing"}' });
+    fetch(spaces, {
+      method: "POST",
+      headers: { origin },
+      body: '{"name":"Drawing","purpose":"learn"}',
+    });
   expect((await post("https://evil.example")).status).toBe(403);
   expect((await fetch(spaces, { headers: { host: `evil.example:${server.port}` } })).status).toBe(
     403,
@@ -362,7 +374,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`skills-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     const box = tab.getByRole("textbox", { name: "Message" });
 
@@ -450,7 +462,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`cards-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
 
     await ask(tab, "Show me how to draw a hand");
@@ -524,6 +536,7 @@ test.concurrent.each([
     await tab.getByRole("combobox", { name: "Space" }).click();
     await tab.getByLabel("Find a space").fill("Comics");
     await tab.keyboard.press("Enter");
+    await create(tab, "Comics");
     await tab.getByRole("button", { name: "Library, 0" }).click();
     await library.getByRole("searchbox").fill("boxes");
     const others = library.getByRole("region", { name: "In your other spaces" });
@@ -573,7 +586,7 @@ test.concurrent.each([
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     const home = tab.getByRole("heading", { name: "What are you stuck on?" });
     const roadmap = tab.getByRole("region", { name: "Roadmap" });
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await goal.waitFor();
     await tab.getByText("Pick one", { exact: true }).waitFor();
     await shot("40-interview");
@@ -609,6 +622,7 @@ test.concurrent.each([
     await tab.getByRole("combobox", { name: "Space" }).click();
     await tab.getByLabel("Find a space").fill("Cloud");
     await tab.keyboard.press("Enter");
+    await create(tab, "Cloud");
     await home.waitFor();
     await tab.waitForTimeout(500);
     expect(await home.isVisible()).toBe(true);
@@ -640,7 +654,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`inbox-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "How do I draw hands?");
     const more = tab.getByRole("button", { name: "2 more in your inbox" });
@@ -680,7 +694,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`roadmap-${width}`, 60, true);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     await skip.click();
     await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
@@ -728,7 +742,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`labels-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "How do I draw hands?");
     await tab.getByRole("button", { name: "2 more in your inbox" }).waitFor();
@@ -772,7 +786,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`long-${width}`, 5);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     for (const question of ["Show me how to draw a hand", "Show me again"]) {
       await ask(tab, question);
@@ -805,7 +819,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`typed-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "Plan my week");
     const first = tab.getByRole("heading", { name: "How much time do you have?" });
@@ -842,7 +856,7 @@ test("a deleted space can come back, and its name is free for a fresh start", as
   const server = start("delete-space");
   const { tab, errors, shot } = await open(server.url, 1280, 800);
   const home = tab.getByRole("heading", { name: "What are you stuck on?" });
-  await ask(tab, "Drawing");
+  await create(tab, "Drawing");
   await home.waitFor();
   await ask(tab, "I can't draw hands");
   await tab.getByRole("button", { name: "Library, 2" }).waitFor();
@@ -859,7 +873,7 @@ test("a deleted space can come back, and its name is free for a fresh start", as
   await remove();
   await tab.getByRole("button", { name: "Restore Drawing" }).waitFor();
   await shot("92-deleted-space");
-  await ask(tab, "Drawing");
+  await create(tab, "Drawing");
   await home.waitFor();
   await tab.getByRole("button", { name: "Library, 0" }).waitFor();
   expect(errors).toEqual([]);
@@ -872,7 +886,7 @@ async function withQuestions(name: string, width = 1280, height = 800) {
   const server = start(name);
   const opened = await open(server.url, width, height);
   const { tab } = opened;
-  await ask(tab, "Drawing");
+  await create(tab, "Drawing");
   await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
   await ask(tab, "Plan my week");
   const first = tab.getByRole("heading", { name: "How much time do you have?" });
@@ -895,6 +909,7 @@ test.concurrent(
     await tab.getByRole("combobox", { name: "Space" }).click();
     await tab.getByLabel("Find a space").fill("Cloud");
     await tab.keyboard.press("Enter");
+    await create(tab, "Cloud");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await tab.getByRole("combobox", { name: "Space" }).click();
     await tab.getByRole("option", { name: /Drawing/ }).click();
@@ -973,6 +988,7 @@ test.concurrent(
     await tab.getByRole("combobox", { name: "Space" }).click();
     await tab.getByLabel("Find a space").fill("Cloud");
     await tab.keyboard.press("Enter");
+    await create(tab, "Cloud");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     expect(await tab.getByRole("textbox").inputValue()).toBe("");
     await tab.getByRole("combobox", { name: "Space" }).click();
@@ -1019,7 +1035,7 @@ test.concurrent(
   async () => {
     const server = start("stopped", 60, true);
     const { tab, shot } = await open(server.url, 1280, 800);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     await skip.click();
     await skip.click();
@@ -1045,7 +1061,7 @@ test.concurrent(
   async () => {
     const server = start("rounds", 60, true);
     const { tab, errors, shot } = await open(server.url, 1280, 800);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     const next = tab.getByRole("button", { name: "Next", exact: true });
     const send = tab
       .getByRole("region", { name: "Questions" })
@@ -1123,7 +1139,7 @@ test.concurrent(
     for (const width of [1280, 390]) {
       const { tab, errors, shot } = await open(server.url, width, 800);
       if (width === 1280) {
-        await ask(tab, "Drawing");
+        await create(tab, "Drawing");
         const skip = tab.getByRole("button", { name: "Skip", exact: true });
         await skip.click();
         await skip.click();
@@ -1152,7 +1168,7 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`draft-${width}`, 60, true);
     const { tab, errors, shot } = await open(server.url, width, height);
-    await ask(tab, "Drawing");
+    await create(tab, "Drawing");
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     await skip.click();
     await skip.click();
@@ -1183,6 +1199,91 @@ test.concurrent.each([
     await roadmap.last().getByRole("button", { name: "Keep my old one" }).click();
     await tab.getByRole("button", { name: "Roadmap, 25%" }).waitFor();
     expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "a space is made for a purpose, and the agent confirms its guess (%i wide)",
+  async (width, height) => {
+    const server = start(`purpose-${width}`, 60, true);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    const name = tab.getByRole("textbox", { name: "Name of the new space" });
+    await ask(tab, "Coffee shops");
+    await tab.getByText("Pick what it is for first.").waitFor();
+    expect(await name.inputValue()).toBe("Coffee shops");
+    await tab.getByRole("radio", { name: "Research", exact: true }).click();
+    await tab.getByText("Pick what it is for first.").waitFor({ state: "detached" });
+    expect(await name.evaluate((box) => box === document.activeElement)).toBe(true);
+    await shot("95-purpose-list");
+    await tab.keyboard.press("Enter");
+    await tab.getByText("What do you want from this Coffee shops space?").waitFor();
+    await tab.getByText("My pick").waitFor();
+    await shot("96-purpose-guess");
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "the purpose can be changed by the user and by the agent, and survives a reload",
+  async () => {
+    const server = start("purpose-change");
+    const { tab, errors, shot } = await open(server.url, 1280, 800);
+    const purpose = tab.getByRole("combobox", { name: "Purpose" });
+    await create(tab, "Laptop", "Decide");
+    await tab.getByRole("heading", { name: "What are you choosing?" }).waitFor();
+    await purpose.click();
+    await shot("97-purpose-change");
+    await tab.getByRole("option", { name: /^Research/ }).click();
+    await tab.getByText("This space is now for: Research").waitFor();
+    await tab.getByRole("heading", { name: "What do you want to find out?" }).waitFor();
+    await ask(tab, "Make this a Build space");
+    await tab.getByText("From now on we work toward something finished.").waitFor();
+    await purpose.getByText("Build").waitFor();
+    await tab.reload();
+    await purpose.getByText("Build").waitFor();
+
+    // A name typed in the switcher still asks what the space is for. Cancel goes back.
+    await tab.getByRole("combobox", { name: "Space" }).click();
+    await tab.getByLabel("Find a space").fill("Laptop bag");
+    await tab.keyboard.press("Enter");
+    const name = tab.getByRole("textbox", { name: "Name of the new space" });
+    await name.waitFor();
+    expect(await name.inputValue()).toBe("Laptop bag");
+    // A name that exists opens that space, which keeps its own purpose.
+    await create(tab, "laptop", "Learn");
+    await tab.getByText("You already have Laptop").waitFor();
+    await purpose.getByText("Build").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "a name is kept when the space cannot be made",
+  async () => {
+    const server = start("purpose-failed");
+    const { tab } = await open(server.url, 1280, 800);
+    await tab.route("**/api/spaces", (route) =>
+      route.request().method() === "POST" ? route.abort() : route.continue(),
+    );
+    await create(tab, "Drawing", "Create");
+    await tab.getByRole("alert").first().waitFor();
+    const name = tab.getByRole("textbox", { name: "Name of the new space" });
+    expect(await name.inputValue()).toBe("Drawing");
+    await tab.unroute("**/api/spaces");
+    await name.press("Enter");
+    await tab.getByRole("heading", { name: "What are you making?" }).waitFor();
     await tab.close();
     await server.stop(true);
   },

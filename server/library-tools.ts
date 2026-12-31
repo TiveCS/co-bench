@@ -1,5 +1,6 @@
 import { type Card, problem } from "../shared/cards.ts";
 import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
+import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
 import type { Find, Source, Step } from "../shared/types.ts";
 import type { Reader } from "./reader.ts";
 import type { Image, Store } from "./store.ts";
@@ -219,6 +220,12 @@ export class LibraryTools {
     if (!this.#roadmapShown) this.#onCard({ kind: "roadmap", title: next.goal });
     this.#roadmapShown = true;
     return `Saved${next.draft ? " as a draft, until the user accepts it" : ""}. The user sees it under your answer, so do not repeat it. ${this.roadmap()}`;
+  }
+
+  setPurpose(purpose: SpacePurpose): string {
+    this.#store.setPurpose(this.#spaceId, purpose);
+    this.#onStep({ kind: "purpose", detail: PURPOSE_TEXT[purpose].name });
+    return `This space is now for: ${PURPOSE_TEXT[purpose].name}. ${PURPOSE_TEXT[purpose].what}.`;
   }
 
   tickTasks(ids: string[], done: boolean): string {
