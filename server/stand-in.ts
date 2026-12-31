@@ -198,6 +198,7 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
       questions: [
         {
           text: "How much time do you have?",
+          several: false,
           options: [
             { name: "15 minutes", hint: "One small exercise" },
             { name: "1 hour", hint: "Exercise, then fun" },
@@ -205,6 +206,7 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
         },
         {
           text: "What do you want first?",
+          several: true,
           options: [
             { name: "Clean lines", hint: "" },
             { name: "A character", hint: "" },
@@ -221,6 +223,7 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
       questions: [
         {
           text: "What do you want to be able to do?",
+          several: false,
           options: [
             { name: "Draw my own anime character", hint: "" },
             { name: "Copy a picture I like", hint: "" },
@@ -228,6 +231,7 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
         },
         {
           text: "What can you do today?",
+          several: false,
           options: [
             { name: "I have never tried", hint: "" },
             { name: "I can copy a picture", hint: "" },

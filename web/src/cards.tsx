@@ -19,6 +19,7 @@ import type { CardOf, KeptCard } from "../../shared/cards.ts";
 import type { Turn } from "../../shared/types.ts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CheckboxCard, CheckboxCardGroup } from "@/components/ui/checkbox-card";
 import { RadioCard, RadioCardGroup } from "@/components/ui/radio-card";
 import { type SortableColumn, SortableTable } from "@/components/ui/sortable-table";
 import { Stepper, StepperStep } from "@/components/ui/stepper";
@@ -406,14 +407,14 @@ function Questions({
   onAsk: (question: string) => void;
 }) {
   const [answers, setAnswers] = useState<string[]>([]);
-  const [value, setValue] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
   const total = card.questions.length;
   const question = card.questions[answers.length];
   if (!question) return null;
   const next = (answer: string) => {
     const all = [...answers, answer];
     setAnswers(all);
-    setValue("");
+    setPicked([]);
     if (all.length === total) onAsk(card.questions.map((q, i) => `${q.text} ${all[i]}`).join("\n"));
   };
   return (
@@ -425,28 +426,48 @@ function Questions({
           </p>
         )}
         <h3 className="text-[20px] leading-7 font-medium">{question.text}</h3>
+        {question.several && <p className="text-[14px] text-fg-2">Pick all that fit</p>}
       </div>
-      <RadioCardGroup
-        key={answers.length}
-        aria-label={question.text}
-        value={value}
-        onValueChange={setValue}
-      >
-        {question.options.map(({ name, hint }) => (
-          <RadioCard
-            key={name}
-            value={name}
-            title={<span className="text-[16px]">{name}</span>}
-            description={hint && <span className="text-[14px]">{hint}</span>}
-          />
-        ))}
-      </RadioCardGroup>
+      {question.several ? (
+        <CheckboxCardGroup
+          key={answers.length}
+          aria-label={question.text}
+          columns={1}
+          value={picked}
+          onValueChange={setPicked}
+        >
+          {question.options.map(({ name, hint }) => (
+            <CheckboxCard
+              key={name}
+              value={name}
+              title={<span className="text-[16px] whitespace-normal">{name}</span>}
+              description={hint ? <span className="text-[14px]">{hint}</span> : undefined}
+            />
+          ))}
+        </CheckboxCardGroup>
+      ) : (
+        <RadioCardGroup
+          key={answers.length}
+          aria-label={question.text}
+          value={picked[0] ?? ""}
+          onValueChange={(name) => setPicked([name])}
+        >
+          {question.options.map(({ name, hint }) => (
+            <RadioCard
+              key={name}
+              value={name}
+              title={<span className="text-[16px]">{name}</span>}
+              description={hint && <span className="text-[14px]">{hint}</span>}
+            />
+          ))}
+        </RadioCardGroup>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <Button
           variant="primary"
-          disabled={!value}
+          disabled={!picked.length}
           trailingIcon={<ArrowRightIcon size={16} />}
-          onClick={() => next(value)}
+          onClick={() => next(picked.join(", "))}
         >
           {answers.length + 1 === total ? "Send" : "Next"}
         </Button>

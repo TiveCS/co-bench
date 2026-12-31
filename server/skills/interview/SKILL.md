@@ -12,7 +12,7 @@ Find out what the user wants from this space, so every later answer fits them. $
    - **Goal:** what they want to be able to do. Offer concrete results for this subject, such as "Draw my own anime character", never "Get better".
    - **Level:** what they can do today, in words a beginner recognises, such as "I have never tried" or "I can copy a picture".
    - **Time:** how much they can give it in a normal week.
-   - **Taste:** what they like to learn from, such as short videos, pictures to copy, or articles.
+   - **Taste:** what they like to learn from, such as short videos, pictures to copy, or articles. Set several, because people like more than one.
 3. Write one short sentence above the questions. When a picture or file would help, such as a drawing they wish they had made, say they can attach it.
 4. Stop there. Do not search, save or teach yet.
 
