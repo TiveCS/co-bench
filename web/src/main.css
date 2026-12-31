@@ -1,0 +1,13 @@
+@import "tailwindcss";
+@import "./styles/stealth.css";
+@import "@fontsource-variable/geist";
+
+:root {
+  --font-geist-sans: "Geist Variable";
+}
+
+body {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
