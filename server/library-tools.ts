@@ -1,0 +1,71 @@
+import type { Source, Step } from "../shared/types.ts";
+import type { Reader } from "./reader.ts";
+import type { Store } from "./store.ts";
+
+const PAGE = 20_000;
+
+const describe = (s: Source) => ({ id: s.id, title: s.title, kind: s.kind, labels: s.labels, reason: s.reason, url: s.url });
+
+export type SaveInput = { url: string; title: string; reason: string; labels: string[] };
+
+/** What the agent can do with one space's library during one turn. Every method returns text for the agent. */
+export class LibraryTools {
+  /** Sources the answer shows as cards. */
+  readonly shown = new Map<string, Source>();
+  #store: Store;
+  #reader: Reader;
+  #spaceId: string;
+  #onStep: (step: Step) => void;
+
+  constructor(store: Store, reader: Reader, spaceId: string, onStep: (step: Step) => void) {
+    this.#store = store;
+    this.#reader = reader;
+    this.#spaceId = spaceId;
+    this.#onStep = onStep;
+  }
+
+  search(query: string): string {
+    this.#onStep({ kind: "library", detail: query });
+    const hits = this.#store.search(this.#spaceId, query);
+    if (!hits.length) return "Nothing saved matches. Try other words, or the other language, before you say it is not there.";
+    return JSON.stringify(hits.map((h) => ({ ...describe(h.source), excerpt: h.excerpt })));
+  }
+
+  list(): string {
+    return JSON.stringify(this.#store.sources(this.#spaceId).map(describe));
+  }
+
+  read(id: string, start = 0): string {
+    const source = this.#require(id);
+    this.#onStep({ kind: "read", detail: source.title });
+    const text = this.#store.text(source);
+    if (text === null) return "Only the link was saved for this source. You have not read it, so do not describe what is inside.";
+    const end = start + PAGE;
+    return text.slice(start, end) + (end < text.length ? `\n\n[More follows. Continue with start=${end}.]` : "");
+  }
+
+  async save(input: SaveInput): Promise<string> {
+    const existing = this.#store.sourceByUrl(this.#spaceId, input.url);
+    if (existing) {
+      this.shown.set(existing.id, existing);
+      return `Already in the library with id ${existing.id}.`;
+    }
+    this.#onStep({ kind: "save", detail: input.title });
+    const page = await this.#reader(input.url);
+    const source = this.#store.saveSource(this.#spaceId, { ...input, ...page });
+    this.shown.set(source.id, source);
+    return source.hasCopy ? `Saved with id ${source.id}. It starts: ${page.text!.slice(0, 600)}` : `Saved the link only, with id ${source.id}. No transcript was available, so say you have not checked what is inside.`;
+  }
+
+  show(ids: string[]): string {
+    const sources = ids.map((id) => this.#require(id));
+    for (const source of sources) this.shown.set(source.id, source);
+    return "The user will see these as cards under your answer.";
+  }
+
+  #require(id: string): Source {
+    const source = this.#store.source(this.#spaceId, id);
+    if (!source) throw new Error(`No source with id ${id}. Use search_library to get ids.`);
+    return source;
+  }
+}

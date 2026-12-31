@@ -1,0 +1,168 @@
+import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { SearchHit, Source, Space, SpaceView, Step, Turn, TurnStatus } from "../shared/types.ts";
+import { excerpt, normalize, rank } from "./search.ts";
+
+export type Image = { bytes: Uint8Array; type: string };
+export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labels"> & { text: string | null; image: Image | null };
+
+type SourceRow = Omit<Source, "labels" | "hasCopy" | "hasImage"> & { labels: string; hasCopy: number; imageType: string | null };
+type TurnRow = Omit<Turn, "steps" | "sources"> & { steps: string; sourceIds: string };
+
+const SOURCE = "id, spaceId, url, title, kind, reason, labels, hasCopy, imageType, savedAt";
+const TURN = "id, spaceId, question, status, steps, answer, sourceIds, error";
+
+const toSource = ({ labels, hasCopy, imageType, ...row }: SourceRow): Source => ({
+  ...row,
+  labels: JSON.parse(labels),
+  hasCopy: !!hasCopy,
+  hasImage: imageType !== null,
+});
+
+/** The same page shared with a different tracking tag is still the same source. */
+export function canonicalUrl(raw: string): string {
+  const url = new URL(raw);
+  url.hash = "";
+  for (const key of [...url.searchParams.keys()]) if (/^(utm_.*|fbclid|gclid|si)$/.test(key)) url.searchParams.delete(key);
+  const video = youtubeId(url);
+  return video ? `https://www.youtube.com/watch?v=${video}` : url.href;
+}
+
+export function youtubeId(url: URL): string | null {
+  const host = url.hostname.replace(/^(www|m)\./, "");
+  const id = host === "youtu.be" ? url.pathname.slice(1) : host === "youtube.com" ? (url.searchParams.get("v") ?? url.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1]) : null;
+  return id && /^[\w-]{11}$/.test(id) ? id : null;
+}
+
+/** Spaces, sources and conversations. Facts live in SQLite; the readable copies are plain files the user can open. */
+export class Store {
+  #db: Database;
+  #dir: string;
+
+  constructor(dir: string) {
+    this.#dir = dir;
+    mkdirSync(dir, { recursive: true });
+    this.#db = new Database(join(dir, "library.db"));
+    this.#db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, sessionId TEXT);
+      CREATE TABLE IF NOT EXISTS sources (
+        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), url TEXT NOT NULL, title TEXT NOT NULL,
+        kind TEXT NOT NULL, reason TEXT NOT NULL, labels TEXT NOT NULL, hasCopy INTEGER NOT NULL, imageType TEXT,
+        savedAt TEXT NOT NULL, body TEXT NOT NULL, UNIQUE (spaceId, url));
+      CREATE TABLE IF NOT EXISTS turns (
+        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), question TEXT NOT NULL, status TEXT NOT NULL,
+        steps TEXT NOT NULL DEFAULT '[]', answer TEXT NOT NULL DEFAULT '', sourceIds TEXT NOT NULL DEFAULT '[]', error TEXT);
+    `);
+    // Nothing can still be running when the program has just started.
+    this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
+  }
+
+  close() {
+    this.#db.close();
+  }
+
+  spaces(): Space[] {
+    return this.#db.query("SELECT id, name FROM spaces ORDER BY rowid").all() as Space[];
+  }
+
+  space(id: string): Space | null {
+    return (this.#db.query("SELECT id, name FROM spaces WHERE id = ?").get(id) as Space | undefined) ?? null;
+  }
+
+  /** Returns the existing space when the name is taken. */
+  createSpace(name: string): Space {
+    this.#db.query("INSERT OR IGNORE INTO spaces (id, name) VALUES (?, ?)").run(randomUUID(), name);
+    return this.#db.query("SELECT id, name FROM spaces WHERE name = ?").get(name) as Space;
+  }
+
+  view(space: Space): SpaceView {
+    return { space, sources: this.sources(space.id), turns: this.turns(space.id) };
+  }
+
+  sessionId(spaceId: string): string | null {
+    return (this.#db.query("SELECT sessionId FROM spaces WHERE id = ?").get(spaceId) as { sessionId: string | null }).sessionId;
+  }
+
+  setSessionId(spaceId: string, sessionId: string | null) {
+    this.#db.query("UPDATE spaces SET sessionId = ? WHERE id = ?").run(sessionId, spaceId);
+  }
+
+  sources(spaceId: string): Source[] {
+    const rows = this.#db.query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? ORDER BY rowid DESC`).all(spaceId);
+    return (rows as SourceRow[]).map(toSource);
+  }
+
+  source(spaceId: string, id: string): Source | null {
+    const row = this.#db.query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? AND id = ?`).get(spaceId, id);
+    return row ? toSource(row as SourceRow) : null;
+  }
+
+  sourceByUrl(spaceId: string, url: string): Source | null {
+    const row = this.#db.query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? AND url = ?`).get(spaceId, canonicalUrl(url));
+    return row ? toSource(row as SourceRow) : null;
+  }
+
+  /** Saving a page twice keeps the first copy. */
+  saveSource(spaceId: string, input: NewSource): Source {
+    const existing = this.sourceByUrl(spaceId, input.url);
+    if (existing) return existing;
+    const id = randomUUID();
+    const url = canonicalUrl(input.url);
+    mkdirSync(join(this.#dir, "sources", spaceId), { recursive: true });
+    if (input.text !== null) writeFileSync(this.#path(spaceId, id, "md"), `# ${input.title}\n\n${url}\n\n${input.text}\n`);
+    if (input.image) writeFileSync(this.#path(spaceId, id, "image"), input.image.bytes);
+    this.#db
+      .query(`INSERT INTO sources (${SOURCE}, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, spaceId, url, input.title, input.kind, input.reason, JSON.stringify(input.labels), Number(input.text !== null), input.image?.type ?? null, new Date().toISOString(), input.text ?? "");
+    return this.source(spaceId, id)!;
+  }
+
+  text(source: Source): string | null {
+    if (!source.hasCopy) return null;
+    return (this.#db.query("SELECT body FROM sources WHERE id = ?").get(source.id) as { body: string }).body;
+  }
+
+  image(source: Source): Image | null {
+    const { imageType } = this.#db.query("SELECT imageType FROM sources WHERE id = ?").get(source.id) as { imageType: string | null };
+    return imageType ? { bytes: readFileSync(this.#path(source.spaceId, source.id, "image")), type: imageType } : null;
+  }
+
+  search(spaceId: string, query: string, limit = 10): SearchHit[] {
+    const rows = this.#db.query(`SELECT ${SOURCE}, body FROM sources WHERE spaceId = ?`).all(spaceId) as (SourceRow & { body: string })[];
+    const docs = rows.map(({ body: text, ...row }) => {
+      const source = toSource(row as SourceRow);
+      return { source, text, heading: normalize([source.title, source.reason, ...source.labels].join(" ")), body: normalize(text) };
+    });
+    return rank(docs, query)
+      .slice(0, limit)
+      .map(({ source, text }) => ({ source, excerpt: excerpt(text, query) }));
+  }
+
+  turns(spaceId: string): Turn[] {
+    const rows = this.#db.query(`SELECT ${TURN} FROM turns WHERE spaceId = ? ORDER BY rowid`).all(spaceId) as TurnRow[];
+    return rows.map(({ steps, sourceIds, ...row }) => ({
+      ...row,
+      steps: JSON.parse(steps) as Step[],
+      sources: (JSON.parse(sourceIds) as string[]).flatMap((id) => this.source(spaceId, id) ?? []),
+    }));
+  }
+
+  startTurn(spaceId: string, question: string): Turn {
+    const turn: Turn = { id: randomUUID(), spaceId, question, status: "running", steps: [], answer: "", sources: [], error: null };
+    this.#db.query("INSERT INTO turns (id, spaceId, question, status) VALUES (?, ?, ?, 'running')").run(turn.id, spaceId, question);
+    return turn;
+  }
+
+  finishTurn(turn: Turn & { status: Exclude<TurnStatus, "running"> }) {
+    this.#db
+      .query("UPDATE turns SET status = ?, steps = ?, answer = ?, sourceIds = ?, error = ? WHERE id = ?")
+      .run(turn.status, JSON.stringify(turn.steps), turn.answer, JSON.stringify(turn.sources.map((s) => s.id)), turn.error, turn.id);
+  }
+
+  #path(spaceId: string, id: string, extension: string) {
+    return join(this.#dir, "sources", spaceId, `${id}.${extension}`);
+  }
+}
