@@ -1037,3 +1037,42 @@ test.concurrent(
   },
   60_000,
 );
+
+test.concurrent(
+  "the interview asks in rounds and checks what it understood before the roadmap",
+  async () => {
+    const server = start("rounds", 60, true);
+    const { tab, errors, shot } = await open(server.url, 1280, 800);
+    await ask(tab, "Drawing");
+    const next = tab.getByRole("button", { name: "Next", exact: true });
+    const send = tab
+      .getByRole("region", { name: "Questions" })
+      .getByRole("button", { name: "Send" });
+    await tab.getByRole("radio", { name: "Copy a picture I like" }).click();
+    await next.click();
+    await tab.getByRole("radio", { name: "I have never tried" }).click();
+    await send.click();
+
+    await tab.getByRole("heading", { name: "Paper or a screen?" }).waitFor();
+    await tab.getByText("My pick").waitFor();
+    expect(await tab.getByText("My pick").count()).toBe(1);
+    // Advice is never chosen for the user.
+    expect(await next.isDisabled()).toBe(true);
+    await shot("96-round-two");
+    await tab.getByRole("radio", { name: "Paper" }).click();
+    await next.click();
+    await tab.getByRole("checkbox", { name: "A face" }).click();
+    await send.click();
+
+    await tab.getByRole("heading", { name: "Did I get you right?" }).waitFor();
+    await tab.getByText("15 minutes a day").waitFor();
+    await shot("97-did-i-get-you-right");
+    expect(await tab.getByRole("button", { name: "Roadmap, 0%" }).count()).toBe(0);
+    await tab.getByRole("radio", { name: "Yes, make my roadmap" }).click();
+    await send.click();
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    expect(errors).toEqual([]);
+    await server.stop(true);
+  },
+  60_000,
+);

@@ -242,6 +242,42 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
   },
 ];
 
+const SECOND_ROUND: Card = {
+  kind: "questions",
+  questions: [
+    {
+      text: "Paper or a screen?",
+      several: false,
+      options: [
+        { name: "Paper", hint: "You can start today, and it teaches you to plan each line" },
+        { name: "Tablet", hint: "Easy to undo, but one more thing to learn" },
+      ],
+      pick: ["Paper"],
+    },
+    {
+      text: "What should the picture show?",
+      several: true,
+      options: [
+        { name: "A face", hint: "" },
+        { name: "A full body", hint: "" },
+      ],
+    },
+  ],
+};
+const CHECK: Card = {
+  kind: "questions",
+  questions: [
+    {
+      text: "Did I get you right?",
+      several: false,
+      options: [
+        { name: "Yes, make my roadmap", hint: "" },
+        { name: "Not quite", hint: "Write below what to change" },
+      ],
+    },
+  ],
+};
+
 const PLAN: RoadmapPlan = {
   goal: "Draw my own anime character",
   stages: [
@@ -360,7 +396,19 @@ export const standIn = (pause = 700): Agent => ({
       tools.delete([hit.id]);
       return write("Deleted. You can restore it from the library.");
     }
-    if (question.startsWith("What do you want to be able to do")) {
+    if (question.startsWith("What do you want to be able to do? Copy")) {
+      await step();
+      tools.card(SECOND_ROUND);
+      return write("A picture you like. Then two choices are left.");
+    }
+    if (question.startsWith("Paper or a screen?")) {
+      await step();
+      tools.card(CHECK);
+      return write(
+        "This is what I understood:\n\n- **Goal:** copy a picture you like\n- **Start:** you have never tried\n- **Tools:** pencil and paper\n- **My guess:** 15 minutes a day",
+      );
+    }
+    if (/^(What do you want to be able to do|Did I get you right\? Yes)/.test(question)) {
       await step();
       const goal = question.match(/^What do you want to be able to do\? (?!\(skipped\))(.+)/)?.[1];
       if (goal) profile.remember({ topic: "Goal", text: goal, everywhere: false });

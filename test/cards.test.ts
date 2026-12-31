@@ -35,3 +35,28 @@ test("a card that does not add up is sent back with the reason", () => {
     "no picture",
   );
 });
+
+test("advice in a question must name one of its options", () => {
+  const ask = (pick: string[], several = false) =>
+    problem(
+      {
+        kind: "questions",
+        questions: [
+          {
+            text: "Paper or a screen?",
+            several,
+            options: [
+              { name: "Paper", hint: "" },
+              { name: "Tablet", hint: "" },
+            ],
+            pick,
+          },
+        ],
+      },
+      () => false,
+    );
+  expect(ask(["Paper"])).toBeNull();
+  expect(ask(["Paper", "Tablet"], true)).toBeNull();
+  expect(ask(["paper"])).toContain("word for word");
+  expect(ask(["Paper", "Tablet"])).toContain("pick only one");
+});
