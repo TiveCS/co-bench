@@ -47,9 +47,13 @@ async function open(url: URL, width: number, height: number) {
   await tab.goto(url.href, { timeout: 30_000 });
   const shot = async (name: string) => {
     await tab.waitForTimeout(500);
-    expect(
-      await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-    ).toBeLessThanOrEqual(0);
+    // Only the parts inside the page scroll, never the page itself.
+    const { over, below } = await tab.evaluate(() => ({
+      over: document.documentElement.scrollWidth - innerWidth,
+      below: document.documentElement.scrollHeight - innerHeight,
+    }));
+    expect(over).toBeLessThanOrEqual(0);
+    expect(below).toBeLessThanOrEqual(0);
     if (shots) await tab.screenshot({ path: join(shots, `${name}-${width}.png`) });
   };
   return { tab, errors, shot };
@@ -749,6 +753,39 @@ test.concurrent.each([
     expect(await card("Hands built from boxes").count()).toBe(0);
     await library.getByRole("button", { name: "Clear", exact: true }).click();
     await card("Hands built from boxes").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "only the conversation scrolls, however long it gets (%i wide)",
+  async (width, height) => {
+    const server = start(`long-${width}`, 5);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    for (const question of ["Show me how to draw a hand", "Show me again"]) {
+      await ask(tab, question);
+      await tab.getByRole("region", { name: "Hand from boxes" }).last().waitFor();
+      await tab.getByRole("button", { name: "Stop" }).waitFor({ state: "detached" });
+    }
+    // A roadmap far down a long conversation once made the whole page scroll.
+    await ask(tab, "interview");
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    await skip.click();
+    await skip.click();
+    await tab.getByRole("region", { name: "Roadmap" }).waitFor();
+    await ask(tab, "Show me once more");
+    await tab.getByRole("region", { name: "Hand from boxes" }).nth(2).waitFor();
+    await shot("80-long");
+    await tab.getByRole("button", { name: /^Library/ }).waitFor();
+    expect(await tab.evaluate(() => document.documentElement.scrollTop)).toBe(0);
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);

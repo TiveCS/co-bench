@@ -206,7 +206,7 @@ function Home({
   children: React.ReactNode;
 }) {
   return (
-    <main className="flex min-h-0 flex-1 flex-col items-center overflow-auto bg-page px-4 pb-8 text-fg">
+    <main className="relative flex min-h-0 flex-1 flex-col items-center overflow-auto bg-page px-4 pb-8 text-fg">
       <div className="my-auto flex w-full max-w-[680px] flex-col gap-6 py-6">
         <h1 className="text-center text-[34px] leading-[1.1] font-medium tracking-tight text-balance">
           {title}
@@ -541,7 +541,8 @@ function SpaceScreen({
       )}
       {!!turns.length && (
         <>
-          <main className="[container-type:size] min-h-0 flex-1 overflow-auto px-4">
+          {/* "relative" keeps hidden screen reader text in here. Without it, that text makes the whole page scroll. */}
+          <main className="relative [container-type:size] min-h-0 flex-1 overflow-auto px-4">
             <div className="mx-auto flex max-w-[680px] flex-col gap-8 py-6">
               {turns.map((turn, i) => (
                 <section
