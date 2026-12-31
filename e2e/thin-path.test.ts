@@ -1811,12 +1811,12 @@ test.concurrent(
     // The text is replaced while it grows, and a card can only be saved once the answer is done.
     await tab.getByRole("button", { name: "Save" }).waitFor();
     const bold = tab.locator("main strong").first();
-    const look = await bold.evaluate((el) => {
-      const [own, around] = [getComputedStyle(el), getComputedStyle(el.parentElement!)];
-      return { same: own.color === around.color, color: own.color, back: own.backgroundColor };
-    });
-    expect(look).toMatchObject({ same: true, color: "rgb(237, 237, 237)" });
-    expect(look.back).not.toBe("rgba(0, 0, 0, 0)");
+    const [own, around] = await bold.evaluate((el) => [
+      getComputedStyle(el).color,
+      getComputedStyle(el.parentElement!).color,
+    ]);
+    expect(around).toBe("rgb(237, 237, 237)");
+    expect(own).toBe("rgb(122, 167, 232)");
     await shot("140-readable");
     expect(errors).toEqual([]);
     await tab.close();
