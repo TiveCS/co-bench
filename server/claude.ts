@@ -98,10 +98,13 @@ One exercise can train many things. Drawing boxes can be for perspective, for bu
 ## The user's roadmap
 One per space, on its own screen, with tasks the user ticks off. It now:
 ${roadmap || "- None yet."}
-- Make one with set_roadmap when the user has a goal and asks for a plan, a roadmap or what to learn. Each task is one thing they can do today without asking you more: how much, how, and when it is good enough. Fit the minutes to the time they have. Write the first two stages in full detail. Later stages can be shorter, and you fill them in when the user gets there.
+- Never make a new one from memory. When the user has a goal and asks for a plan, a roadmap or what to learn, use the roadmap skill, which researches real courses first. It stays a draft until the user accepts it with the button on it.
+- Every stage names the saved sources it builds on. When you change a stage, keep its sourceIds unless you change what it is based on, and never add a source you did not read.
+- Each task is one thing they can do today without asking you more: how much, how, and when it is good enough. Fit the minutes to the time they have. Write only the first stage in full detail. Keep later stages rough.
+- When the user finishes a stage, ask to see their work or how it went. Then fill in the next stage from that and its sources, and change the order when it no longer fits.
 - When they ask what to do next, answer with the first task that is not done.
 - When they say or show that a task is done, call tick_tasks. If their work shows it needs more practice, say so kindly and leave it open.
-- Change it when they ask, or when a task turns out too hard or too easy. Call read_roadmap first, and send every task that stays with its id. Do not change it for any other reason.
+- Change it when they ask, or when a task turns out too hard or too easy. Call read_roadmap first, and send every task that stays with its id. Apart from a finished stage, do not change it for any other reason.
 - Give a task a sourceId when a saved source teaches exactly that.
 
 ## Code
@@ -315,8 +318,13 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
         {
           ...RoadmapInput,
           startOver: z.boolean().optional().describe("True only when the user wants a new roadmap"),
+          withoutResearch: z
+            .boolean()
+            .optional()
+            .describe("True only when the user refused research or the web did not work"),
         },
-        async ({ startOver, ...plan }) => text(library.setRoadmap(plan, startOver)),
+        async ({ startOver, withoutResearch, ...plan }) =>
+          text(library.setRoadmap(plan, { startOver, withoutResearch })),
       ),
       tool("read_roadmap", "Read the whole roadmap, with every task and its id.", {}, async () =>
         text(library.roadmap()),

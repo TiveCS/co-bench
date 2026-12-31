@@ -421,7 +421,29 @@ export const standIn = (pause = 700): Agent => ({
       await step();
       const goal = question.match(/^What do you want to be able to do\? (?!\(skipped\))(.+)/)?.[1];
       if (goal) profile.remember({ topic: "Goal", text: goal, everywhere: false });
-      tools.setRoadmap(PLAN);
+      // Asking again finds the sources saved the first time.
+      const read = [];
+      for (const { url, title, reason, labels, folder } of PAGES) {
+        onStep({ kind: "web", detail: title });
+        const saved = await tools.save({ url, title, reason, labels, folder });
+        read.push(saved.match(/with id ([\w-]+)/)![1]!);
+      }
+      const [lines, heads, ...later] = PLAN.stages;
+      tools.setRoadmap(
+        {
+          ...PLAN,
+          stages: [
+            { ...lines!, sourceIds: read },
+            {
+              ...heads!,
+              sourceIds: [read[0]],
+              choice: "Some start with heads. Boxes come first here, because your lines are new.",
+            },
+            ...later,
+          ],
+        },
+        { startOver: true },
+      );
       return write("Today, draw 20 straight lines. It takes 10 minutes.");
     }
     if (question.startsWith("I drew the lines")) {

@@ -99,6 +99,8 @@ export const api = {
     call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),
   tick: (id: string, task: string, done: boolean) =>
     call<void>(`/spaces/${id}/roadmap/tick`, { id: task, done }),
+  settleRoadmap: (id: string, use: "new" | "old") =>
+    call<void>(`/spaces/${id}/roadmap/settle`, { use }),
   saveFind: (id: string, find: Find) => call<void>(`/spaces/${id}/inbox/${find.id}/save`, {}),
   dismissFinds: (id: string, finds: Find[], dismissed: boolean) =>
     call<void>(`/spaces/${id}/inbox/dismiss`, { ids: finds.map((f) => f.id), dismissed }),

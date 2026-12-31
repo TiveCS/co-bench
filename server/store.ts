@@ -406,6 +406,16 @@ export class Store {
     return row && (JSON.parse(row.roadmap) as Roadmap);
   }
 
+  /** Ends a draft: the user takes the new one, or goes back to the one before it. */
+  settleRoadmap(spaceId: string, use: "new" | "old"): boolean {
+    const { draft, ...roadmap } = this.roadmap(spaceId) ?? {};
+    if (!draft) return false;
+    const next = use === "new" ? (roadmap as Roadmap) : draft.old;
+    if (!next) return false;
+    this.saveRoadmap(spaceId, next);
+    return true;
+  }
+
   saveRoadmap(spaceId: string, roadmap: Roadmap) {
     this.#db
       .query("INSERT OR REPLACE INTO roadmaps (spaceId, roadmap) VALUES (?, ?)")

@@ -406,7 +406,7 @@ test("the roadmap keeps what the user finished when the agent changes it", () =>
     ],
   });
   expect(tools.roadmapNow()).toBe("");
-  tools.setRoadmap(plan(task("Line"), task("Box")));
+  tools.setRoadmap(plan(task("Line"), task("Box")), { withoutResearch: true });
   const [line, box] = store.roadmap(space)!.stages[0]!.tasks;
   tools.tickTasks([line!.id], true);
   expect(tools.roadmapNow()).toContain("Lines 1/2, Heads 0/1");
@@ -423,7 +423,7 @@ test("the roadmap keeps what the user finished when the agent changes it", () =>
     true,
   );
   expect(tools.roadmapNow()).toContain("Everything is done");
-  tools.setRoadmap(plan(task("New")), true);
+  tools.setRoadmap(plan(task("New")), { startOver: true, withoutResearch: true });
   expect(tools.roadmapNow()).toContain("Lines 0/1");
   expect(() => tools.tickTasks(["nope"], true)).toThrow("read_roadmap");
   expect(shown).toEqual(["roadmap"]);
@@ -501,4 +501,52 @@ test("after 30 days a deleted space is gone, except for what another space uses"
   store = new Store(dir);
   setSystemTime();
   expect(store.space(space)).toBeNull();
+});
+
+test("a new roadmap needs sources that were read, and stays a draft until the user takes it", async () => {
+  const page = (text: string | null) =>
+    Promise.resolve({ kind: "page" as const, text, image: null });
+  const tools = new LibraryTools(
+    store,
+    (url) => page(url.includes("empty") ? null : "First lines, then boxes."),
+    space,
+    () => {},
+    () => "card",
+  );
+  const save = async (name: string) => {
+    const url = `https://example.com/${name}`;
+    const said = await tools.save({ url, title: name, reason: "R", labels: [], folder: "Goal" });
+    return said.match(/with id ([\w-]+)/)![1]!;
+  };
+  const plan = (goal: string, ...sourceIds: string[]) => ({
+    goal,
+    stages: ["Lines", "Heads"].map((name) => ({
+      name,
+      result: "R",
+      sourceIds,
+      tasks: [{ title: "T", how: "H", minutes: 10 }],
+    })),
+  });
+  const [a, b, empty] = [await save("course-a"), await save("course-b"), await save("empty")];
+  expect(() => tools.setRoadmap(plan("From memory"))).toThrow("needs research first");
+  expect(() => tools.setRoadmap(plan("One teacher", a))).toThrow("needs research first");
+  expect(() => tools.setRoadmap(plan("Not read", a, empty))).toThrow("could not read");
+  expect(store.roadmap(space)).toBeNull();
+
+  tools.setRoadmap(plan("First", a, b));
+  expect(tools.roadmapNow()).toContain("has not accepted");
+  // There is nothing to go back to.
+  expect(store.settleRoadmap(space, "old")).toBe(false);
+  expect(store.settleRoadmap(space, "new")).toBe(true);
+  expect(tools.roadmapNow()).not.toContain("draft");
+  store.tickTasks(space, [tasksOf(store.roadmap(space)!)[0]!.id], true);
+
+  // Two tries at a new one still leave the accepted one, with its ticks, to go back to.
+  tools.setRoadmap(plan("Second", a, b), { startOver: true });
+  tools.setRoadmap(plan("Third", a, b), { startOver: true });
+  expect(store.roadmap(space)!.goal).toBe("Third");
+  expect(store.settleRoadmap(space, "old")).toBe(true);
+  expect(store.roadmap(space)!.goal).toBe("First");
+  expect(tasksOf(store.roadmap(space)!)[0]!.done).toBe(true);
+  expect(store.settleRoadmap(space, "new")).toBe(false);
 });

@@ -688,6 +688,8 @@ test.concurrent.each([
     await tab.getByText("Today, draw 20 straight lines.").waitFor();
     const stages = tab.getByRole("region", { name: "Roadmap" });
     await stages.getByText("0 of 2 done").waitFor();
+    await stages.getByRole("button", { name: "Use this roadmap" }).click();
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
 
     await ask(tab, "I drew the lines");
     await tab.getByRole("button", { name: "Roadmap updated" }).click();
@@ -1021,11 +1023,11 @@ test.concurrent(
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     await skip.click();
     await skip.click();
-    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await tab.getByRole("button", { name: "Roadmap, draft" }).waitFor();
     await tab.getByText("It takes 10 minutes.").waitFor();
     await server.stop(true);
     await tab.getByText("This page then connects").waitFor();
-    await tab.getByRole("button", { name: "Roadmap, 0%" }).click();
+    await tab.getByRole("button", { name: "Roadmap, draft" }).click();
     await tab
       .getByRole("dialog", { name: "Roadmap" })
       .getByRole("button", { name: "Mark as done" })
@@ -1067,10 +1069,10 @@ test.concurrent(
     await tab.getByRole("heading", { name: "Did I get you right?" }).waitFor();
     await tab.getByText("15 minutes a day").waitFor();
     await shot("97-did-i-get-you-right");
-    expect(await tab.getByRole("button", { name: "Roadmap, 0%" }).count()).toBe(0);
+    expect(await tab.getByRole("button", { name: "Roadmap, draft" }).count()).toBe(0);
     await tab.getByRole("radio", { name: "Yes, make my roadmap" }).click();
     await send.click();
-    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await tab.getByRole("button", { name: "Roadmap, draft" }).waitFor();
     expect(errors).toEqual([]);
     await server.stop(true);
   },
@@ -1125,7 +1127,7 @@ test.concurrent(
         const skip = tab.getByRole("button", { name: "Skip", exact: true });
         await skip.click();
         await skip.click();
-        await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+        await tab.getByRole("button", { name: "Roadmap, draft" }).waitFor();
         await tab.getByText("Trains: Hand control").waitFor();
         await shot("99-task-purpose");
         await ask(tab, "Show me how to draw a hand");
@@ -1137,6 +1139,51 @@ test.concurrent(
       expect(errors).toEqual([]);
       await tab.close();
     }
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 900],
+  [390, 844],
+])(
+  "a researched roadmap is a draft until the user takes it (%i wide)",
+  async (width, height) => {
+    const server = start(`draft-${width}`, 60, true);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    await skip.click();
+    await skip.click();
+    const roadmap = tab.getByRole("region", { name: "Roadmap" });
+    const use = roadmap.getByRole("button", { name: "Use this roadmap" });
+    await roadmap.getByText("Built from 2 sources").waitFor();
+    expect(await roadmap.getByRole("button", { name: "Keep my old one" }).count()).toBe(0);
+    // Only the stage without a source is called a guess.
+    await roadmap.getByRole("button", { name: /Your character.*My guess/s }).waitFor();
+    expect(await roadmap.getByText("My guess").count()).toBe(1);
+    await roadmap.getByRole("button", { name: "Hands built from boxes" }).waitFor();
+    await shot("100-draft");
+
+    // It is still a draft after a reload.
+    await tab.reload();
+    await use.click();
+    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    expect(await use.count()).toBe(0);
+    await roadmap.getByRole("button", { name: "Mark as done" }).first().click();
+    await tab.getByRole("button", { name: "Roadmap, 25%" }).waitFor();
+
+    // A new draft never costs the user the roadmap they had.
+    await ask(tab, "interview");
+    await skip.click();
+    await skip.click();
+    await tab.getByRole("button", { name: "Roadmap, draft" }).waitFor();
+    await tab.getByRole("button", { name: "Stop" }).waitFor({ state: "detached" });
+    await roadmap.last().getByRole("button", { name: "Keep my old one" }).click();
+    await tab.getByRole("button", { name: "Roadmap, 25%" }).waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
     await server.stop(true);
   },
   60_000,

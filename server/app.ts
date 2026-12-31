@@ -31,6 +31,7 @@ const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) 
 
 const MoveInput = z.object({ folder: z.string().trim().min(1).max(30).nullable() });
 const DismissInput = z.object({ ids: z.array(z.string()).min(1), dismissed: z.boolean() });
+const SettleInput = z.object({ use: z.enum(["new", "old"]) });
 const TickInput = z.object({ id: z.string(), done: z.boolean() });
 const ShelfInput = z.object({ on: z.boolean() });
 const AskInput = z.object({
@@ -266,6 +267,14 @@ export function serve({ store, agent, reader, skills, page, port, development = 
         POST: inSpace(async (space, req) => {
           const tick = TickInput.safeParse(await req.json().catch(() => null));
           return tick.success && store.tickTasks(space.id, [tick.data.id], tick.data.done).length
+            ? new Response(null, { status: 204 })
+            : notFound();
+        }),
+      },
+      "/api/spaces/:id/roadmap/settle": {
+        POST: inSpace(async (space, req) => {
+          const input = SettleInput.safeParse(await req.json().catch(() => null));
+          return input.success && store.settleRoadmap(space.id, input.data.use)
             ? new Response(null, { status: 204 })
             : notFound();
         }),

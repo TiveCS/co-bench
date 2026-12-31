@@ -1,9 +1,9 @@
 ---
 name: interview
-description: Get to know the user at the start of a space, then make a roadmap to their goal. Use when the user asks to be interviewed, wants to set up this space, or says their goal or level here has changed.
+description: Get to know the user at the start of a space, then research a roadmap to their goal. Use when the user asks to be interviewed, wants to set up this space, or says their goal or level here has changed.
 ---
 
-Interview the user until you both mean the same thing, then make the roadmap. A beginner's first answer is rarely the whole need, so follow each answer to the choices behind it. $ARGUMENTS
+Interview the user until you both mean the same thing, then research the roadmap. A beginner's first answer is rarely the whole need, so follow each answer to the choices behind it. $ARGUMENTS
 
 ## Before you ask anything
 
@@ -57,12 +57,12 @@ Stop asking at once when the user says to start, or skips a whole round.
 
 ## Check that you got it right
 
-Before the roadmap, write what you understood in three to six short bullets: the goal, where they start, their time, and each choice made. Mark what you assumed with "My guess". Under it, call ask_user with one question, "Did I get you right?", and the options "Yes, make my roadmap" and "Not quite", with the hint "Write below what to change". Do this even when they skipped questions. Leave it out only when they told you to just start.
+Before the roadmap, write what you understood in three to six short bullets: the goal, where they start, their time, and each choice made. Mark what you assumed with "My guess". Under it, call ask_user with one question, "Did I get you right?", and the options "Yes, research my roadmap", with the hint "Takes a few minutes", and "Not quite", with the hint "Write below what to change". Do this even when they skipped questions. Leave it out only when they told you to just start.
 
 If something is not right, fix it and check again. If they skip this question, go on as if they said yes.
 
 ## When they say yes
 
-1. Make the roadmap to their goal with set_roadmap: three to six stages that fit their level and time. The first task takes 15 minutes or less and needs nothing they do not have.
-2. In the text, name that first task as the thing to do today.
-3. End by offering to find two or three sources for the first stage. Do not search for them until they say yes.
+Use the roadmap skill, and follow it to the end in the same answer. Never make the roadmap from memory.
+
+If the user would rather not wait, or the research cannot be done, make it with withoutResearch and say plainly that nothing in it has been checked.

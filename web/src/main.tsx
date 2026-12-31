@@ -448,10 +448,17 @@ function SpaceScreen({
     };
     change(move());
   };
+  const changeRoadmap = () => {
+    setPlanning(false);
+    questions?.onOpen(false);
+    setDraft(`Change my roadmap: ${draft}`);
+    setTimeout(() => box.current?.focus(), 300);
+  };
   const roadmap = view?.roadmap && {
     roadmap: view.roadmap,
     sources: view.sources,
     onTick: (task: string, done: boolean) => change(api.tick(space.id, task, done)),
+    onSettle: (use: "new" | "old") => change(api.settleRoadmap(space.id, use)),
     onSource: (source: Source) => {
       const link = opens(source);
       if (link) window.open(link, "_blank", "noopener");
@@ -605,7 +612,7 @@ function SpaceScreen({
             >
               <span>
                 <span className="max-sm:sr-only">Roadmap, </span>
-                {doneShare(view.roadmap)}%
+                {view.roadmap.draft ? "draft" : `${doneShare(view.roadmap)}%`}
               </span>
             </Button>
           )}
@@ -674,7 +681,7 @@ function SpaceScreen({
                     onKeep={(at) => change(api.keepCard(turn, at))}
                     onProfile={() => setProfile(true)}
                     onRoadmap={() => setPlanning(true)}
-                    roadmap={roadmap && <RoadmapStages {...roadmap} />}
+                    roadmap={roadmap && <RoadmapStages {...roadmap} onChangeIt={changeRoadmap} />}
                     onInbox={() => setLibrary("inbox")}
                     onAsk={busy ? undefined : (question) => void ask(question)}
                     onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
@@ -728,14 +735,9 @@ function SpaceScreen({
       {roadmap && (
         <RoadmapPanel
           {...roadmap}
+          onChangeIt={changeRoadmap}
           open={planning}
           onOpenChange={setPlanning}
-          onChangeIt={() => {
-            setPlanning(false);
-            questions?.onOpen(false);
-            setDraft(`Change my roadmap: ${draft}`);
-            setTimeout(() => box.current?.focus(), 300);
-          }}
         />
       )}
       {account && <UsagePanel account={account} open={usage} onOpenChange={setUsage} />}

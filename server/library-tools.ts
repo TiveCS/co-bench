@@ -1,5 +1,5 @@
 import { type Card, problem } from "../shared/cards.ts";
-import { applyPlan, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
+import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
 import type { Find, Source, Step } from "../shared/types.ts";
 import type { Reader } from "./reader.ts";
 import type { Image, Store } from "./store.ts";
@@ -190,8 +190,18 @@ export class LibraryTools {
   }
 
   /** Makes the roadmap or changes it. What the user finished is only dropped when they start over. */
-  setRoadmap(plan: RoadmapPlan, startOver = false): string {
+  setRoadmap(plan: RoadmapPlan, { startOver = false, withoutResearch = false } = {}): string {
     const old = this.#store.roadmap(this.#spaceId);
+    for (const id of basisOf(plan)) {
+      const { hasCopy, title } = this.#requireHere(id);
+      if (!hasCopy) throw new Error(`You could not read "${title}", so no stage can build on it.`);
+    }
+    const isNew = startOver || !old;
+    // The user cannot see that a roadmap from memory is wrong, so this is not left to the instructions.
+    if (isNew && !withoutResearch && basisOf(plan).length < 2)
+      throw new Error(
+        "A new roadmap needs research first. Use the roadmap skill, or search for how real courses teach this, save at least two with save_source, and name them in sourceIds.",
+      );
     for (const { sourceId } of plan.stages.flatMap((s) => s.tasks))
       if (sourceId) this.#requireHere(sourceId);
     const next = applyPlan(startOver ? null : old, plan, () => crypto.randomUUID().slice(0, 8));
@@ -201,12 +211,14 @@ export class LibraryTools {
       throw new Error(
         `The user finished these, so keep them with their ids: ${lost.map((t) => `"${t.title}", id ${t.id}`).join("; ")}. Set startOver only when the user wants a new roadmap.`,
       );
+    if (old?.draft) next.draft = old.draft;
+    else if (isNew) next.draft = { old };
     this.#store.saveRoadmap(this.#spaceId, next);
     this.#onStep({ kind: "roadmap", detail: next.goal });
     // The card always shows the newest version, so one for each answer is enough.
     if (!this.#roadmapShown) this.#onCard({ kind: "roadmap", title: next.goal });
     this.#roadmapShown = true;
-    return `Saved. The user sees it under your answer, so do not repeat it. ${this.roadmap()}`;
+    return `Saved${next.draft ? " as a draft, until the user accepts it" : ""}. The user sees it under your answer, so do not repeat it. ${this.roadmap()}`;
   }
 
   tickTasks(ids: string[], done: boolean): string {
@@ -217,7 +229,8 @@ export class LibraryTools {
   }
 
   roadmap(): string {
-    return JSON.stringify(this.#store.roadmap(this.#spaceId));
+    const roadmap = this.#store.roadmap(this.#spaceId);
+    return JSON.stringify(roadmap && { ...roadmap, draft: !!roadmap.draft });
   }
 
   /** Where the user is, in a few lines. */
@@ -226,6 +239,7 @@ export class LibraryTools {
     if (!roadmap) return "";
     const now = currentStage(roadmap);
     return [
+      ...(roadmap.draft ? ["- This is a draft. The user has not accepted it yet."] : []),
       `- Goal: ${roadmap.goal}`,
       `- Stages: ${roadmap.stages.map((s) => `${s.name} ${s.tasks.filter((t) => t.done).length}/${s.tasks.length}`).join(", ")}`,
       ...(now
