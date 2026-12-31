@@ -86,6 +86,10 @@ export const QuestionsInput = {
     .array(
       z.object({
         text: z.string().min(1).max(120),
+        several: z
+          .boolean()
+          .default(false)
+          .describe("True when more than one option can be right, so the user can pick several"),
         options: z
           .array(
             z.object({ name: z.string().min(1).max(40), hint: z.string().max(80).default("") }),

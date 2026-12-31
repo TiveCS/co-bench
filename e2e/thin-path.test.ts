@@ -486,12 +486,18 @@ test.concurrent.each([
     await ask(tab, "Plan my week");
     await tab.getByRole("radio", { name: /1 hour/ }).click();
     await tab.getByRole("button", { name: "Next" }).last().click();
-    await tab.getByRole("radio", { name: "A character" }).click();
+    // This one takes several answers, and a second tap takes one back.
+    const send = tab.getByRole("button", { name: "Send", exact: true });
+    await tab.getByRole("checkbox", { name: "Clean lines" }).click();
+    await tab.getByRole("checkbox", { name: "Clean lines" }).click();
+    expect(await send.isDisabled()).toBe(true);
+    await tab.getByRole("checkbox", { name: "Clean lines" }).click();
+    await tab.getByRole("checkbox", { name: "A character" }).click();
     await shot("33-questions");
-    await tab.getByRole("button", { name: "Send", exact: true }).click();
+    await send.click();
     await tab
       .getByText(
-        "You said: How much time do you have? 1 hour / What do you want first? A character",
+        "You said: How much time do you have? 1 hour / What do you want first? Clean lines, A character",
       )
       .waitFor();
     expect(await tab.getByRole("radiogroup").count()).toBe(0);
