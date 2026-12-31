@@ -221,6 +221,8 @@ export function PromptInput({
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // Advice about files that were taken, in the quiet color. A rejected file wins over it.
+  const [tip, setTip] = useState<string | null>(null);
 
   const length = value.length;
   const over = maxLength != null && length > maxLength;
@@ -254,6 +256,11 @@ export function PromptInput({
     const t = window.setTimeout(() => setNotice(null), 5000);
     return () => window.clearTimeout(t);
   }, [notice]);
+  useEffect(() => {
+    if (!tip) return;
+    const t = window.setTimeout(() => setTip(null), 10_000);
+    return () => window.clearTimeout(t);
+  }, [tip]);
 
   const focus = () => area.current?.focus({ preventScroll: true });
 
@@ -273,7 +280,7 @@ export function PromptInput({
   }, [attachments.length, reduce]);
 
   const addFiles = useCallback(
-    (files: File[]) => {
+    (files: File[], hint: string | null = null) => {
       if (!allowAttachments || disabled || !files.length) return;
       const room = Math.max(0, maxFiles - attachments.length);
       const accepted: PromptAttachment[] = [];
@@ -293,6 +300,7 @@ export function PromptInput({
       }
       if (accepted.length) setAttachments((prev) => [...prev, ...accepted]);
       setNotice(problems.length ? (problems.length > 1 && !problems.every((p) => p === problems[0]) ? `${problems[0]}, and ${problems.length - 1} more` : problems[0]) : null);
+      setTip(hint);
     },
     [accept, allowAttachments, attachments.length, disabled, maxFileSize, maxFiles, setAttachments],
   );
@@ -315,6 +323,7 @@ export function PromptInput({
     setValue("");
     setAttachments(EMPTY);
     setNotice(null);
+    setTip(null);
     if (persistKey) draft.write(persistKey, "");
     focus();
   };
@@ -454,7 +463,9 @@ export function PromptInput({
               const files = Array.from(e.clipboardData.files);
               if (files.length && allowAttachments) {
                 e.preventDefault();
-                addFiles(files);
+                // https://bugzilla.mozilla.org/show_bug.cgi?id=864052
+                const mayMiss = files.length === 1 && navigator.userAgent.includes("Firefox");
+                addFiles(files, mayMiss ? "Firefox pastes one file at a time. For more, drag them in or use the paperclip." : null);
               }
             }}
             rows={minRows}
@@ -475,7 +486,7 @@ export function PromptInput({
         </div>
 
         {/* Rejected files */}
-        <div className={cn("grid transition-[grid-template-rows] duration-200 ease-in-out-quart motion-reduce:transition-none", notice ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+        <div className={cn("grid transition-[grid-template-rows] duration-200 ease-in-out-quart motion-reduce:transition-none", notice || tip ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
           <div className="min-h-0 overflow-hidden">
             <p id={noticeId} role="alert" className="flex items-center gap-1.5 px-3.5 pt-1.5 text-[12px] leading-4 text-danger">
               {notice && (
@@ -484,6 +495,9 @@ export function PromptInput({
                   <span className="min-w-0 truncate">{notice}</span>
                 </>
               )}
+            </p>
+            <p role="status" className="px-3.5 text-[13px] leading-5 text-fg-2">
+              {!notice && tip}
             </p>
           </div>
         </div>

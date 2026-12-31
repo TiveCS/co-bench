@@ -3,8 +3,47 @@ import { FileThumbnail } from "@/components/ui/file-thumbnail";
 import { Lightbox, LightboxTrigger } from "@/components/ui/lightbox";
 import { api } from "./api.ts";
 
+/** Two rows of three. The rest is a press away. */
+const MOST_TILES = 6;
+
 const isImage = (a: Attachment): a is Attachment & { image: NonNullable<Attachment["image"]> } =>
   a.image !== null;
+
+/** Several pictures sent together stay together. A press shows each one whole. */
+function PictureGroup({ names }: { names: string[] }) {
+  const columns = names.length === 2 || names.length === 4 ? 2 : 3;
+  const shown = names.slice(0, MOST_TILES);
+  const more = names.length - shown.length;
+  return (
+    <fieldset
+      aria-label={`${names.length} pictures`}
+      className={`grid w-[85%] gap-1 self-end overflow-hidden rounded-xl ${columns === 2 ? "max-w-[300px] grid-cols-2" : "max-w-[380px] grid-cols-3"}`}
+    >
+      {shown.map((name, i) => {
+        const last = more > 0 && i === shown.length - 1;
+        return (
+          <div key={i} className="relative">
+            <LightboxTrigger
+              index={i}
+              className="aspect-square w-full rounded-sm"
+              // Faces are usually in the upper part, so that part stays when the tile cuts a tall picture.
+              imgClassName="object-[50%_20%]"
+              {...(last && { "aria-label": `View ${name} and ${more} more` })}
+            />
+            {last && (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-0 grid place-items-center rounded-sm bg-black/60 text-[20px] font-medium text-white"
+              >
+                +{more}
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
 
 export function Attachments({ turn }: { turn: Turn }) {
   const images = turn.attachments.filter(isImage);
@@ -15,16 +54,15 @@ export function Attachments({ turn }: { turn: Turn }) {
         <Lightbox
           images={images.map((a) => ({ src: api.attachment(turn, a), alt: a.name, ...a.image }))}
         >
-          <div className="flex max-w-[85%] flex-wrap justify-end gap-2 self-end">
-            {images.map((a, i) => (
-              <LightboxTrigger
-                key={a.id}
-                index={i}
-                className="overflow-hidden rounded-xl"
-                imgClassName="max-h-60 w-auto max-w-full object-contain"
-              />
-            ))}
-          </div>
+          {images.length === 1 ? (
+            <LightboxTrigger
+              index={0}
+              className="max-w-[85%] self-end rounded-xl"
+              imgClassName="max-h-60 w-auto max-w-full object-contain"
+            />
+          ) : (
+            <PictureGroup names={images.map((a) => a.name)} />
+          )}
         </Lightbox>
       )}
       {files.map((a) => (

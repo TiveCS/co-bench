@@ -1480,3 +1480,72 @@ test.concurrent(
   },
   60_000,
 );
+
+test.concurrent(
+  "several pasted pictures arrive together and stay one group",
+  async () => {
+    const server = start("paste");
+    const { tab, errors, shot } = await open(server.url, 1280, 800);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    const paste = (sizes: [number, number][]) =>
+      tab.evaluate(async (all) => {
+        const data = new DataTransfer();
+        for (const [i, [width, height]] of all.entries()) {
+          const canvas = Object.assign(document.createElement("canvas"), { width, height });
+          const draw = canvas.getContext("2d")!;
+          draw.fillStyle = `hsl(${i * 50} 60% 60%)`;
+          draw.fillRect(0, 0, width, height);
+          draw.fillStyle = "white";
+          draw.beginPath();
+          draw.arc(width / 2, height * 0.3, 60, 0, 7);
+          draw.fill();
+          const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!)));
+          data.items.add(new File([blob], `picture-${i}.png`, { type: "image/png" }));
+        }
+        document
+          .querySelector("textarea")!
+          .dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+      }, sizes);
+    const chips = tab.getByRole("list", { name: "Attachments" }).getByRole("listitem");
+    const send = async (count: number, end: string) => {
+      expect(await chips.count()).toBe(count);
+      await tab.getByRole("textbox").fill("Which one is easier?");
+      await tab.keyboard.press("Enter");
+      await tab.getByRole("group", { name: `${count} pictures` }).waitFor();
+      await tab.getByText(`${end} (image).`).waitFor();
+    };
+    const wide: [number, number] = [800, 450];
+    const tall: [number, number] = [400, 800];
+    await paste([wide, tall]);
+    await send(2, "picture-1.png");
+    const group = await tab.getByRole("group", { name: "2 pictures" }).boundingBox();
+    expect(group!.height).toBeLessThan(200);
+    await shot("101-two-pictures");
+    await paste([wide, tall, wide, tall]);
+    await paste([tall, wide, wide, tall]);
+    await send(8, "picture-3.png");
+    await shot("102-eight-pictures");
+    // The pictures behind "+2" are reached from there.
+    await tab.getByRole("button", { name: "View picture-1.png and 2 more" }).click();
+    await tab.getByRole("dialog").waitFor();
+    // Keys count once the picture has landed.
+    await tab.waitForTimeout(700);
+    await tab.keyboard.press("ArrowRight");
+    await tab.getByRole("dialog", { name: "Photo 7 of 8" }).waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.getByRole("dialog").waitFor({ state: "detached" });
+
+    // Firefox hides the other files, so the page says how to add them.
+    await tab.evaluate(() =>
+      Object.defineProperty(navigator, "userAgent", { value: "Gecko/20100101 Firefox/147.0" }),
+    );
+    await paste([wide]);
+    await tab.getByText("Firefox pastes one file at a time.").waitFor();
+    await shot("103-firefox");
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
