@@ -46,14 +46,33 @@ export const standInReader: Reader = async (url) => {
   return { kind: page.kind, text: page.text, image: page.image };
 };
 
+const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
 export const standIn = (pause = 700): Agent => ({
-  login: async () => ({ ok: true, mode: "stand-in" }),
-  async ask({ question, tools, signal, onStep }) {
+  login: async () => ({
+    ok: true,
+    standIn: true,
+    account: {
+      provider: "Claude",
+      email: "sample@example.com",
+      organization: null,
+      plan: "pro",
+      limits: [
+        { label: "5 hours", usedPercent: 42, resetsAt: inHours(2) },
+        { label: "Week", usedPercent: 83, resetsAt: inHours(70) },
+      ],
+      extraUsage: false,
+    },
+  }),
+  async ask({ question, tools, signal, onStep, onUsage }) {
     const step = () => wait(pause, undefined, { signal });
     const found = tools.search(question);
+    const usage = { model: "claude-sonnet-5-6", effort: "medium" };
+    onUsage({ ...usage, tokens: null });
     await step();
     if (found.startsWith("[")) {
       tools.show([JSON.parse(found)[0].id]);
+      onUsage({ ...usage, tokens: { read: 9_200, cached: 8_100, written: 140 } });
       return "This is the one you described.";
     }
     onStep({ kind: "web", detail: question });
@@ -62,6 +81,7 @@ export const standIn = (pause = 700): Agent => ({
       await tools.save({ url, title, reason, labels });
       await step();
     }
+    onUsage({ ...usage, tokens: { read: 48_300, cached: 31_000, written: 1_250 } });
     return "Start with the first one. **A hand is one flat box with small boxes on top.**\n\nTry it now: draw the palm box three times, then add the fingers.";
   },
 });

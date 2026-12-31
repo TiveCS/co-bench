@@ -19,6 +19,8 @@ const JAPANESE_FONT = dirname(
   Bun.resolveSync("@fontsource-variable/noto-sans-jp/index.css", import.meta.dir),
 );
 
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 
 async function field(req: Request, name: string, max: number): Promise<string | null> {
@@ -72,6 +74,9 @@ export function serve({ store, agent, reader, page, port, development = false }:
         }),
       },
       "/api/login": { GET: local(async () => Response.json(await agent.login())) },
+      "/api/usage": {
+        GET: local(() => Response.json(store.modelTotals(new Date(Date.now() - WEEK)))),
+      },
       "/api/spaces": {
         GET: local(() => Response.json(store.spaces())),
         POST: local(async (req) => {

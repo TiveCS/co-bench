@@ -1,4 +1,4 @@
-import type { LoginStatus, Step, Turn } from "../shared/types.ts";
+import type { AnswerUsage, LoginStatus, Step, Turn } from "../shared/types.ts";
 import type { LibraryTools } from "./library-tools.ts";
 
 export type Ask = {
@@ -10,6 +10,8 @@ export type Ask = {
   tools: LibraryTools;
   signal: AbortSignal;
   onStep: (step: Step) => void;
+  /** Called again whenever more is known. The last call wins. */
+  onUsage: (usage: AnswerUsage) => void;
   onSession: (id: string | null) => void;
 };
 

@@ -46,6 +46,9 @@ test("a lost conversation is replaced by the recent answers", () => {
     steps: [],
     sources: [],
     error: null,
+    usage: null,
+    startedAt: null,
+    finishedAt: null,
   };
   expect(withHistory("And now?", [])).toBe("And now?");
   const text = withHistory("And now?", [

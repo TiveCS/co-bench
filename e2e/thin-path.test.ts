@@ -53,7 +53,7 @@ const ask = async (tab: Page, text: string) => {
   await tab.keyboard.press("Enter");
 };
 
-test.each([
+test.concurrent.each([
   [1280, 800],
   [390, 844],
 ])(
@@ -78,7 +78,17 @@ test.each([
       ).length;
     });
     expect(font).toBeGreaterThan(0);
+    await tab.getByText(/Sonnet 5\.6, medium effort · 49\.6K tokens · \d+ s/).waitFor();
     await shot("3-found");
+
+    await tab.getByRole("button", { name: "Usage, 83%" }).click();
+    const usage = tab.getByRole("dialog");
+    await usage.getByRole("meter", { name: "5 hours" }).waitFor();
+    await usage.getByText("1 answer, 49.6K tokens").waitFor();
+    await usage.getByText("sample@example.com").waitFor();
+    await shot("3-usage");
+    await tab.keyboard.press("Escape");
+    await usage.waitFor({ state: "detached" });
 
     await ask(tab, "where is the one where the thumb starts low?");
     await tab.getByText("This is the one you described.").waitFor();
@@ -113,26 +123,30 @@ test.each([
   60_000,
 );
 
-test("an answer survives a page reload and can be stopped", async () => {
-  const server = start("stop", 1500);
-  const { tab, errors, shot } = await open(server.url, 1280, 800);
-  await ask(tab, "Drawing");
-  await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
-  await ask(tab, "I can't draw hands");
-  await tab.getByText("Looking in your library", { exact: true }).waitFor();
-  await tab.reload();
-  await tab.getByText("Searching the web", { exact: true }).waitFor();
-  await shot("7-working");
-  await tab.getByRole("button", { name: /stop/i }).click();
-  await tab.getByText("This answer was stopped.").waitFor();
-  await tab.getByRole("button", { name: "Ask again" }).click();
-  await tab.getByText("A hand is one flat box").waitFor({ timeout: 15_000 });
-  expect(errors).toEqual([]);
-  await tab.close();
-  await server.stop(true);
-}, 60_000);
+test.concurrent(
+  "an answer survives a page reload and can be stopped",
+  async () => {
+    const server = start("stop", 1500);
+    const { tab, errors, shot } = await open(server.url, 1280, 800);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "I can't draw hands");
+    await tab.getByText("Looking in your library", { exact: true }).waitFor();
+    await tab.reload();
+    await tab.getByText("Searching the web", { exact: true }).waitFor();
+    await shot("7-working");
+    await tab.getByRole("button", { name: /stop/i }).click();
+    await tab.getByText("This answer was stopped.").waitFor();
+    await tab.getByRole("button", { name: "Ask again" }).click();
+    await tab.getByText("A hand is one flat box").waitFor({ timeout: 15_000 });
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
 
-test("another website cannot reach the program", async () => {
+test.concurrent("another website cannot reach the program", async () => {
   const server = start("guard");
   const spaces = new URL("/api/spaces", server.url);
   const post = (origin: string) =>

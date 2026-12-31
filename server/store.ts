@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
+  AnswerUsage,
+  ModelTotal,
   SearchHit,
   Source,
   Space,
@@ -24,10 +26,15 @@ type SourceRow = Omit<Source, "labels" | "hasCopy" | "hasImage"> & {
   hasCopy: number;
   imageType: string | null;
 };
-type TurnRow = Omit<Turn, "steps" | "sources"> & { steps: string; sourceIds: string };
+type TurnRow = Omit<Turn, "steps" | "sources" | "usage"> & {
+  steps: string;
+  sourceIds: string;
+  usage: string | null;
+};
 
 const SOURCE = "id, spaceId, url, title, kind, reason, labels, hasCopy, imageType, savedAt";
-const TURN = "id, spaceId, question, status, steps, answer, sourceIds, error";
+const TURN =
+  "id, spaceId, question, status, steps, answer, sourceIds, error, usage, startedAt, finishedAt";
 
 const toSource = ({ labels, hasCopy, imageType, ...row }: SourceRow): Source => ({
   ...row,
@@ -78,6 +85,19 @@ export class Store {
         id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), question TEXT NOT NULL, status TEXT NOT NULL,
         steps TEXT NOT NULL DEFAULT '[]', answer TEXT NOT NULL DEFAULT '', sourceIds TEXT NOT NULL DEFAULT '[]', error TEXT);
     `);
+    const { user_version: version } = this.#db.query("PRAGMA user_version").get() as {
+      user_version: number;
+    };
+    if (version < 1) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE turns ADD COLUMN usage TEXT;
+        ALTER TABLE turns ADD COLUMN startedAt TEXT;
+        ALTER TABLE turns ADD COLUMN finishedAt TEXT;
+        PRAGMA user_version = 1;
+        COMMIT;
+      `);
+    }
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
   }
@@ -206,9 +226,10 @@ export class Store {
     const rows = this.#db
       .query(`SELECT ${TURN} FROM turns WHERE spaceId = ? ORDER BY rowid`)
       .all(spaceId) as TurnRow[];
-    return rows.map(({ steps, sourceIds, ...row }) => ({
+    return rows.map(({ steps, sourceIds, usage, ...row }) => ({
       ...row,
       steps: JSON.parse(steps) as Step[],
+      usage: usage === null ? null : (JSON.parse(usage) as AnswerUsage),
       sources: (JSON.parse(sourceIds) as string[]).flatMap((id) => this.source(spaceId, id) ?? []),
     }));
   }
@@ -223,17 +244,22 @@ export class Store {
       answer: "",
       sources: [],
       error: null,
+      usage: null,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
     };
     this.#db
-      .query("INSERT INTO turns (id, spaceId, question, status) VALUES (?, ?, ?, 'running')")
-      .run(turn.id, spaceId, question);
+      .query(
+        "INSERT INTO turns (id, spaceId, question, status, startedAt) VALUES (?, ?, ?, 'running', ?)",
+      )
+      .run(turn.id, spaceId, question, turn.startedAt);
     return turn;
   }
 
   finishTurn(turn: Turn & { status: Exclude<TurnStatus, "running"> }) {
     this.#db
       .query(
-        "UPDATE turns SET status = ?, steps = ?, answer = ?, sourceIds = ?, error = ? WHERE id = ?",
+        "UPDATE turns SET status = ?, steps = ?, answer = ?, sourceIds = ?, error = ?, usage = ?, finishedAt = ? WHERE id = ?",
       )
       .run(
         turn.status,
@@ -241,8 +267,35 @@ export class Store {
         turn.answer,
         JSON.stringify(turn.sources.map((s) => s.id)),
         turn.error,
+        turn.usage && JSON.stringify(turn.usage),
+        turn.finishedAt,
         turn.id,
       );
+  }
+
+  /** The busiest model first. Answers that ended before Claude reported their tokens are left out. */
+  modelTotals(since: Date): ModelTotal[] {
+    const rows = this.#db
+      .query("SELECT usage FROM turns WHERE usage IS NOT NULL AND startedAt >= ?")
+      .all(since.toISOString()) as { usage: string }[];
+    const totals = new Map<string, ModelTotal>();
+    for (const row of rows) {
+      const { model, effort, tokens } = JSON.parse(row.usage) as AnswerUsage;
+      if (!tokens) continue;
+      const key = `${model} ${effort}`;
+      const total = totals.get(key) ?? {
+        model,
+        effort,
+        answers: 0,
+        tokens: { read: 0, cached: 0, written: 0 },
+      };
+      total.answers++;
+      total.tokens.read += tokens.read;
+      total.tokens.cached += tokens.cached;
+      total.tokens.written += tokens.written;
+      totals.set(key, total);
+    }
+    return [...totals.values()].toSorted((a, b) => b.answers - a.answers);
   }
 
   #path(spaceId: string, id: string, extension: string) {

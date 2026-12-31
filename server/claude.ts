@@ -1,5 +1,6 @@
 import {
   createSdkMcpServer,
+  type HookCallback,
   type Options,
   type Query,
   query,
@@ -7,9 +8,10 @@ import {
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { LoginStatus, Turn } from "../shared/types.ts";
+import type { AnswerUsage, LoginStatus, Turn } from "../shared/types.ts";
 import { type Agent, AgentError, type Ask } from "./agent.ts";
 import type { LibraryTools } from "./library-tools.ts";
+import { answerTokens, readAccount } from "./usage.ts";
 import { planOnlyEnv, requirePlan, requireWithinPlan } from "./plan-guard.ts";
 
 const instructions = (
@@ -91,7 +93,7 @@ const options = (cwd: string, abortController: AbortController): Options => ({
 
 /** Holds the question back until the login has been checked, so a wrong login never sends anything. */
 function guarded(prompt: string | null, start: Options) {
-  const checked = Promise.withResolvers<string>();
+  const checked = Promise.withResolvers<unknown>();
   checked.promise.catch(() => {});
   const done = new Promise<void>((resolve) =>
     start.abortController!.signal.addEventListener("abort", () => resolve()),
@@ -103,18 +105,19 @@ function guarded(prompt: string | null, start: Options) {
       yield { type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null };
   }
   const run = query({ prompt: messages(), options: start });
-  const plan = run.accountInfo().then(requirePlan);
-  plan.then(checked.resolve, checked.reject);
-  return { run, plan };
+  const login = run.accountInfo().then((info) => ({ info, plan: requirePlan(info) }));
+  login.then(checked.resolve, checked.reject);
+  return { run, login };
 }
 
 export function claude(cwd: string): Agent {
   return {
     async login(): Promise<LoginStatus> {
       const abort = new AbortController();
-      const { run, plan } = guarded(null, options(cwd, abort));
+      const { run, login } = guarded(null, options(cwd, abort));
       try {
-        return { ok: true, mode: "plan", plan: await plan, warning: await extraUsageWarning(run) };
+        const { info, plan } = await login;
+        return { ok: true, standIn: false, account: await readAccount(run, info, plan) };
       } catch (error) {
         return {
           ok: false,
@@ -152,7 +155,8 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
   ask.signal.addEventListener("abort", stop);
   if (ask.signal.aborted) stop();
   try {
-    const { run, plan } = guarded(
+    const used = watchUsage(ask);
+    const { run, login } = guarded(
       sessionId ? ask.question : withHistory(ask.question, ask.history),
       {
         ...options(cwd, abort),
@@ -160,12 +164,13 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
         systemPrompt: instructions(ask.spaceName),
         mcpServers: { library: libraryServer(ask.tools) },
         maxTurns: 40,
+        hooks: used.hooks,
       },
     );
-    const answer = readAnswer(run, ask);
+    const answer = readAnswer(run, ask, used);
     answer.catch(() => {});
     // When the program itself ends early, the answer holds the real reason.
-    await plan.catch((error) => {
+    await login.catch((error) => {
       if (error instanceof AgentError) throw error;
     });
     return await answer;
@@ -175,12 +180,37 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
   }
 }
 
-async function readAnswer(run: Query, ask: Ask): Promise<string> {
+/** Claude Code reports the effort only to hooks, and the model and tokens only in its messages. */
+function watchUsage(ask: Ask) {
+  let usage: AnswerUsage | null = null;
+  let effort: string | null = null;
+  const report = (change: Partial<AnswerUsage>) => {
+    if (!usage && !change.model) return;
+    usage = { model: "", tokens: null, ...usage, ...change, effort };
+    ask.onUsage(usage);
+  };
+  const readEffort: HookCallback = async (input) => {
+    effort = input.effort?.level ?? effort;
+    report({});
+    return {};
+  };
+  return {
+    report,
+    hooks: { PostToolUse: [{ hooks: [readEffort] }], Stop: [{ hooks: [readEffort] }] },
+  };
+}
+
+async function readAnswer(
+  run: Query,
+  ask: Ask,
+  used: ReturnType<typeof watchUsage>,
+): Promise<string> {
   for await (const message of run) {
     if (message.type === "system" && message.subtype === "init") {
       if (message.apiKeySource !== "none" && message.apiKeySource !== "oauth")
         throw new AgentError("Claude switched to an API key, so this was stopped.");
       ask.onSession(message.session_id);
+      used.report({ model: message.model });
     } else if (message.type === "rate_limit_event") {
       requireWithinPlan(message.rate_limit_info);
     } else if (message.type === "assistant") {
@@ -190,6 +220,8 @@ async function readAnswer(run: Query, ask: Ask): Promise<string> {
         );
       if (message.error === "rate_limit" || message.error === "billing_error")
         throw new AgentError("Your Claude plan's limit is reached. Try again after it resets.");
+      // Claude Code writes its own notices as "<synthetic>" messages.
+      if (message.message.model.startsWith("claude")) used.report({ model: message.message.model });
       for (const block of message.message.content) {
         if (block.type !== "tool_use") continue;
         const input = block.input as { query?: string; url?: string };
@@ -198,6 +230,7 @@ async function readAnswer(run: Query, ask: Ask): Promise<string> {
           ask.onStep({ kind: "read", detail: URL.parse(input.url ?? "")?.hostname ?? "" });
       }
     } else if (message.type === "result") {
+      used.report({ tokens: answerTokens(message) });
       if (message.subtype === "success" && !message.is_error) return message.result;
       throw new Error(
         message.subtype === "success"
@@ -207,17 +240,6 @@ async function readAnswer(run: Query, ask: Ask): Promise<string> {
     }
   }
   throw new Error("Claude stopped before it answered.");
-}
-
-async function extraUsageWarning(run: Query): Promise<string | null> {
-  try {
-    const usage = await run.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET();
-    return usage.rate_limits?.extra_usage?.is_enabled
-      ? "Paid extra usage is on in your Claude account. Turn it off in your Claude settings to be sure you never pay more than your plan."
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 export function withHistory(question: string, history: Turn[]): string {

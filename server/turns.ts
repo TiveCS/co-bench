@@ -63,6 +63,9 @@ export class Turns {
         tools,
         signal: abort.signal,
         onStep,
+        onUsage: (usage) => {
+          turn.usage = usage;
+        },
         onSession: (id) => this.#store.setSessionId(space.id, id),
       });
       status = abort.signal.aborted ? "stopped" : "done";
@@ -76,7 +79,11 @@ export class Turns {
         console.error(error);
       }
     }
-    const finished = Object.assign(turn, { status, sources: [...tools.shown.values()] });
+    const finished = Object.assign(turn, {
+      status,
+      sources: [...tools.shown.values()],
+      finishedAt: new Date().toISOString(),
+    });
     this.#store.finishTurn(finished);
     this.#running.delete(space.id);
     this.#publish(turn);

@@ -19,6 +19,12 @@ export type TurnStatus = "running" | "done" | "stopped" | "failed";
 export type StepKind = "library" | "web" | "read" | "save";
 export type Step = { kind: StepKind; detail: string };
 
+/** `read` counts everything the model took in. `cached` is the part of it that was reused and costs far less. */
+export type Tokens = { read: number; cached: number; written: number };
+
+/** Tokens are null when an answer ended before Claude reported them. */
+export type AnswerUsage = { model: string; effort: string | null; tokens: Tokens | null };
+
 /** One question and everything the agent did to answer it. */
 export type Turn = {
   id: string;
@@ -30,13 +36,29 @@ export type Turn = {
   /** Sources the answer shows as cards, in order. */
   sources: Source[];
   error: string | null;
+  usage: AnswerUsage | null;
+  startedAt: string | null;
+  finishedAt: string | null;
 };
 
 export type SpaceView = { space: Space; sources: Source[]; turns: Turn[] };
 
+export type PlanLimit = { label: string; usedPercent: number; resetsAt: string | null };
+
+/** Whose Claude plan is in use and how much of it is left. Null means Claude did not report it. */
+export type Account = {
+  provider: "Claude";
+  email: string | null;
+  organization: string | null;
+  plan: string;
+  limits: PlanLimit[] | null;
+  extraUsage: boolean | null;
+};
+
 export type LoginStatus =
-  | { ok: true; mode: "plan"; plan: string; warning: string | null }
-  | { ok: true; mode: "stand-in" }
-  | { ok: false; reason: string };
+  { ok: true; standIn: boolean; account: Account } | { ok: false; reason: string };
+
+/** What one model did for Co-Bench in the last seven days, across all spaces. */
+export type ModelTotal = { model: string; effort: string | null; answers: number; tokens: Tokens };
 
 export type SearchHit = { source: Source; excerpt: string };

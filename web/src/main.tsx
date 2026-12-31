@@ -1,9 +1,11 @@
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
+import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
+  Account,
   LoginStatus,
   Source,
   Space,
@@ -21,6 +23,7 @@ import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { api } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
 import { Library, SavedCopy, SourceCard } from "./sources.tsx";
+import { AnswerFacts, UsagePanel } from "./usage.tsx";
 
 const LAST_SPACE = "co-bench:space";
 const message = (error: unknown) =>
@@ -81,6 +84,8 @@ function App() {
       space={space}
       spaces={spaces}
       notices={notices}
+      account={login?.ok ? login.account : null}
+      onUsageChange={checkLogin}
       onSelect={select}
       onCreate={(name) => (name.trim() ? void create(name.trim()) : setNaming(true))}
     />
@@ -112,10 +117,13 @@ function Notices({
           {login.reason}
         </Callout>
       )}
-      {login?.ok && login.mode === "plan" && login.warning && (
-        <Callout tone="warning">{login.warning}</Callout>
+      {login?.ok && login.account.extraUsage && (
+        <Callout tone="warning">
+          Paid extra usage is on in your Claude account. Turn it off in your Claude settings to be
+          sure you never pay more than your plan.
+        </Callout>
       )}
-      {login?.ok && login.mode === "stand-in" && (
+      {login?.ok && login.standIn && (
         <Callout tone="note">Sample answers. Claude is not connected.</Callout>
       )}
     </>
@@ -177,12 +185,16 @@ function SpaceScreen({
   space,
   spaces,
   notices,
+  account,
+  onUsageChange,
   onSelect,
   onCreate,
 }: {
   space: Space;
   spaces: Space[];
   notices: React.ReactNode;
+  account: Account | null;
+  onUsageChange: () => void;
   onSelect: (id: string) => void;
   onCreate: (name: string) => void;
 }) {
@@ -190,6 +202,7 @@ function SpaceScreen({
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [library, setLibrary] = useState(false);
+  const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
   const last = useRef<HTMLElement>(null);
 
@@ -211,8 +224,16 @@ function SpaceScreen({
   // Loading on every connect also catches up after the program was restarted.
   useEffect(
     () =>
-      api.watch(space.id, (turn) => (turn.status === "running" ? update(turn) : void load()), load),
-    [space.id, load, update],
+      api.watch(
+        space.id,
+        (turn) => {
+          if (turn.status === "running") return update(turn);
+          void load();
+          onUsageChange();
+        },
+        load,
+      ),
+    [space.id, load, update, onUsageChange],
   );
 
   const turns = view?.turns ?? [];
@@ -233,6 +254,10 @@ function SpaceScreen({
     }
   };
 
+  // The limit closest to full is the one that will stop the next answer.
+  const fullest = account?.limits?.length
+    ? Math.max(...account.limits.map((l) => l.usedPercent))
+    : null;
   const suggestions = view?.sources.length
     ? []
     : [
@@ -284,11 +309,32 @@ function SpaceScreen({
             onCreate={onCreate}
           />
         </div>
-        <Button
-          variant="secondary"
-          leadingIcon={<BooksIcon size={16} />}
-          onClick={() => setLibrary(true)}
-        >{`Library, ${view?.sources.length ?? 0}`}</Button>
+        <div className="flex gap-2">
+          {account && (
+            <Button
+              variant="ghost"
+              leadingIcon={<GaugeIcon size={16} />}
+              onClick={() => {
+                onUsageChange();
+                setUsage(true);
+              }}
+            >
+              {fullest === null ? (
+                "Usage"
+              ) : (
+                <span>
+                  <span className="max-sm:sr-only">Usage, </span>
+                  {fullest}%
+                </span>
+              )}
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            leadingIcon={<BooksIcon size={16} />}
+            onClick={() => setLibrary(true)}
+          >{`Library, ${view?.sources.length ?? 0}`}</Button>
+        </div>
       </header>
       {view && !turns.length && (
         <Home title="What are you stuck on?" notices={notices}>
@@ -333,6 +379,7 @@ function SpaceScreen({
           onAsk={(q) => void ask(q)}
         />
       )}
+      {account && <UsagePanel account={account} open={usage} onOpenChange={setUsage} />}
       <SavedCopy source={reading} onClose={() => setReading(null)} />
     </div>
   );
@@ -407,6 +454,7 @@ function Reply({
           {turn.error ?? "This answer was stopped."}
         </Callout>
       )}
+      <AnswerFacts turn={turn} />
     </>
   );
 }

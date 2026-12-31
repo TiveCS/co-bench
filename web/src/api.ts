@@ -1,4 +1,12 @@
-import type { LoginStatus, SearchHit, Source, Space, SpaceView, Turn } from "../../shared/types.ts";
+import type {
+  LoginStatus,
+  ModelTotal,
+  SearchHit,
+  Source,
+  Space,
+  SpaceView,
+  Turn,
+} from "../../shared/types.ts";
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(
@@ -23,6 +31,7 @@ const sourcePath = (s: Source) => `/spaces/${s.spaceId}/sources/${s.id}`;
 
 export const api = {
   login: () => call<LoginStatus>("/login"),
+  usage: () => call<ModelTotal[]>("/usage"),
   spaces: () => call<Space[]>("/spaces"),
   createSpace: (name: string) => call<Space>("/spaces", { name }),
   space: (id: string) => call<SpaceView>(`/spaces/${id}`),
