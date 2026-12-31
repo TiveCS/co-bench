@@ -863,6 +863,8 @@ function SpaceScreen({
 const STEP: Record<StepKind, string> = {
   library: "Looking in your library",
   web: "Searching the web",
+  videos: "Looking for videos",
+  open: "Opening a page",
   read: "Reading",
   save: "Saving",
   remember: "Remembering",

@@ -9,7 +9,7 @@ It runs on your computer and uses your own Claude plan through Claude Code. It n
 
 1. Install [Bun](https://bun.com/docs/installation) 1.5 or newer. If you already have it, run `bun upgrade`.
 2. Install [Claude Code](https://code.claude.com/docs/en/setup), run `claude`, and sign in with your Claude plan.
-3. For YouTube transcripts, install [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation). On Windows: `winget install yt-dlp`.
+3. For YouTube transcripts, install [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation). On Windows: `winget install yt-dlp`. It also searches YouTube, with no key. When that stops working, update it: `winget upgrade yt-dlp`.
 4. In this folder:
 
 ```

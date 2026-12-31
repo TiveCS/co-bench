@@ -38,6 +38,8 @@ export type TurnStatus = "running" | "done" | "stopped" | "failed";
 export type StepKind =
   | "library"
   | "web"
+  | "videos"
+  | "open"
   | "read"
   | "save"
   | "remember"

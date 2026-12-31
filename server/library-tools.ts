@@ -7,6 +7,7 @@ import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import type { Reader } from "./reader.ts";
 import type { Image, Store } from "./store.ts";
 import { readUpload } from "./uploads.ts";
+import { findVideos } from "./youtube.ts";
 
 const PAGE = 20_000;
 
@@ -102,7 +103,13 @@ export class LibraryTools {
     this.shown.set(source.id, source);
     return source.hasCopy
       ? `Saved with id ${source.id}. It starts: ${page.text!.slice(0, 600)}`
-      : `Saved the link only, with id ${source.id}. No transcript was available, so say you have not checked what is inside.`;
+      : `Saved the link only, with id ${source.id}. Its words could not be read: ${page.missing} You only know its title and description, so do not say what is inside.`;
+  }
+
+  async findVideos(query: string): Promise<string> {
+    this.#onStep({ kind: "videos", detail: query });
+    const videos = await findVideos(query);
+    return videos.length ? JSON.stringify(videos) : "No videos found. Try other words.";
   }
 
   /** Leaves good finds for the user to pick from, without reading or saving them. */

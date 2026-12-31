@@ -67,7 +67,13 @@ const RED = { "--warning": "var(--danger)" } as React.CSSProperties;
 export function AnswerFacts({ turn }: { turn: Turn }) {
   if (!turn.usage) return null;
   const { tokens } = turn.usage;
+  // Counted here and not by the model, so the numbers are always right.
+  const opened = turn.steps.filter((s) => s.kind === "open").length;
+  const saves = new Set(turn.steps.filter((s) => s.kind === "save").map((s) => s.detail));
+  const kept = turn.sources.filter((s) => s.url && saves.has(s.title)).length;
   const facts = [
+    !!opened && `Opened ${opened} ${opened === 1 ? "page" : "pages"}`,
+    !!kept && `Saved ${kept} new`,
     modelAndEffort(turn.usage),
     tokens && `${count.format(tokens.read + tokens.written)} tokens`,
     duration(turn),

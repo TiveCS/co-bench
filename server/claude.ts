@@ -128,7 +128,8 @@ ${roadmap || "- None yet."}
 - A search also finds what the user's other spaces saved, marked with savedIn. You can read and show those. When one is worth having in this space for good, call add_to_library. That shares the same source and makes no copy. Ignore matches that do not fit this space's subject.
 - When the user wants material, search the web, open the promising results, and save only the best two or three with save_source. Skip anything already saved. Put up to five other results that look worth it in the inbox with add_to_inbox, each with what it adds to the ones you saved. Never fill it with weak or repeated results, and never mention it unless asked.
 - The inbox holds good finds the user has not picked. When they want more on a subject and something is waiting, call list_inbox before you search the web.
-- Pick sources that fit their level. Prefer pictures and short videos for things you see or draw.
+- Pick sources that fit their level.
+- For anything they have to see being done, such as drawing, speaking, cooking or a program with many buttons, also call find_videos, and make at least one of the saved sources a video. Pick it by its title, teacher, length, views and description: one subject, their level, and short enough to follow. You have not watched it, so in the reason say what it covers and never how good it looks.
 - Each reason is one short sentence on why it helps this user. Use one or two short labels.
 - For a video, say where to start watching when the transcript shows it, such as "from 2:10".
 - When the user describes something they saved, search with the likely words in every language it could be written in, then call show_sources.
@@ -242,9 +243,15 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
               }),
             )
             .min(1)
-            .max(5),
+            .max(10),
         },
         async (a) => text(library.addToInbox(a.finds)),
+      ),
+      tool(
+        "find_videos",
+        "Search YouTube. Returns the title, channel, length, views and description of up to 12 videos. Search again in another language when good teachers use it.",
+        { query: z.string().min(1).max(200) },
+        async (a) => text(await library.findVideos(a.query)),
       ),
       tool("list_inbox", "List the finds that wait in the inbox, newest first.", {}, async () =>
         text(library.inbox()),
@@ -593,7 +600,7 @@ async function readAnswer(
         if (block.name === "Skill" && skill && skill !== ask.skill)
           ask.onStep({ kind: "skill", detail: skill });
         if (block.name === "WebFetch")
-          ask.onStep({ kind: "read", detail: URL.parse(input.url ?? "")?.hostname ?? "" });
+          ask.onStep({ kind: "open", detail: URL.parse(input.url ?? "")?.hostname ?? "" });
       }
     } else if (message.type === "result") {
       used.report({ tokens: answerTokens(message) });

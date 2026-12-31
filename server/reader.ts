@@ -1,16 +1,20 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
 import type { Source } from "../shared/types.ts";
 import { type Image, youtubeId } from "./store.ts";
+import { readTranscript } from "./youtube.ts";
 
 /** Everything a source needs except what the agent writes about it. */
-export type ReadPage = { kind: Source["kind"]; text: string | null; image: Image | null };
+export type ReadPage = {
+  kind: Source["kind"];
+  text: string | null;
+  image: Image | null;
+  /** Why there is no text. */
+  missing?: string;
+};
 export type Reader = (url: string) => Promise<ReadPage>;
 
 const MAX_BYTES = 8_000_000;
@@ -131,65 +135,6 @@ async function downloadImage(address: string | null): Promise<Image | null> {
   }
 }
 
-/** Subtitles as plain text with a time mark about every half minute, so the agent can say where to start watching. */
-export function transcript(vtt: string): string {
-  const lines: string[] = [];
-  let previous = "";
-  let lastMark = -30;
-  let time = 0;
-  for (const raw of vtt.split(/\r?\n/)) {
-    const cue = raw.match(/^(?:(\d+):)?(\d\d):(\d\d)\.\d+ -->/);
-    if (cue) {
-      time = Number(cue[1] ?? 0) * 3600 + Number(cue[2]) * 60 + Number(cue[3]);
-      continue;
-    }
-    const line = raw
-      .replace(/<[^>]+>/g, "")
-      .replace(/&nbsp;/g, " ")
-      .replace(/&amp;/g, "&")
-      .trim();
-    // Automatic subtitles repeat the previous line while the next one appears.
-    if (!line || line === previous || /^(WEBVTT|Kind:|Language:|NOTE)/.test(line)) continue;
-    if (time - lastMark >= 30) {
-      lines.push(`\n\n[${Math.floor(time / 60)}:${String(time % 60).padStart(2, "0")}]`);
-      lastMark = time;
-    }
-    lines.push(line);
-    previous = line;
-  }
-  return lines.join(" ").trim();
-}
-
-async function readTranscript(id: string): Promise<string | null> {
-  if (!Bun.which("yt-dlp")) return null;
-  const dir = await mkdtemp(join(tmpdir(), "co-bench-"));
-  try {
-    const args = [
-      "--ignore-config",
-      "--no-playlist",
-      "--skip-download",
-      "--write-subs",
-      "--write-auto-subs",
-      "--sub-langs",
-      "en,ja,en-orig,ja-orig",
-      "--sub-format",
-      "vtt",
-      "-o",
-      join(dir, "video"),
-      "--",
-      `https://www.youtube.com/watch?v=${id}`,
-    ];
-    await Bun.spawn(["yt-dlp", ...args], { stdout: "ignore", stderr: "ignore", timeout: 60_000 })
-      .exited;
-    const files = (await readdir(dir)).filter((f) => f.endsWith(".vtt"));
-    // "-orig" is the language that is actually spoken in the video.
-    const best = files.find((f) => f.includes("-orig")) ?? files[0];
-    return best ? transcript(await Bun.file(join(dir, best)).text()) || null : null;
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
 export const readWeb: Reader = async (address) => {
   const video = youtubeId(new URL(address));
   if (video) {
@@ -197,11 +142,11 @@ export const readWeb: Reader = async (address) => {
     await download(
       `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${video}`)}`,
     );
-    const [text, image] = await Promise.all([
+    const [said, image] = await Promise.all([
       readTranscript(video),
       downloadImage(`https://i.ytimg.com/vi/${video}/hqdefault.jpg`),
     ]);
-    return { kind: "video", text, image };
+    return { kind: "video", ...said, image };
   }
   const { url, type, bytes } = await download(address);
   if (!/html/.test(type))

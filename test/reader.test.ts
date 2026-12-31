@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { assertPublic, decode, extract, transcript } from "../server/reader.ts";
+import { assertPublic, decode, extract } from "../server/reader.ts";
+import { transcript, videosFrom } from "../server/youtube.ts";
 
 test("keeps the article and drops the menu", () => {
   const paragraph =
@@ -38,4 +39,37 @@ test.each([
 
 test("allows a public address", async () => {
   await assertPublic(new URL("https://93.184.216.34/"));
+});
+
+test("a YouTube search keeps videos, and leaves out channels", () => {
+  const entries = [
+    {
+      id: "vUSWfeY7xAs",
+      title: "Hands",
+      channel: "A teacher",
+      duration: 600,
+      view_count: 9,
+      description: "Short",
+    },
+    { id: "UCnzCSbvTWDvty7Hr9Ind4ow", title: "A channel" },
+    { id: "cZl_fey61xw", title: "Long", duration: 3725 },
+  ];
+  expect(videosFrom(JSON.stringify({ entries }))).toEqual([
+    {
+      url: "https://www.youtube.com/watch?v=vUSWfeY7xAs",
+      title: "Hands",
+      channel: "A teacher",
+      length: "10:00",
+      views: 9,
+      about: "Short",
+    },
+    {
+      url: "https://www.youtube.com/watch?v=cZl_fey61xw",
+      title: "Long",
+      channel: null,
+      length: "1:02:05",
+      views: null,
+      about: null,
+    },
+  ]);
 });
