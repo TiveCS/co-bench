@@ -1,3 +1,41 @@
 # Co-Bench
 
-A personal learning and research app that runs on your own Claude login.
+A personal learning and research app. Each space, such as Drawing or Japanese, has one agent that finds
+sources, saves the good ones with a readable copy, and finds them again when you describe them.
+
+It runs on your computer and uses your own Claude plan through Claude Code. It never uses an API key.
+
+## Run it
+
+1. Install [Bun](https://bun.com/docs/installation).
+2. Install [Claude Code](https://code.claude.com/docs/en/setup), run `claude`, and sign in with your Claude plan.
+3. For YouTube transcripts, install [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation). On Windows: `winget install yt-dlp`.
+4. In this folder:
+
+```
+bun install
+bun start
+```
+
+Open http://localhost:4747. Your library is in the `Co-Bench` folder in your home folder.
+
+To look around without Claude, run `bun stand-in`. It gives sample answers and keeps its own library.
+
+## How it stays on your plan
+
+- API keys and settings for other providers are removed before Claude starts.
+- The login is checked before each question is sent. Anything other than a Claude plan stops there.
+- At the plan's limit, the answer stops. It also stops if Claude reports paid extra usage. That report can come
+  after a request has started, so keep extra usage off in your Claude settings.
+
+## Work on it
+
+| Command | What it does |
+| --- | --- |
+| `bun dev` | Runs with live reload |
+| `bun check` | Checks types |
+| `bun run test` | Tests the server and library |
+| `bun run e2e` | Tests the screens in a browser. Needs `bunx playwright install chromium` once |
+
+`server/` holds the engine, `web/` the page and `shared/` the types both use. The screen uses
+[stealth.pm](https://www.stealth.pm) components, copied unmodified into `web/src/components/ui`.
