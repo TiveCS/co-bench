@@ -124,14 +124,16 @@ test.concurrent.each([
     });
     expect(font).toBeGreaterThan(0);
     await tab
-      .getByText(/Sonnet 5\.6, medium effort · 18\.6K new tokens, 31K reread · \d+ s/)
+      .getByText(/Sonnet 5\.6, medium effort · 18\.6K new tokens, 31K reused · \d+ s/)
       .waitFor();
     await shot("3-found");
 
     await tab.getByRole("button", { name: "Usage, 5 hours 42%, Week 83%" }).click();
     const usage = tab.getByRole("dialog");
     await usage.getByRole("meter", { name: "5 hours" }).first().waitFor();
-    await usage.getByText("1 answer, 18.6K new tokens, 31K reread").waitFor();
+    await usage.getByText("1 answer, 18.6K new tokens, 31K reused").waitFor();
+    const reused = usage.getByRole("progressbar", { name: "Reused" });
+    expect(await reused.getAttribute("aria-valuenow")).toBe("64");
     await usage.getByText("sample@example.com").waitFor();
     await shot("3-usage");
     await tab.keyboard.press("Escape");
@@ -330,7 +332,7 @@ test.concurrent.each([
     await tab.getByRole("option", { name: /Haiku/ }).click();
     await tab.getByRole("combobox", { name: "Effort" }).waitFor({ state: "detached" });
     await tab.getByRole("combobox", { name: "Model" }).click();
-    await tab.getByRole("option", { name: /Opus/ }).click();
+    await tab.getByRole("option", { name: /^Opus/ }).click();
     await tab.getByRole("combobox", { name: "Effort" }).click();
     await tab.getByRole("option", { name: "High effort", exact: true }).click();
 
@@ -2071,7 +2073,7 @@ test.concurrent.each([
     await tab.getByRole("button", { name: "Workers", exact: true }).click();
     const panel = tab.getByRole("dialog", { name: "Workers" });
     await panel.getByRole("combobox", { name: "Worker model" }).click();
-    await tab.getByRole("option", { name: /Opus/ }).click();
+    await tab.getByRole("option", { name: /^Opus/ }).click();
     await panel.getByRole("combobox", { name: "Worker effort" }).waitFor();
     await shot("workers-5-panel");
     await panel.getByRole("combobox", { name: "Workers at once" }).click();
@@ -2100,7 +2102,7 @@ test.concurrent.each([320, 360])(
     await tab.getByRole("button", { name: "Use this roadmap" }).click();
     await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
     await tab.getByRole("combobox", { name: "Model" }).click();
-    await tab.getByRole("option", { name: /Opus/ }).click();
+    await tab.getByRole("option", { name: /^Opus/ }).click();
     await tab.getByRole("combobox", { name: "Effort" }).click();
     await tab.getByRole("option", { name: "Extra high effort" }).click();
     await ask(tab, `Look at https://example.com/${"a-very-long-address-".repeat(8)}`);
@@ -2322,7 +2324,7 @@ test.concurrent.each([
     const { tab, errors, shot } = await open(server.url, width, height);
     await create(tab, "Drawing");
     const model = tab.getByRole("combobox", { name: "Model" });
-    await model.getByText("Default").first().waitFor();
+    await model.getByText("Sonnet").first().waitFor();
 
     // Each provider has a tab, and the search looks through both.
     await model.click();
@@ -2368,8 +2370,8 @@ test.concurrent.each([
 
     await model.click();
     await picker.getByRole("radio", { name: "Claude" }).click();
-    await picker.getByRole("option", { name: /Default/ }).click();
-    await model.getByText("Default").first().waitFor();
+    await picker.getByRole("option", { name: /Sonnet/ }).click();
+    await model.getByText("Sonnet").first().waitFor();
     await tab.getByRole("button", { name: /^Usage, 5 hours/ }).waitFor();
     await ask(tab, "The plan is used up for a moment");
     await tab.getByRole("button", { name: "Continue with Gemini" }).waitFor();
@@ -2380,7 +2382,7 @@ test.concurrent.each([
     await model.getByText("Gemini").first().waitFor();
     await shot("gemini-5-goes-on");
     // Claude is back by itself once its limit has reset.
-    await model.getByText("Default").first().waitFor({ timeout: 15_000 });
+    await model.getByText("Sonnet").first().waitFor({ timeout: 15_000 });
 
     expect(errors).toEqual([]);
     await tab.close();
@@ -2437,12 +2439,61 @@ test.concurrent.each([
     await model.click();
     const picker = tab.getByRole("dialog", { name: "Pick a model" });
     await picker.getByRole("radio", { name: "Claude" }).click();
-    await picker.getByRole("option", { name: /Default/ }).click();
+    await picker.getByRole("option", { name: /Sonnet/ }).click();
     await ask(tab, "The plan is used up");
     await tab.getByText(/Gemini is used up too, until/).waitFor();
     expect(await tab.getByRole("button", { name: /^Continue with/ }).count()).toBe(0);
     await shot("google-3-both-full");
     expect(errors.filter((e) => !e.includes("409"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "each space keeps its own model, and a new one starts on Sonnet with medium effort",
+  async () => {
+    const server = start("space-models");
+    const { tab, errors } = await open(server.url, 390, 844);
+    const model = tab.getByRole("combobox", { name: "Model" });
+    const effort = tab.getByRole("combobox", { name: "Effort" });
+    const shows = async (name: string, level: string) => {
+      await model.getByText(name).first().waitFor();
+      await effort.getByText(level).first().waitFor();
+    };
+    const go = async (name: string) => {
+      await tab.getByRole("combobox", { name: "Space" }).click();
+      await tab.getByRole("option", { name }).click();
+    };
+    const add = async (name: string) => {
+      await tab.getByRole("combobox", { name: "Space" }).click();
+      await tab.getByLabel("Find a space").fill(name);
+      await tab.keyboard.press("Enter");
+      await create(tab, name);
+      await tab.getByRole("combobox", { name: "Space" }).getByText(name).first().waitFor();
+    };
+    await create(tab, "Drawing");
+    await shows("Sonnet", "Medium effort");
+
+    // The one pick for all spaces, from before each had its own, stays with the spaces of then.
+    await tab.evaluate(() =>
+      localStorage.setItem("co-bench:model", JSON.stringify({ model: "opus", effort: "low" })),
+    );
+    await tab.reload();
+    await shows("Opus", "Low effort");
+    await add("Japanese");
+    await shows("Sonnet", "Medium effort");
+
+    await effort.click();
+    await tab.getByRole("option", { name: "High effort", exact: true }).click();
+    await go("Drawing");
+    await shows("Opus", "Low effort");
+    await tab.reload();
+    await shows("Opus", "Low effort");
+    await go("Japanese");
+    await shows("Sonnet", "High effort");
+    expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
   },
@@ -2476,7 +2527,7 @@ test.concurrent(
     await shot("gemini-9-used-up");
     await tab.getByRole("button", { name: "Continue with Claude" }).click();
     await tab.getByText(/Claude answers until/).waitFor();
-    await model.getByText("Default").first().waitFor();
+    await model.getByText("Sonnet").first().waitFor();
     await tab.getByRole("button", { name: /^Usage, 5 hours/ }).waitFor();
     expect(errors).toEqual([]);
     await tab.close();

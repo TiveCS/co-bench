@@ -206,7 +206,7 @@ export class Turns {
         attachments,
         ...asked,
         skills: this.#skills,
-        sessionId: this.#store.sessionId(space.id),
+        ...this.#store.session(space.id),
         tools,
         profile: new ProfileTools(this.#store, space.id, onStep),
         signal: abort.signal,
@@ -215,7 +215,8 @@ export class Turns {
         onUsage: (usage) => {
           turn.usage = usage;
         },
-        onSession: (id) => this.#store.setSessionId(space.id, id),
+        onSession: (id) => this.#store.setSession(space.id, id),
+        onTold: (told) => this.#store.setTold(space.id, told),
       });
       status = abort.signal.aborted ? "stopped" : "done";
     } catch (error) {

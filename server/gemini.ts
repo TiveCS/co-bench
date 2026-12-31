@@ -4,7 +4,7 @@ import { z } from "zod";
 import { EFFORTS, type Effort, type GeminiStatus, type ModelOption } from "../shared/types.ts";
 import { type Agent, AgentError, type Ask, type GeminiAccount, LimitError } from "./agent.ts";
 import { fullUntil, GeminiSignIn, readLimits, signOutOfGemini } from "./gemini-account.ts";
-import { earlier, libraryServer, promptFor } from "./claude.ts";
+import { earlier, libraryServer, news, promptFor } from "./claude.ts";
 import {
   AGENT,
   clearRuns,
@@ -194,6 +194,8 @@ const skillList = (skills: Skills) =>
     .join("\n");
 
 const instructions = (ask: Ask) => `${promptFor(ask)}
+
+${news(ask) ?? ""}
 
 ## Your tools
 - To search the web, call search_web. To read a page it finds, call open_page. A search result alone is not enough to judge a page.

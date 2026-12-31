@@ -99,7 +99,12 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
     [],
   );
   useEffect(() => void checkGemini(), [checkGemini]);
-  const { choice, pick, standIn, onOther } = useChoice(models, gemini);
+  const openId = (spaces?.find((s) => s.id === current) ?? spaces?.[0])?.id;
+  const { adopt, choice, choiceFor, pick, standIn, onOther } = useChoice(
+    login && models,
+    gemini,
+    openId,
+  );
   const [geminiLimits, setGeminiLimits] = useState<PlanLimit[] | null>(null);
   const checkGeminiLimits = useCallback(
     () => void api.geminiLimits().then(setGeminiLimits, () => setGeminiLimits(null)),
@@ -139,7 +144,13 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
   }, [checkLogin, checkStorage]);
   useEffect(() => {
     checkUsage();
-    api.spaces().then(setSpaces, (e) => setError(message(e)));
+    api.spaces().then(
+      (found) => {
+        adopt(found.map((s) => s.id));
+        return setSpaces(found);
+      },
+      (e) => setError(message(e)),
+    );
     api.skills().then(setSkills, (e) => setError(message(e)));
     // Another tab may have added or deleted a space.
     const refresh = () => {
@@ -148,7 +159,7 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
     };
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [checkUsage, checkStorage]);
+  }, [checkUsage, checkStorage, adopt]);
 
   const select = (id: string) => {
     localStorage.setItem(LAST_SPACE, id);
@@ -169,7 +180,9 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       // Asked before the space opens, so it never looks empty first.
       // The login may still be loading. The server checks it before anything is sent.
       if (isNew && login?.ok !== false && canInterview(await api.skills()))
-        await api.ask(space.id, "", [], choice, INTERVIEW).catch((e) => setError(message(e)));
+        await api
+          .ask(space.id, "", [], choiceFor(space.id), INTERVIEW)
+          .catch((e) => setError(message(e)));
       else if (!isNew)
         toast.add({
           title: `You already have ${space.name}`,
@@ -206,7 +219,7 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
     });
   };
 
-  const space = spaces?.find((s) => s.id === current) ?? spaces?.[0];
+  const space = spaces?.find((s) => s.id === openId);
   const notices = (
     <Notices
       login={login}

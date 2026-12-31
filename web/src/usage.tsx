@@ -17,6 +17,7 @@ import { Callout } from "@/components/ui/callout";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ProgressRing } from "@/components/ui/progress-ring";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import { UsageMeter } from "@/components/ui/usage-meter";
 import { api } from "./api.ts";
 import { cn } from "@/lib/cn";
@@ -99,11 +100,17 @@ export function LimitsNow({ limits, provider }: { limits: PlanLimit[]; provider:
 /** The meter has one warning color, so close to the limit that color becomes red. */
 const RED = { "--warning": "var(--danger)" } as React.CSSProperties;
 
+/** How much of what was read had been read before, in percent. */
+export function reusedPercent(totals: ModelTotal[]) {
+  const sum = (part: "read" | "cached") => totals.reduce((n, t) => n + t.tokens[part], 0);
+  return sum("read") ? Math.round((sum("cached") / sum("read")) * 100) : 0;
+}
+
 /** Every step reads the conversation again, so one total would make a short answer look huge. */
 export const tokenText = ({ read, cached, written }: Tokens) =>
   [
     `${count.format(read - cached + written)} new tokens`,
-    ...(cached ? [`${count.format(cached)} reread`] : []),
+    ...(cached ? [`${count.format(cached)} reused`] : []),
   ].join(", ");
 
 export function AnswerFacts({ turn }: { turn: Turn }) {
@@ -235,10 +242,14 @@ export function UsagePanel({
                 </KeyValueList>
               )}
               {Array.isArray(totals) && !!totals.length && (
-                <p className="text-[14px] leading-5 text-fg-2">
-                  Reread is the conversation so far. Claude reads it again at each step of an
-                  answer, so it grows the longer you talk in one space.
-                </p>
+                <>
+                  <ProgressBar label="Reused" value={reusedPercent(totals)} />
+                  <p className="text-[14px] leading-5 text-fg-2">
+                    The conversation is read again at each step of an answer. Reused is what was
+                    still ready from before, so it costs much less to read. It drops when you switch
+                    models or come back after an hour.
+                  </p>
+                </>
               )}
             </Section>
             {storage && (
