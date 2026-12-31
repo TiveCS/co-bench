@@ -62,7 +62,13 @@ beforeEach(() => {
         );
       const answer = {
         candidates: [{ content: { role: "model", parts: [next] }, finishReason: "STOP", index: 0 }],
-        usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 20, totalTokenCount: 1020 },
+        // Google counts what it reused as part of the prompt.
+        usageMetadata: {
+          promptTokenCount: 1000,
+          cachedContentTokenCount: 900,
+          candidatesTokenCount: 20,
+          totalTokenCount: 1020,
+        },
       };
       return new Response(`data: ${JSON.stringify(answer)}\n\n`, {
         headers: { "content-type": "text/event-stream" },
@@ -179,7 +185,7 @@ withAntigravity(
     expect(usage.at(-1)).toMatchObject({
       model: "gemini-4-neon",
       effort: "low",
-      tokens: { read: 3000 },
+      tokens: { read: 3000, cached: 2700, written: 60 },
     });
     expect(runs()).toEqual([]);
   },

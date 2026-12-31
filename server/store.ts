@@ -420,6 +420,13 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 24) {
+      // Gemini's reused tokens were missing from what it read, so its new tokens could be below zero.
+      const fix = (table: string) => `
+        UPDATE ${table} SET usage = json_set(usage, '$.tokens.read', usage ->> '$.tokens.read' + (usage ->> '$.tokens.cached'))
+        WHERE usage ->> '$.model' LIKE 'gemini%' AND usage ->> '$.tokens.read' IS NOT NULL;`;
+      this.#db.exec(`BEGIN; ${fix("turns")} ${fix("workers")} PRAGMA user_version = 24; COMMIT;`);
+    }
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
