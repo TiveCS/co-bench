@@ -40,7 +40,7 @@ beforeEach(() => {
 const settle = () => Bun.sleep(15);
 const choice = { model: "opus", effort: "high" as const };
 const say = (question: string, where = space) =>
-  turns.ask(where, { question, attachments: [], skill: null, choice });
+  turns.ask(where, { question, attachments: [], about: [], skill: null, choice });
 const mains = () => asked.filter((a) => a.role === "main");
 const jobs = () => asked.filter((a) => a.role === "worker");
 const states = (where = space) =>

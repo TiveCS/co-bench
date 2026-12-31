@@ -207,7 +207,7 @@ const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
 /** The question comes last. Antigravity would run one like "/usage" as its own command. */
 export function geminiContent(
-  ask: Pick<Ask, "history" | "attachments" | "question" | "skill" | "skills">,
+  ask: Pick<Ask, "history" | "attachments" | "about" | "question" | "skill" | "skills">,
 ) {
   const text = (value: string) => ({ type: "text", text: value });
   const files = ask.attachments.map((file) => {
@@ -229,6 +229,10 @@ export function geminiContent(
     ...(before ? [text(before)] : []),
     ...files,
     ...(names ? [text(names)] : []),
+    ...ask.about.flatMap(({ text: words, image }) => [
+      text(`The user asks about this: ${words}`),
+      ...(image ? [{ type: "image", mimeType: image.type, data: base64(image.bytes) }] : []),
+    ]),
     ...(skill ? [text(`Follow the skill "${skill.name}" for this:\n\n${skill.instructions}`)] : []),
     ...(ask.question
       ? [text(ask.question.startsWith("/") ? `The user wrote: ${ask.question}` : ask.question)]

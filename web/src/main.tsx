@@ -1,4 +1,5 @@
 import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
+import { AtIcon } from "@phosphor-icons/react/dist/csr/At";
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
@@ -21,6 +22,7 @@ import {
   isGemini,
   type Find,
   KEEP_DELETED_DAYS,
+  MAX_SUBJECTS,
   type LoginStatus,
   type ModelOption,
   type SkillList,
@@ -29,6 +31,7 @@ import {
   type SpaceView,
   type Step,
   type StorageStatus,
+  type Subject,
   type Turn,
   type Waiting,
   type Worker,
@@ -55,6 +58,15 @@ import { useDraft } from "./draft.ts";
 import { Questions, useQuestions } from "./questions.tsx";
 import { Queue } from "./queue.tsx";
 import { ProfilePanel } from "./profile.tsx";
+import {
+  AskAbout,
+  AskSelection,
+  SentSubjects,
+  SourcePalette,
+  sourceSubject,
+  subjectsOf,
+  tagOf,
+} from "./subjects.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
 import type { CardOf } from "../../shared/cards.ts";
 import { tasksOf } from "../../shared/roadmap.ts";
@@ -77,6 +89,14 @@ const LAST_SPACE = "co-bench:space";
 const INTERVIEW = "interview";
 const canInterview = ({ skills }: SkillList) =>
   skills.some((s) => s.enabled && s.name === INTERVIEW);
+
+/** Panels give the focus back to what opened them, so this waits until they are all gone. */
+function focusWhenClosed(box: React.RefObject<HTMLTextAreaElement | null>, tries = 40) {
+  setTimeout(() => {
+    if (tries && document.querySelector('[role="dialog"]')) focusWhenClosed(box, tries - 1);
+    else setTimeout(() => box.current?.focus(), 50);
+  }, 50);
+}
 
 function App({ onSignOut }: { onSignOut?: () => void }) {
   const [login, setLogin] = useState<LoginStatus | null>(null);
@@ -181,7 +201,7 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       // The login may still be loading. The server checks it before anything is sent.
       if (isNew && login?.ok !== false && canInterview(await api.skills()))
         await api
-          .ask(space.id, "", [], choiceFor(space.id), INTERVIEW)
+          .ask(space.id, "", [], [], choiceFor(space.id), INTERVIEW)
           .catch((e) => setError(message(e)));
       else if (!isNew)
         toast.add({
@@ -626,12 +646,13 @@ function SpaceScreen({
 
   const send = async (
     question: string,
-    files: File[],
+    attachments: PromptAttachment[],
     use: string | null = null,
     model: Choice = choice,
   ) => {
     setError(null);
-    const turn = await api.ask(space.id, question, files, model, use);
+    const files = attachments.flatMap((a) => a.file ?? []);
+    const turn = await api.ask(space.id, question, files, subjectsOf(attachments), model, use);
     if (turn) update(turn);
     else await load();
   };
@@ -641,12 +662,11 @@ function SpaceScreen({
     use: string | null = null,
     model: Choice = choice,
   ) => {
-    const files = attachments.flatMap((a) => a.file ?? []);
-    if (!question.trim() && !files.length && !use) return;
+    if (!question.trim() && !attachments.length && !use) return;
     setDraft("");
     setPicked(null);
     try {
-      await send(question, files, use, model);
+      await send(question, attachments, use, model);
     } catch (e) {
       setDraft(question);
       setPicked(use);
@@ -675,13 +695,16 @@ function SpaceScreen({
       const files = await api.files(turn);
       await ask(
         turn.question,
-        files.map((file) => ({
-          id: file.name,
-          name: file.name,
-          size: file.size,
-          type: file.type,
-          file,
-        })),
+        [
+          ...files.map((file) => ({
+            id: file.name,
+            name: file.name,
+            size: file.size,
+            type: file.type,
+            file,
+          })),
+          ...turn.about.map((about) => tagOf(space.id, about)),
+        ],
         turn.steps.find((s) => s.kind === "skill")?.detail ?? null,
         model,
       );
@@ -776,6 +799,28 @@ function SpaceScreen({
     setDraft(`Change my roadmap: ${draft}`);
     setTimeout(() => box.current?.focus(), 300);
   };
+  const askAbout = (subjects: Subject[]) => {
+    setReading(null);
+    setLibrary(null);
+    setPlanning(false);
+    // It is a new question, and not an answer to the agent's own.
+    questions?.onOpen(false);
+    const tags = subjects
+      .map((s) => tagOf(space.id, s))
+      .filter((t) => attached.every((a) => a.id !== t.id));
+    const room = MAX_SUBJECTS - subjectsOf(attached).length;
+    if (tags.length) setAttached([...attached, ...tags.slice(0, room)]);
+    if (tags.length > room)
+      toast.add({
+        tone: "error",
+        title: `You can ask about ${MAX_SUBJECTS} things at once`,
+        description: "Take one out of the prompt box first.",
+      });
+    focusWhenClosed(box);
+  };
+  const [pointing, setPointing] = useState(false);
+  /** Where the @ was typed that opened the list of sources. It comes back when nothing is picked. */
+  const typedAt = useRef<number | null>(null);
   const reviews = reviewsByTask(turns);
   const reviewTask = (title: string) => {
     setPlanning(false);
@@ -844,7 +889,7 @@ function SpaceScreen({
       await api.cancelWaiting(space.id, prompt.id, true);
       toast.add({
         title: "Prompt canceled",
-        description: prompt.question || prompt.attachments[0]?.name,
+        description: prompt.question || prompt.attachments[0]?.name || prompt.about[0]?.title,
         action: {
           label: "Undo",
           onClick: () => change(api.cancelWaiting(space.id, prompt.id, false)),
@@ -909,6 +954,13 @@ function SpaceScreen({
       <PromptInput
         value={draft}
         onValueChange={(text) => {
+          const caret = box.current?.selectionStart ?? text.length;
+          const typed = text.slice(0, caret);
+          if (text.length === draft.length + 1 && /(^|\s)@$/.test(typed) && view?.sources.length) {
+            typedAt.current = caret - 1;
+            setDraft(typed.slice(0, -1) + text.slice(caret));
+            return setPointing(true);
+          }
           if (text !== "/") return setDraft(text);
           setDraft("");
           setPalette(true);
@@ -948,7 +1000,7 @@ function SpaceScreen({
               ? "Type your own answer"
               : busy
                 ? "Type what comes next"
-                : "Ask, or type / for skills"
+                : "Ask, or type / for skills and @ for sources"
         }
         minRows={turns.length ? 2 : 3}
       />
@@ -969,6 +1021,17 @@ function SpaceScreen({
         >
           <span className="max-sm:sr-only">Skills</span>
         </Button>
+        {!!view?.sources.length && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 text-[13px] text-fg-2"
+            leadingIcon={<AtIcon size={16} />}
+            onClick={() => setPointing(true)}
+          >
+            <span className="max-sm:sr-only">Sources</span>
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"
@@ -985,6 +1048,30 @@ function SpaceScreen({
         onOpenChange={setPalette}
         onPick={pickSkill}
         onManage={() => setManaging(true)}
+      />
+      <SourcePalette
+        sources={view?.sources ?? []}
+        open={pointing}
+        onOpenChange={(open) => {
+          setPointing(open);
+          const at = typedAt.current;
+          if (open || at === null) return;
+          // A pick also closes the list, and it clears this first or right after.
+          setTimeout(() => {
+            if (typedAt.current === null) return;
+            typedAt.current = null;
+            setDraft(`${draft.slice(0, at)}@${draft.slice(at)}`);
+            box.current?.focus();
+          });
+        }}
+        onPick={(source) => {
+          typedAt.current = null;
+          askAbout([sourceSubject(source)]);
+        }}
+        onLibrary={() => {
+          typedAt.current = null;
+          setLibrary("library");
+        }}
       />
       {!turns.length && !!suggestions.length && (
         <Suggestions>
@@ -1004,285 +1091,299 @@ function SpaceScreen({
   );
 
   return (
-    <div className="flex h-dvh flex-col bg-page text-fg">
-      <header className="flex items-center justify-between gap-3 px-4 py-3">
-        <div className="flex min-w-0 max-w-72 flex-1 items-center gap-1">
-          <IconButton
-            label="All spaces"
-            tooltipSide="bottom"
-            className="max-sm:hidden"
-            onClick={onOverview}
-          >
-            <SquaresFourIcon size={18} />
-          </IconButton>
-          <WorkspaceSwitcher
-            compact
-            shortcut={false}
-            aria-label="Space"
-            // A phone needs the room for the name itself.
-            className="max-sm:[&>span:first-child]:hidden"
-            workspaces={spaces}
-            value={space.id}
-            onValueChange={onSelect}
-            onCreate={onCreate}
-          />
-        </div>
-        <div className="flex shrink-0 gap-1 sm:gap-2">
-          {view?.roadmap && (
+    <AskAbout value={askAbout}>
+      <div className="flex h-dvh flex-col bg-page text-fg">
+        <header className="flex items-center justify-between gap-3 px-4 py-3">
+          <div className="flex min-w-0 max-w-72 flex-1 items-center gap-1">
+            <IconButton
+              label="All spaces"
+              tooltipSide="bottom"
+              className="max-sm:hidden"
+              onClick={onOverview}
+            >
+              <SquaresFourIcon size={18} />
+            </IconButton>
+            <WorkspaceSwitcher
+              compact
+              shortcut={false}
+              aria-label="Space"
+              // A phone needs the room for the name itself.
+              className="max-sm:[&>span:first-child]:hidden"
+              workspaces={spaces}
+              value={space.id}
+              onValueChange={onSelect}
+              onCreate={onCreate}
+            />
+          </div>
+          <div className="flex shrink-0 gap-1 sm:gap-2">
+            {view?.roadmap && (
+              <Button
+                variant="ghost"
+                onClick={() => setPlanning(true)}
+                leadingIcon={<PathIcon size={16} />}
+              >
+                <span>
+                  <span className="max-sm:sr-only">Roadmap, </span>
+                  {view.roadmap.draft ? "draft" : `${doneShare(view.roadmap)}%`}
+                </span>
+              </Button>
+            )}
+            {(account || usesGemini) && (
+              <Button
+                variant="ghost"
+                aria-label={[
+                  usesGemini ? "Gemini usage" : "Usage",
+                  ...(limits ?? []).map((l) => `${l.label} ${l.usedPercent}%`),
+                ].join(", ")}
+                className="max-sm:px-1"
+                leadingIcon={limits?.length ? undefined : <GaugeIcon size={16} />}
+                onClick={() => {
+                  onUsageChange();
+                  if (gemini?.state === "ok") onCheckGeminiLimits();
+                  setUsage(true);
+                }}
+              >
+                {limits?.length ? (
+                  <LimitsNow limits={limits} provider={usesGemini ? "Gemini" : null} />
+                ) : (
+                  "Usage"
+                )}
+              </Button>
+            )}
             <Button
-              variant="ghost"
-              onClick={() => setPlanning(true)}
-              leadingIcon={<PathIcon size={16} />}
+              variant="secondary"
+              leadingIcon={<BooksIcon size={16} />}
+              onClick={() => setLibrary("library")}
             >
               <span>
-                <span className="max-sm:sr-only">Roadmap, </span>
-                {view.roadmap.draft ? "draft" : `${doneShare(view.roadmap)}%`}
+                <span className="max-sm:sr-only">Library, </span>
+                {view?.sources.length ?? 0}
               </span>
             </Button>
-          )}
-          {(account || usesGemini) && (
-            <Button
-              variant="ghost"
-              aria-label={[
-                usesGemini ? "Gemini usage" : "Usage",
-                ...(limits ?? []).map((l) => `${l.label} ${l.usedPercent}%`),
-              ].join(", ")}
-              className="max-sm:px-1"
-              leadingIcon={limits?.length ? undefined : <GaugeIcon size={16} />}
-              onClick={() => {
-                onUsageChange();
-                if (gemini?.state === "ok") onCheckGeminiLimits();
-                setUsage(true);
+            <SpaceMenu
+              space={space}
+              purpose={purpose}
+              onPurpose={(next) => {
+                const move = async () => {
+                  await api.setPurpose(space.id, next);
+                  toast.add({
+                    title: `This space is now for: ${PURPOSE_TEXT[next].name}`,
+                    description: "It counts from your next question.",
+                  });
+                };
+                change(move());
               }}
-            >
-              {limits?.length ? (
-                <LimitsNow limits={limits} provider={usesGemini ? "Gemini" : null} />
-              ) : (
-                "Usage"
-              )}
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            leadingIcon={<BooksIcon size={16} />}
-            onClick={() => setLibrary("library")}
+              onProfile={() => setProfile(true)}
+              onOverview={onOverview}
+              onDelete={onDelete}
+              describe={message}
+            />
+          </div>
+        </header>
+        {!view && <div className="mx-auto w-full max-w-[680px] p-4">{problem}</div>}
+        {view && !turns.length && (
+          <Home title={PURPOSE_TEXT[purpose].title} notices={notices}>
+            {prompt}
+          </Home>
+        )}
+        {!!turns.length && (
+          // The conversation and the prompt share one scroller, so its scrollbar runs to the bottom of the window.
+          // "relative" keeps hidden screen reader text in here. Without it, that text makes the whole page scroll.
+          <div
+            data-conversation
+            style={{ "--dock": `${dock}px` } as React.CSSProperties}
+            className="relative [container-type:size] min-h-0 flex-1 overflow-auto"
           >
-            <span>
-              <span className="max-sm:sr-only">Library, </span>
-              {view?.sources.length ?? 0}
-            </span>
-          </Button>
-          <SpaceMenu
-            space={space}
-            purpose={purpose}
-            onPurpose={(next) => {
-              const move = async () => {
-                await api.setPurpose(space.id, next);
-                toast.add({
-                  title: `This space is now for: ${PURPOSE_TEXT[next].name}`,
-                  description: "It counts from your next question.",
-                });
-              };
-              change(move());
-            }}
-            onProfile={() => setProfile(true)}
-            onOverview={onOverview}
-            onDelete={onDelete}
-            describe={message}
-          />
-        </div>
-      </header>
-      {!view && <div className="mx-auto w-full max-w-[680px] p-4">{problem}</div>}
-      {view && !turns.length && (
-        <Home title={PURPOSE_TEXT[purpose].title} notices={notices}>
-          {prompt}
-        </Home>
-      )}
-      {!!turns.length && (
-        // The conversation and the prompt share one scroller, so its scrollbar runs to the bottom of the window.
-        // "relative" keeps hidden screen reader text in here. Without it, that text makes the whole page scroll.
-        <div
-          data-conversation
-          style={{ "--dock": `${dock}px` } as React.CSSProperties}
-          className="relative [container-type:size] min-h-0 flex-1 overflow-auto"
-        >
-          {/* Moving with the Tab key never lands behind the prompt. On the scroller itself, this would move the page while you type. */}
-          <main className="px-4 [&_:focus-visible]:scroll-mb-(--dock)">
-            <div className="mx-auto flex max-w-[680px] flex-col gap-8 pt-4">
-              {turns.map((turn, i) => (
-                <section
-                  key={turn.id}
-                  ref={i === turns.length - 1 ? last : undefined}
-                  // The newest question fills the screen, so it stays at the top while its answer grows.
-                  className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
-                >
-                  <Attachments turn={turn} />
-                  {turn.steps[0]?.kind === "skill" && (
-                    <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
-                      <SkillIcon name={turn.steps[0].detail} />
-                      {skillTitle(turn.steps[0].detail)}
-                    </p>
-                  )}
-                  {turn.workers.map((w) => (
-                    <Button
-                      key={w.id}
-                      size="sm"
-                      className="max-w-full self-start"
-                      leadingIcon={<UsersThreeIcon size={16} />}
-                      onClick={() => setReport(w)}
-                    >
-                      <span className="truncate">{`Research done: ${w.title}`}</span>
-                    </Button>
-                  ))}
-                  {turn.question && (
-                    <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
-                      <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
-                        {turn.question}
+            {/* Moving with the Tab key never lands behind the prompt. On the scroller itself, this would move the page while you type. */}
+            <main className="px-4 [&_:focus-visible]:scroll-mb-(--dock)">
+              <AskSelection className="mx-auto flex max-w-[680px] flex-col gap-8 pt-4">
+                {turns.map((turn, i) => (
+                  <section
+                    key={turn.id}
+                    ref={i === turns.length - 1 ? last : undefined}
+                    // The newest question fills the screen, so it stays at the top while its answer grows.
+                    className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
+                  >
+                    <Attachments turn={turn} />
+                    <SentSubjects
+                      spaceId={space.id}
+                      about={turn.about}
+                      open={({ sourceId }) =>
+                        sourceId === null ? undefined : openSource(sourceId)
+                      }
+                    />
+                    {turn.steps[0]?.kind === "skill" && (
+                      <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
+                        <SkillIcon name={turn.steps[0].detail} />
+                        {skillTitle(turn.steps[0].detail)}
                       </p>
-                    </Arrive>
-                  )}
-                  <Reply
-                    turn={turn}
-                    fresh={!before?.has(turn.id)}
-                    onRead={setReading}
-                    onShelve={shelve}
-                    kept={kept}
-                    onKeep={(at) => change(api.keepCard(turn, at))}
-                    onProfile={() => setProfile(true)}
-                    onRoadmap={() => setPlanning(true)}
-                    roadmap={
-                      roadmap && (
-                        <RoadmapStages
-                          {...roadmap}
-                          onChangeIt={changeRoadmap}
-                          onReview={reviewTask}
+                    )}
+                    {turn.workers.map((w) => (
+                      <Button
+                        key={w.id}
+                        size="sm"
+                        className="max-w-full self-start"
+                        leadingIcon={<UsersThreeIcon size={16} />}
+                        onClick={() => setReport(w)}
+                      >
+                        <span className="truncate">{`Research done: ${w.title}`}</span>
+                      </Button>
+                    ))}
+                    {turn.question && (
+                      <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
+                        <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
+                          {turn.question}
+                        </p>
+                      </Arrive>
+                    )}
+                    <Reply
+                      turn={turn}
+                      fresh={!before?.has(turn.id)}
+                      onRead={setReading}
+                      onShelve={shelve}
+                      kept={kept}
+                      onKeep={(at) => change(api.keepCard(turn, at))}
+                      onProfile={() => setProfile(true)}
+                      onRoadmap={() => setPlanning(true)}
+                      roadmap={
+                        roadmap && (
+                          <RoadmapStages
+                            {...roadmap}
+                            onChangeIt={changeRoadmap}
+                            onReview={reviewTask}
+                          />
+                        )
+                      }
+                      onInbox={() => setLibrary("inbox")}
+                      tick={tickReviewed}
+                      onAsk={(question, about = []) =>
+                        void ask(
+                          question,
+                          about.map((s) => tagOf(space.id, s)),
+                        )
+                      }
+                      openSource={openSource}
+                      onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
+                      wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
+                    />
+                    {i === turns.length - 1 && questions && (
+                      <Arrive fresh={!before?.has(turn.id)}>
+                        <Questions
+                          {...questions}
+                          typed={!!draft.trim()}
+                          onType={() => setTimeout(() => box.current?.focus())}
+                          onNext={() => void answer(draft.trim(), attached, questions.picked)}
+                          onSkip={() => void answer("", attached, [])}
+                          onBack={() => setDraft(questions.onBack())}
                         />
-                      )
-                    }
-                    onInbox={() => setLibrary("inbox")}
-                    tick={tickReviewed}
-                    onAsk={(question) => void ask(question)}
-                    openSource={openSource}
-                    onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
-                    wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
-                  />
-                  {i === turns.length - 1 && questions && (
-                    <Arrive fresh={!before?.has(turn.id)}>
-                      <Questions
-                        {...questions}
-                        typed={!!draft.trim()}
-                        onType={() => setTimeout(() => box.current?.focus())}
-                        onNext={() => void answer(draft.trim(), attached, questions.picked)}
-                        onSkip={() => void answer("", attached, [])}
-                        onBack={() => setDraft(questions.onBack())}
-                      />
-                    </Arrive>
-                  )}
-                </section>
-              ))}
-            </div>
-          </main>
-          <footer
-            ref={measureDock}
-            className="sticky bottom-0 z-10 border-t border-line bg-page px-4 pb-4"
-          >
-            <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 pt-3">
-              {notices}
-              {prompt}
-            </div>
-          </footer>
-        </div>
-      )}
-      {view && (
-        <WorkersPanel
-          open={managingWorkers}
-          onOpenChange={setManagingWorkers}
-          workers={view.workers}
-          settings={view.workerSettings}
-          onSettings={(workerSettings) => {
-            setView({ ...view, workerSettings });
-            change(api.setWorkers(workerSettings));
+                      </Arrive>
+                    )}
+                  </section>
+                ))}
+              </AskSelection>
+            </main>
+            <footer
+              ref={measureDock}
+              className="sticky bottom-0 z-10 border-t border-line bg-page px-4 pb-4"
+            >
+              <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 pt-3">
+                {notices}
+                {prompt}
+              </div>
+            </footer>
+          </div>
+        )}
+        {view && (
+          <WorkersPanel
+            open={managingWorkers}
+            onOpenChange={setManagingWorkers}
+            workers={view.workers}
+            settings={view.workerSettings}
+            onSettings={(workerSettings) => {
+              setView({ ...view, workerSettings });
+              change(api.setWorkers(workerSettings));
+            }}
+            {...workerActions}
+          />
+        )}
+        <WorkerReport spaceId={space.id} worker={report} onClose={() => setReport(null)} />
+        {view && (
+          <Library
+            spaceId={space.id}
+            sources={view.sources}
+            deleted={view.deleted}
+            onMove={(source, folder) => change(api.move(space.id, source, folder))}
+            onLabel={(source, label, on) => change(api.label(space.id, source, label, on))}
+            onShelve={shelve}
+            inbox={view.inbox}
+            view={library}
+            onView={setLibrary}
+            adding={adding}
+            onLink={onLink}
+            onSaveFind={(find) => api.saveFind(space.id, find).then(load)}
+            onDismiss={dismiss}
+            onRead={setReading}
+            onAsk={(q) => void ask(q)}
+          />
+        )}
+        {view && (
+          <ProfilePanel
+            space={space}
+            facts={view.facts}
+            teaching={purpose === "learn" ? view.teaching : null}
+            open={profile}
+            onOpenChange={setProfile}
+            onChange={() => void load()}
+            onError={complain}
+            onSignOut={onSignOut}
+          />
+        )}
+        {roadmap && (
+          <RoadmapPanel
+            {...roadmap}
+            onChangeIt={changeRoadmap}
+            onReview={reviewTask}
+            open={planning}
+            onOpenChange={setPlanning}
+          />
+        )}
+        <UsagePanel
+          account={account}
+          gemini={gemini}
+          geminiLimits={geminiLimits}
+          geminiFirst={usesGemini}
+          onSetUpGemini={() => {
+            setUsage(false);
+            setSettingUpGemini(true);
           }}
-          {...workerActions}
+          onSignOutOfGemini={() => api.signOutOfGemini().then(onGemini, complain)}
+          open={usage}
+          onOpenChange={setUsage}
         />
-      )}
-      <WorkerReport spaceId={space.id} worker={report} onClose={() => setReport(null)} />
-      {view && (
-        <Library
-          spaceId={space.id}
-          sources={view.sources}
-          deleted={view.deleted}
-          onMove={(source, folder) => change(api.move(space.id, source, folder))}
-          onLabel={(source, label, on) => change(api.label(space.id, source, label, on))}
-          onShelve={shelve}
-          inbox={view.inbox}
-          view={library}
-          onView={setLibrary}
-          adding={adding}
-          onLink={onLink}
-          onSaveFind={(find) => api.saveFind(space.id, find).then(load)}
-          onDismiss={dismiss}
-          onRead={setReading}
-          onAsk={(q) => void ask(q)}
+        <GeminiSignIn
+          gemini={gemini}
+          open={settingUpGemini}
+          onOpenChange={setSettingUpGemini}
+          onCheck={onCheckGemini}
+          onSignedIn={(status) => {
+            onGemini(status);
+            if (status.state !== "ok") return;
+            setSettingUpGemini(false);
+            toast.add({
+              title: "Gemini is ready",
+              description: "Pick one of its models under the prompt box.",
+            });
+          }}
         />
-      )}
-      {view && (
-        <ProfilePanel
-          space={space}
-          facts={view.facts}
-          teaching={purpose === "learn" ? view.teaching : null}
-          open={profile}
-          onOpenChange={setProfile}
-          onChange={() => void load()}
-          onError={complain}
-          onSignOut={onSignOut}
+        <SkillsPanel
+          list={skills}
+          onChange={onSkillsChange}
+          open={managing}
+          onOpenChange={setManaging}
         />
-      )}
-      {roadmap && (
-        <RoadmapPanel
-          {...roadmap}
-          onChangeIt={changeRoadmap}
-          onReview={reviewTask}
-          open={planning}
-          onOpenChange={setPlanning}
-        />
-      )}
-      <UsagePanel
-        account={account}
-        gemini={gemini}
-        geminiLimits={geminiLimits}
-        geminiFirst={usesGemini}
-        onSetUpGemini={() => {
-          setUsage(false);
-          setSettingUpGemini(true);
-        }}
-        onSignOutOfGemini={() => api.signOutOfGemini().then(onGemini, complain)}
-        open={usage}
-        onOpenChange={setUsage}
-      />
-      <GeminiSignIn
-        gemini={gemini}
-        open={settingUpGemini}
-        onOpenChange={setSettingUpGemini}
-        onCheck={onCheckGemini}
-        onSignedIn={(status) => {
-          onGemini(status);
-          if (status.state !== "ok") return;
-          setSettingUpGemini(false);
-          toast.add({
-            title: "Gemini is ready",
-            description: "Pick one of its models under the prompt box.",
-          });
-        }}
-      />
-      <SkillsPanel
-        list={skills}
-        onChange={onSkillsChange}
-        open={managing}
-        onOpenChange={setManaging}
-      />
-      <SavedCopy source={reading} onClose={() => setReading(null)} />
-    </div>
+        <SavedCopy source={reading} onClose={() => setReading(null)} />
+      </div>
+    </AskAbout>
   );
 }
 
@@ -1355,7 +1456,7 @@ function Reply({
   tick: (card: CardOf<"review">) => React.ReactNode;
   onRetry?: () => void;
   wayOut?: WayOut;
-  onAsk: (question: string) => void;
+  onAsk: (question: string, about?: Subject[]) => void;
   openSource: OpenSource;
 }) {
   const cards = (

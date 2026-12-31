@@ -39,6 +39,7 @@ beforeEach(() => {
 const prompt = (question: string, more: Partial<NewPrompt> = {}): NewPrompt => ({
   question,
   attachments: [],
+  about: [],
   skill: null,
   choice: { model: null, effort: null },
   ...more,
@@ -160,14 +161,14 @@ test("an edit changes words and files, and a prompt never starts while it is edi
   const path = join(dir, "attachments", space.id, before[0]!.id);
   expect(existsSync(path)).toBe(true);
   expect(
-    turns.edit(space.id, id, "two, better", [before[1]!.id], [await file("new.txt", "new")]),
+    turns.edit(space.id, id, "two, better", [], [before[1]!.id], [await file("new.txt", "new")]),
   ).toBe(true);
   await settle();
   expect(running().question).toBe("two, better");
   expect(running().attachments.map((a) => a.name)).toEqual(["kept.txt", "new.txt"]);
   expect(existsSync(path)).toBe(false);
   // It started, so it can no longer change.
-  expect(turns.edit(space.id, id, "late", [], [])).toBe(false);
+  expect(turns.edit(space.id, id, "late", [], [], [])).toBe(false);
   expect(turns.cancel(space.id, id, true)).toBe(false);
 });
 

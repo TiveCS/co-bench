@@ -88,6 +88,22 @@ export type Attachment = {
   image: { width: number; height: number } | null;
 };
 
+/** Something the user points at to ask about it, so no screenshot is needed. */
+export type Subject = {
+  kind: "source" | "picture" | "step" | "text";
+  /** What its tag says. */
+  title: string;
+  /** Null for a step or a passage that comes from the conversation. */
+  sourceId: string | null;
+  /** The number of the picture or PDF page inside the source. 0 is its cover. */
+  picture: number | null;
+  /** The step or the passage itself. */
+  text: string;
+};
+export const MAX_SUBJECTS = 10;
+/** The longest passage that goes along. */
+export const MAX_PASSAGE = 4_000;
+
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
@@ -114,6 +130,7 @@ export type Turn = {
   spaceId: string;
   question: string;
   attachments: Attachment[];
+  about: Subject[];
   status: TurnStatus;
   steps: Step[];
   answer: string;
@@ -172,6 +189,7 @@ export type Waiting = {
   id: string;
   question: string;
   attachments: Attachment[];
+  about: Subject[];
   skill: string | null;
   choice: Choice;
 };

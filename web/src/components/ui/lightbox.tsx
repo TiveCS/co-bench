@@ -65,6 +65,8 @@ export type LightboxProps = {
   getThumbnail?: (index: number) => HTMLElement | null;
   /** Accessible label of the viewer. Defaults to "Photo 3 of 8". */
   getLabel?: (index: number, total: number) => string;
+  /** A control for the picture that shows, beside zoom and close. */
+  renderAction?: (index: number) => React.ReactNode;
   children: React.ReactNode;
 };
 
@@ -79,6 +81,7 @@ export function Lightbox({
   container,
   getThumbnail,
   getLabel = (i, n) => `Photo ${i + 1} of ${n}`,
+  renderAction,
   children,
 }: LightboxProps) {
   const [index, setIndex] = useControllableState({ value: indexProp, defaultValue: defaultIndex, onChange: onIndexChange });
@@ -152,6 +155,7 @@ export function Lightbox({
               onOpened={() => setPhase((p) => (p === "opening" ? "open" : p))}
               onClosed={() => setPhase((p) => (p === "closing" ? "closed" : p))}
               requestClose={requestClose}
+              renderAction={renderAction}
             />
           </Dialog.Portal>
         )}
@@ -221,11 +225,12 @@ type ViewerProps = {
   onOpened: () => void;
   onClosed: () => void;
   requestClose: (quick?: boolean) => void;
+  renderAction?: (index: number) => React.ReactNode;
 };
 
 const GAP = 24;
 
-function Viewer({ images, index, setIndex, phase, from, instant, contained, label, thumbFor, onOpened, onClosed, requestClose }: ViewerProps) {
+function Viewer({ images, index, setIndex, phase, from, instant, contained, label, thumbFor, onOpened, onClosed, requestClose, renderAction }: ViewerProps) {
   const reduce = !!useReducedMotion();
   const image = images[index];
   const count = images.length;
@@ -548,6 +553,7 @@ function Viewer({ images, index, setIndex, phase, from, instant, contained, labe
               </span>
             </Dialog.Title>
             <div className="flex items-center gap-1">
+              {renderAction?.(shown)}
               <ChromeButton label={zoomed ? "Zoom out" : "Zoom in"} onClick={() => toggle()}>
                 {zoomed ? <ZoomOut /> : <ZoomIn />}
               </ChromeButton>

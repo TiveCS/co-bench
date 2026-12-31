@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   EFFORTS,
   MAX_FACT,
+  MAX_SUBJECTS,
   MAX_WAITING,
   MAX_WORKERS,
   type GeminiStatus,
@@ -73,12 +74,39 @@ const ChoiceInput = z.object({
   model: ModelName.default(null),
   effort: z.enum(EFFORTS).nullable().default(null),
 });
+/** They come as JSON, because the rest of the form holds files. */
+const SubjectsInput = z
+  .string()
+  .default("[]")
+  .transform((json, ctx) => {
+    try {
+      return JSON.parse(json) as unknown;
+    } catch {
+      ctx.addIssue("Not JSON");
+      return z.NEVER;
+    }
+  })
+  .pipe(
+    z
+      .array(
+        z.object({
+          kind: z.enum(["source", "picture", "step", "text"]),
+          title: z.string().min(1).max(300),
+          sourceId: z.string().nullable(),
+          picture: z.number().int().min(0).nullable(),
+          text: z.string().max(12_000),
+        }),
+      )
+      .max(MAX_SUBJECTS),
+  );
 const AskInput = ChoiceInput.extend({
+  about: SubjectsInput,
   question: z.string().trim().max(20_000),
   skill: z.string().nullable().default(null),
 });
 const GEMINI_FRESH = 10 * 60_000;
 const EditInput = z.object({
+  about: SubjectsInput,
   id: z.string(),
   question: z.string().trim().max(20_000),
   keep: z.array(z.string()),
@@ -397,7 +425,10 @@ export function serve({
           const form = await req.formData().catch(() => null);
           const asked = AskInput.safeParse(form && Object.fromEntries(form));
           const files = form?.getAll("files").filter((f) => f instanceof File) ?? [];
-          if (!asked.success || (!asked.data.question && !files.length && !asked.data.skill))
+          if (
+            !asked.success ||
+            (!asked.data.question && !files.length && !asked.data.about.length && !asked.data.skill)
+          )
             return Response.json({ error: "Write a question first." }, { status: 400 });
           if (asked.data.skill && !skills.enabled().includes(asked.data.skill))
             return Response.json({ error: "That skill is turned off." }, { status: 400 });
@@ -408,8 +439,8 @@ export function serve({
               { error: `Up to ${MAX_WAITING} prompts can wait. Cancel one first.` },
               { status: 409 },
             );
-          const { question, skill, ...choice } = asked.data;
-          return Response.json(turns.ask(space, { question, attachments, choice, skill }));
+          const { question, about, skill, ...choice } = asked.data;
+          return Response.json(turns.ask(space, { question, attachments, about, choice, skill }));
         }),
       },
       "/api/spaces/:id/queue/edit": {
@@ -419,7 +450,7 @@ export function serve({
             form && { ...Object.fromEntries(form), keep: form.getAll("keep") },
           );
           if (!edit.success) return notFound();
-          const { id, question, keep } = edit.data;
+          const { id, question, about, keep } = edit.data;
           const waiting = store.queue(space.id).waiting.find((w) => w.id === id);
           const kept = (waiting?.attachments ?? []).filter((a) => keep.includes(a.id));
           const more = await readFiles(
@@ -427,9 +458,9 @@ export function serve({
             kept,
           );
           if (more instanceof Response) return more;
-          if (!question && !kept.length && !more.length && !waiting?.skill)
+          if (!question && !kept.length && !more.length && !about.length && !waiting?.skill)
             return Response.json({ error: "Write something, or cancel it." }, { status: 400 });
-          return turns.edit(space.id, id, question, keep, more)
+          return turns.edit(space.id, id, question, about, keep, more)
             ? new Response(null, { status: 204 })
             : tooLate();
         }),

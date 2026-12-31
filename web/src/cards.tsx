@@ -16,7 +16,7 @@ import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import { Handle, type Node, Position, ReactFlow } from "@xyflow/react";
 import { useState, useSyncExternalStore } from "react";
 import type { CardOf, KeptCard } from "../../shared/cards.ts";
-import type { Turn } from "../../shared/types.ts";
+import type { Subject, Turn } from "../../shared/types.ts";
 import { Badge } from "@/components/ui/badge";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
 import { Arrive } from "./arrive.tsx";
@@ -24,13 +24,14 @@ import { Button } from "@/components/ui/button";
 import { type SortableColumn, SortableTable } from "@/components/ui/sortable-table";
 import { Stepper, StepperStep } from "@/components/ui/stepper";
 import { LightboxTrigger } from "@/components/ui/lightbox";
+import { AskAboutButton } from "./subjects.tsx";
 import { api } from "./api.ts";
 import { PictureViewer } from "./pictures.tsx";
 import { depths } from "./depths.ts";
 import { Markdown } from "./markdown.tsx";
 import { ResultBadge, ReviewPoints } from "./review.tsx";
 
-type Ask = ((question: string) => void) | undefined;
+type Ask = ((question: string, about?: Subject[]) => void) | undefined;
 /** Gives the way to open a source, or nothing when it is not in this library anymore. */
 export type OpenSource = (id: string) => (() => void) | undefined;
 
@@ -212,9 +213,24 @@ function Steps({
   };
   const last = card.steps.length - 1;
   const [broken, setBroken] = useState<ReadonlySet<number>>(new Set());
+  const subjects = card.steps.map((step, i): Subject => ({
+    kind: "step",
+    title: `Step ${i + 1}: ${step.title}`,
+    sourceId: step.sourceId ?? null,
+    picture: step.sourceId ? (step.picture ?? 0) : null,
+    text: [
+      `From the steps "${card.title}".`,
+      step.text,
+      step.drawing && `Its drawing, as SVG:\n${step.drawing}`,
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  }));
   const pictures = card.steps.flatMap((step, i) => {
     const src = pictureOf(spaceId, step);
-    return src && !broken.has(i) ? { i, src, alt: step.title, caption: step.title } : [];
+    return src && !broken.has(i)
+      ? { i, src, alt: step.title, caption: step.title, about: subjects[i] }
+      : [];
   });
   /** Where each step's picture is among all of them. */
   const shown = new Map(pictures.map(({ i }, place) => [i, place]));
@@ -269,11 +285,14 @@ function Steps({
                         Open the source
                       </Button>
                     )}
+                    <AskAboutButton subjects={[subjects[i]!]} />
                     {onAsk && (
                       <Button
                         variant="ghost"
                         onClick={() =>
-                          onAsk(`I'm stuck on step ${i + 1} of "${card.title}": ${step.title}.`)
+                          onAsk(`I'm stuck on step ${i + 1} of "${card.title}": ${step.title}.`, [
+                            subjects[i]!,
+                          ])
                         }
                       >
                         I'm stuck here

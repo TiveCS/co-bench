@@ -1,4 +1,12 @@
-import type { Choice, Space, SpaceEvent, Step, Turn, TurnStatus } from "../shared/types.ts";
+import type {
+  Choice,
+  Space,
+  SpaceEvent,
+  Step,
+  Subject,
+  Turn,
+  TurnStatus,
+} from "../shared/types.ts";
 import { type Agent, AgentError, type Ask, LimitError } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
@@ -51,9 +59,16 @@ export class Turns {
   }
 
   /** Returns false when the prompt already started, so it can no longer change. */
-  edit(spaceId: string, id: string, question: string, keep: string[], more: Upload[]): boolean {
+  edit(
+    spaceId: string,
+    id: string,
+    question: string,
+    about: Subject[],
+    keep: string[],
+    more: Upload[],
+  ): boolean {
     if (!this.#store.isWaiting(spaceId, id)) return false;
-    this.#store.editWaiting(spaceId, id, question, keep, more);
+    this.#store.editWaiting(spaceId, id, question, about, keep, more);
     this.hold(spaceId, id, false);
     return true;
   }
@@ -204,6 +219,7 @@ export class Turns {
             )
           : turn.question,
         attachments,
+        about: await Promise.all(turn.about.map((subject) => tools.point(subject))),
         ...asked,
         skills: this.#skills,
         ...this.#store.session(space.id),

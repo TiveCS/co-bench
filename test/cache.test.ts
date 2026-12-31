@@ -132,6 +132,7 @@ const ask = (question: string, more: Partial<Ask> = {}) => {
     space: store.space(spaceId)!,
     question,
     attachments: [],
+    about: [],
     skill: null,
     skills: new Skills(join(dir, "skills"), standInFetcher),
     choice: { model: "sonnet", effort: "medium" },

@@ -1,3 +1,12 @@
+import { CheckSquareIcon } from "@phosphor-icons/react/dist/csr/CheckSquare";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  AskAbout,
+  AskAboutButton,
+  AskAboutFrom,
+  AskSelection,
+  sourceSubject,
+} from "./subjects.tsx";
 import { ArticleIcon } from "@phosphor-icons/react/dist/csr/Article";
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { FilePdfIcon } from "@phosphor-icons/react/dist/csr/FilePdf";
@@ -12,9 +21,16 @@ import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 import type { KeptCard } from "../../shared/cards.ts";
-import { type Find, KEEP_DELETED_DAYS, type SearchHit, type Source } from "../../shared/types.ts";
+import {
+  type Find,
+  KEEP_DELETED_DAYS,
+  MAX_SUBJECTS,
+  type SearchHit,
+  type Source,
+  type Subject,
+} from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Combobox } from "@/components/ui/combobox";
@@ -117,97 +133,121 @@ export function SourceCard({
     </MorphDialogImage>
   );
   return (
-    <MorphDialog open={open} onOpenChange={setOpen}>
-      <MorphDialogTrigger className="w-full">
-        {image}
-        <span className="relative block px-2 pt-2.5 pb-2">
-          <MorphDialogTitle className="line-clamp-2! text-[16px]! leading-5 font-medium whitespace-normal!">
-            {source.title}
-          </MorphDialogTitle>
-          <MorphDialogSubtitle className="mt-1 text-[14px] text-fg-2">
-            <Subtitle source={source} />
-          </MorphDialogSubtitle>
-        </span>
-      </MorphDialogTrigger>
-      <MorphDialogContent width={520}>
-        {!!pictures.length && (
-          <MorphDialogImage aspect="8 / 5">
-            <PictureCarousel
-              label={`Pictures of ${source.title}`}
-              pictures={pictures}
-              cover={source.hasImage && !source.pages ? "object-cover" : undefined}
-            />
-          </MorphDialogImage>
-        )}
-        <div className="flex flex-col gap-3 p-4">
-          <div>
-            <MorphDialogTitle className="text-[22px] leading-7 font-medium">
+    <AskAboutFrom onLeave={() => setOpen(false)}>
+      <MorphDialog open={open} onOpenChange={setOpen}>
+        <MorphDialogTrigger className="w-full">
+          {image}
+          <span className="relative block px-2 pt-2.5 pb-2">
+            <MorphDialogTitle className="line-clamp-2! text-[16px]! leading-5 font-medium whitespace-normal!">
               {source.title}
             </MorphDialogTitle>
-            <MorphDialogSubtitle className="text-[15px] text-fg-2">
+            <MorphDialogSubtitle className="mt-1 text-[14px] text-fg-2">
               <Subtitle source={source} />
             </MorphDialogSubtitle>
-          </div>
-          <MorphDialogFade className="flex flex-col items-start gap-4">
-            <p className="text-[17px] leading-6">{source.reason}</p>
-            {!source.hasCopy && NO_COPY[source.kind] && (
-              <Callout tone="note">{NO_COPY[source.kind]}</Callout>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {link && (
-                <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
-                  {KINDS[source.kind].open}
-                </Button>
-              )}
-              {source.hasCopy && (
-                <Button
-                  variant={link ? "secondary" : "primary"}
-                  onClick={() => {
-                    setOpen(false);
-                    onRead(source);
-                  }}
-                >
-                  {KINDS[source.kind].read}
-                </Button>
-              )}
-              {onShelve && (
-                <Button
-                  variant={source.here ? "ghost" : "secondary"}
-                  leadingIcon={source.here && !source.from && <TrashIcon size={16} />}
-                  onClick={() => {
-                    setOpen(false);
-                    onShelve(source, !source.here);
-                  }}
-                >
-                  {!source.here
-                    ? "Add to this library"
-                    : source.from
-                      ? "Take out of this library"
-                      : "Delete"}
-                </Button>
-              )}
+          </span>
+        </MorphDialogTrigger>
+        <MorphDialogContent width={520}>
+          {!!pictures.length && (
+            <MorphDialogImage aspect="8 / 5">
+              <PictureCarousel
+                label={`Pictures of ${source.title}`}
+                pictures={pictures}
+                cover={source.hasImage && !source.pages ? "object-cover" : undefined}
+              />
+            </MorphDialogImage>
+          )}
+          <div className="flex flex-col gap-3 p-4">
+            <div>
+              <MorphDialogTitle className="text-[22px] leading-7 font-medium">
+                {source.title}
+              </MorphDialogTitle>
+              <MorphDialogSubtitle className="text-[15px] text-fg-2">
+                <Subtitle source={source} />
+              </MorphDialogSubtitle>
             </div>
-            {source.here && mover}
-          </MorphDialogFade>
-        </div>
-      </MorphDialogContent>
-    </MorphDialog>
+            <MorphDialogFade className="flex flex-col items-start gap-4">
+              <p className="text-[17px] leading-6">{source.reason}</p>
+              {!source.hasCopy && NO_COPY[source.kind] && (
+                <Callout tone="note">{NO_COPY[source.kind]}</Callout>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {link && (
+                  <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
+                    {KINDS[source.kind].open}
+                  </Button>
+                )}
+                {source.hasCopy && (
+                  <Button
+                    variant={link ? "secondary" : "primary"}
+                    onClick={() => {
+                      setOpen(false);
+                      onRead(source);
+                    }}
+                  >
+                    {KINDS[source.kind].read}
+                  </Button>
+                )}
+                <AskAboutButton size="md" subjects={[sourceSubject(source)]} />
+                {onShelve && (
+                  <Button
+                    variant={source.here ? "ghost" : "secondary"}
+                    leadingIcon={source.here && !source.from && <TrashIcon size={16} />}
+                    onClick={() => {
+                      setOpen(false);
+                      onShelve(source, !source.here);
+                    }}
+                  >
+                    {!source.here
+                      ? "Add to this library"
+                      : source.from
+                        ? "Take out of this library"
+                        : "Delete"}
+                  </Button>
+                )}
+              </div>
+              {source.here && mover}
+            </MorphDialogFade>
+          </div>
+        </MorphDialogContent>
+      </MorphDialog>
+    </AskAboutFrom>
   );
 }
 
 /** Everything there is to see of a source: its cover and the pictures inside, or the pages of a PDF. */
 function picturesOf(source: Source): Shown[] {
+  const about = (picture: number, title: string): Subject => ({
+    kind: "picture",
+    title: title.slice(0, 200),
+    sourceId: source.id,
+    picture,
+    text: "",
+  });
   if (source.pages)
     return Array.from({ length: source.pages }, (_, i) => ({
       src: api.picture(source.spaceId, source.id, i + 1),
       alt: `Page ${i + 1} of ${source.title}`,
+      about: about(i + 1, `Page ${i + 1}, ${source.title}`),
     }));
   return [
-    ...(source.hasImage ? [{ src: api.image(source), alt: source.title }] : []),
+    ...(source.hasImage
+      ? [
+          {
+            src: api.image(source),
+            alt: source.title,
+            about:
+              source.kind === "image" ? sourceSubject(source) : about(0, `Cover, ${source.title}`),
+          },
+        ]
+      : []),
     ...source.pictures.map(({ caption, width, height }, i) => ({
       src: api.picture(source.spaceId, source.id, i + 1),
       alt: caption || `Picture ${i + 1}`,
       caption,
+      about: about(
+        i + 1,
+        `${caption.slice(0, 100) || `Picture ${i + 1}`}, ${source.title.slice(0, 150)}`,
+      ),
       width,
       height,
     })),
@@ -310,6 +350,9 @@ export function Library({
 
   const [opened, setOpened] = useState<string | null>(null);
   const [bin, setBin] = useState(false);
+  const ask = use(AskAbout);
+  /** What is ticked to ask about, or null when the user is not selecting. It stays while they search and open folders. */
+  const [ticked, setTicked] = useState<Source[] | null>(null);
   const names = [...new Set(sources.flatMap((s) => s.folder ?? []))];
   // The agent can empty the open folder at any time. Then the one around it opens, if that is still there.
   const folder = opened
@@ -344,36 +387,46 @@ export function Library({
     <Masonry items={found} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
       {({ source, excerpt }) => (
         <div className="flex flex-col gap-1">
-          <SourceCard
+          <Tickable
             source={source}
-            onRead={onRead}
-            onShelve={onShelve}
-            mover={
-              <>
-                <LabelEditor
-                  source={source}
-                  labels={allLabels}
-                  onLabel={(label, on) => onLabel(source, label, on)}
-                />
-                <Combobox
-                  label="Folder"
-                  noun="folders"
-                  placeholder="Pick or name a folder"
-                  className="w-full"
-                  options={places.map((name) => ({ value: name, label: name }))}
-                  value={source.folder}
-                  onValueChange={(to) => onMove(source, to)}
-                  onCreate={(written) => {
-                    const name = tidyFolder(written) ?? written;
-                    return { value: name, label: name };
-                  }}
-                />
-                <p className="-mt-2 text-[14px] text-fg-2">
-                  For a folder inside another, type “Lessons/Hands”.
-                </p>
-              </>
+            ticked={ticked}
+            onTick={(on) =>
+              setTicked((now) =>
+                on ? [...(now ?? []), source] : (now ?? []).filter((s) => s.id !== source.id),
+              )
             }
-          />
+          >
+            <SourceCard
+              source={source}
+              onRead={onRead}
+              onShelve={onShelve}
+              mover={
+                <>
+                  <LabelEditor
+                    source={source}
+                    labels={allLabels}
+                    onLabel={(label, on) => onLabel(source, label, on)}
+                  />
+                  <Combobox
+                    label="Folder"
+                    noun="folders"
+                    placeholder="Pick or name a folder"
+                    className="w-full"
+                    options={places.map((name) => ({ value: name, label: name }))}
+                    value={source.folder}
+                    onValueChange={(to) => onMove(source, to)}
+                    onCreate={(written) => {
+                      const name = tidyFolder(written) ?? written;
+                      return { value: name, label: name };
+                    }}
+                  />
+                  <p className="-mt-2 text-[14px] text-fg-2">
+                    For a folder inside another, type “Lessons/Hands”.
+                  </p>
+                </>
+              }
+            />
+          </Tickable>
           {!browsing && source.folder && (
             <p className="flex items-center gap-1.5 px-3 text-[14px] leading-5 text-fg-2">
               <FolderIcon size={16} className="shrink-0" aria-hidden />
@@ -432,16 +485,22 @@ export function Library({
                 showsFolders={!searching}
                 onPick={setPicked}
               />
-              {browsing && !folder && !!inbox.length && (
-                <Button
-                  variant="secondary"
-                  className="self-start"
-                  leadingIcon={<TrayIcon size={16} />}
-                  onClick={() => onView("inbox")}
-                >
-                  {`Inbox, ${inbox.length}`}
-                </Button>
-              )}
+              <div className="flex flex-wrap gap-2 empty:hidden">
+                {browsing && !folder && !!inbox.length && (
+                  <Button
+                    variant="secondary"
+                    leadingIcon={<TrayIcon size={16} />}
+                    onClick={() => onView("inbox")}
+                  >
+                    {`Inbox, ${inbox.length}`}
+                  </Button>
+                )}
+                {ask && !ticked && !!sources.length && (
+                  <Button leadingIcon={<CheckSquareIcon size={16} />} onClick={() => setTicked([])}>
+                    Select to ask about
+                  </Button>
+                )}
+              </div>
               {!searching && folder && (
                 <div className="flex items-center gap-1">
                   <IconButton
@@ -546,11 +605,66 @@ export function Library({
                   )}
                 </section>
               )}
+              {ask && ticked && (
+                <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-2 rounded-xl border border-line-2 bg-raised p-2 shadow-pop">
+                  <output className="me-auto px-1.5 text-[14px] text-fg-2">
+                    {ticked.length >= MAX_SUBJECTS
+                      ? `${ticked.length} is the most`
+                      : ticked.length
+                        ? `${ticked.length} selected`
+                        : "Tap what you want to ask about"}
+                  </output>
+                  <Button variant="ghost" onClick={() => setTicked(null)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={!ticked.length}
+                    onClick={() => {
+                      setTicked(null);
+                      ask(ticked.map(sourceSubject));
+                    }}
+                  >
+                    Ask about these
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </SheetBody>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** While the user selects, a press ticks the card and does not open it. */
+function Tickable({
+  source,
+  ticked,
+  onTick,
+  children,
+}: {
+  source: Source;
+  ticked: Source[] | null;
+  onTick: (on: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const on = !!ticked?.some((s) => s.id === source.id);
+  return (
+    <div className="relative">
+      <div inert={!!ticked}>{children}</div>
+      {ticked && (
+        <div className={`absolute inset-0 rounded-xl ${on ? "ring-2 ring-fg" : ""}`}>
+          <Checkbox
+            label={<span className="sr-only">{source.title}</span>}
+            checked={on}
+            disabled={!on && ticked.length >= MAX_SUBJECTS}
+            onCheckedChange={onTick}
+            className="size-full cursor-pointer p-3"
+          />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -561,22 +675,30 @@ export function SavedCopy({ source, onClose }: { source: Source | null; onClose:
         <SheetHeader>
           <SheetTitle>{source?.title}</SheetTitle>
         </SheetHeader>
-        <SheetBody>{source && <SavedText key={source.id} source={source} />}</SheetBody>
+        <SheetBody>
+          {source && (
+            <AskAboutFrom onLeave={onClose}>
+              <SavedText key={source.id} source={source} />
+            </AskAboutFrom>
+          )}
+        </SheetBody>
       </SheetContent>
     </Sheet>
   );
 }
 
 /** The words of one page, with the page itself a tap away. */
-function PdfPage({ page, text }: { page: number; text: string }) {
+function PdfPage({ page, text, about }: { page: number; text: string; about?: Subject }) {
   const [seen, setSeen] = useState(false);
   return (
     <section
       aria-label={`Page ${page}`}
+      data-page={page}
       className="flex flex-col gap-3 border-b border-line py-5 [contain-intrinsic-size:auto_400px] [content-visibility:auto] first:pt-0 last:border-0"
     >
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-[15px] font-medium text-fg-2">Page {page}</h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="me-auto text-[15px] font-medium text-fg-2">Page {page}</h3>
+        {about && <AskAboutButton subjects={[about]} label="Ask about it" />}
         <Button aria-expanded={seen} onClick={() => setSeen(!seen)}>
           {seen ? "Hide the page" : "See the page"}
         </Button>
@@ -614,29 +736,32 @@ function SavedText({ source }: { source: Source }) {
   const pages = source.kind === "pdf" && typeof saved === "string" ? splitPages(saved) : [];
   return (
     <div className="pb-8">
-      {inside.length > 1 && (
-        <div className="mb-6 aspect-[8/5] overflow-hidden rounded-xl border border-line-2">
-          <PictureCarousel label={`Pictures of ${source.title}`} pictures={inside} />
-        </div>
-      )}
-      {typeof saved === "string" && pages.length ? (
-        <PictureViewer pictures={inside}>
-          {pages.map(({ page, text }) => (
-            <PdfPage key={page} page={page} text={text} />
-          ))}
-        </PictureViewer>
-      ) : typeof saved === "string" ? (
-        <PageText
-          pictures={inside}
-          // The text names its pictures by number. They come from the library, also when the page is gone.
-          text={saved.replaceAll(
-            /\]\(picture:(\d+)\)/g,
-            (_, number) => `](${api.picture(source.spaceId, source.id, Number(number))})`,
-          )}
-        />
-      ) : (
-        <CardView id={source.cardId!} card={saved} spaceId={source.spaceId} />
-      )}
+      <AskAboutButton className="mb-5" subjects={[sourceSubject(source)]} />
+      <AskSelection source={source}>
+        {inside.length > 1 && (
+          <div className="mb-6 aspect-[8/5] overflow-hidden rounded-xl border border-line-2">
+            <PictureCarousel label={`Pictures of ${source.title}`} pictures={inside} />
+          </div>
+        )}
+        {typeof saved === "string" && pages.length ? (
+          <PictureViewer pictures={inside}>
+            {pages.map(({ page, text }) => (
+              <PdfPage key={page} page={page} text={text} about={inside[page - 1]?.about} />
+            ))}
+          </PictureViewer>
+        ) : typeof saved === "string" ? (
+          <PageText
+            pictures={inside}
+            // The text names its pictures by number. They come from the library, also when the page is gone.
+            text={saved.replaceAll(
+              /\]\(picture:(\d+)\)/g,
+              (_, number) => `](${api.picture(source.spaceId, source.id, Number(number))})`,
+            )}
+          />
+        ) : (
+          <CardView id={source.cardId!} card={saved} spaceId={source.spaceId} />
+        )}
+      </AskSelection>
     </div>
   );
 }

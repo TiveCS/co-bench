@@ -28,6 +28,10 @@ export type PromptAttachment = {
   progress?: number;
   /** A few words on why it failed. */
   error?: string;
+  /** Makes it a tag for something that is already there: this line takes the place of the size, and it does not count as a file. */
+  detail?: string;
+  /** Takes the place of the file icon. */
+  icon?: React.ReactNode;
 };
 
 export type PromptModel = { id: string; label: string; description?: string };
@@ -291,10 +295,11 @@ export function PromptInput({
     return () => ro.disconnect();
   }, [attachments.length, reduce]);
 
+  const fileCount = attachments.filter((a) => !a.detail).length;
   const addFiles = useCallback(
     (files: File[], hint: string | null = null) => {
       if (!allowAttachments || disabled || !files.length) return;
-      const room = Math.max(0, maxFiles - attachments.length);
+      const room = Math.max(0, maxFiles - fileCount);
       const accepted: PromptAttachment[] = [];
       const problems: string[] = [];
       for (const file of files) {
@@ -314,7 +319,7 @@ export function PromptInput({
       setNotice(problems.length ? (problems.length > 1 && !problems.every((p) => p === problems[0]) ? `${problems[0]}, and ${problems.length - 1} more` : problems[0]) : null);
       setTip(hint);
     },
-    [accept, allowAttachments, attachments.length, disabled, maxFileSize, maxFiles, setAttachments],
+    [accept, allowAttachments, fileCount, disabled, maxFileSize, maxFiles, setAttachments],
   );
 
   const remove = (a: PromptAttachment) => {
@@ -915,10 +920,10 @@ function SendButton({
 }
 
 function AttachmentChip({ attachment: a, onRemove, reduce, disabled }: { attachment: PromptAttachment; onRemove: () => void; reduce: boolean; disabled: boolean }) {
-  const image = a.type.startsWith("image/") && a.preview;
-  const [base, ext] = splitName(a.name);
+  const image = !a.detail && a.type.startsWith("image/") && a.preview;
+  const [base, ext] = a.detail ? [a.name, ""] : splitName(a.name);
   const busy = a.progress != null && a.progress < 1 && !a.error;
-  const meta = a.error ? a.error : busy ? `Uploading ${Math.round((a.progress ?? 0) * 100)}%` : formatBytes(a.size);
+  const meta = a.error ? a.error : busy ? `Uploading ${Math.round((a.progress ?? 0) * 100)}%` : (a.detail ?? formatBytes(a.size));
 
   return (
     <motion.li
@@ -940,7 +945,7 @@ function AttachmentChip({ attachment: a, onRemove, reduce, disabled }: { attachm
       ) : (
         <>
           <span className={cn("relative grid size-9 shrink-0 place-items-center rounded-lg", a.error ? "bg-danger-soft text-danger" : "bg-fg/[0.06] text-fg-2")}>
-            {busy ? <ProgressRing value={a.progress ?? 0} /> : a.error ? <Warning size={16} /> : <FileIcon size={16} />}
+            {busy ? <ProgressRing value={a.progress ?? 0} /> : a.error ? <Warning size={16} /> : a.detail && a.preview ? <img src={a.preview} alt="" className="absolute inset-0 size-full rounded-lg object-cover" draggable={false} /> : (a.icon ?? <FileIcon size={16} />)}
           </span>
           <span className="flex min-w-0 flex-col">
             <span className="flex min-w-0 text-[12.5px] leading-4 font-medium text-fg" title={a.name}>
