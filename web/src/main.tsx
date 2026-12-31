@@ -683,6 +683,7 @@ function SpaceScreen({
                     <Questions
                       {...questions}
                       typed={!!draft.trim()}
+                      onType={() => setTimeout(() => box.current?.focus())}
                       onNext={() => void answer(draft.trim(), attached, questions.picked)}
                       onSkip={() => void answer("", attached, [])}
                       onBack={() => setDraft(questions.onBack())}

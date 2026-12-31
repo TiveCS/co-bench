@@ -95,7 +95,8 @@ export const QuestionsInput = {
             z.object({ name: z.string().min(1).max(40), hint: z.string().max(120).default("") }),
           )
           .min(2)
-          .max(5),
+          .max(5)
+          .describe('Leave out "Other". The page always adds a way to type an own answer'),
         pick: z
           .array(z.string())
           .optional()

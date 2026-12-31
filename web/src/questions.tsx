@@ -34,8 +34,10 @@ function load(turnId: string): Progress {
   }
 }
 
+/** The page's own last option, for an answer in the user's words. The agent never sees it. */
+const OWN = "co-bench:own";
 const words = ({ picked, own }: Answer) =>
-  [...picked, own].filter(Boolean).join(", ") || "(skipped)";
+  [...picked.filter((name) => name !== OWN), own].filter(Boolean).join(", ") || "(skipped)";
 const isQuestions = (card: Card): card is CardOf<"questions"> => card.kind === "questions";
 
 /**
@@ -116,20 +118,32 @@ export function Questions({
   files,
   lostFiles,
   isOpen,
-  onPick,
+  onPick: pick,
   onOpen,
   onDrop,
   typed,
+  onType,
   onNext,
   onSkip,
   onBack,
 }: Omit<NonNullable<ReturnType<typeof useQuestions>>, "onBack"> & {
   /** Something is written in the prompt box, which counts as an answer too. */
   typed: boolean;
+  /** Puts the cursor in the prompt box. */
+  onType: () => void;
   onNext: () => void;
   onSkip: () => void;
   onBack: () => void;
 }) {
+  const onPick = (names: string[]) => {
+    pick(names);
+    if (names.includes(OWN) && !picked.includes(OWN)) onType();
+  };
+  const own = {
+    value: OWN,
+    title: <span className="text-[16px]">Type my own answer</span>,
+    description: <span className="text-[14px]">In the box at the bottom</span>,
+  };
   if (!isOpen)
     return (
       <div className="flex flex-wrap items-center gap-2">
@@ -151,9 +165,7 @@ export function Questions({
         )}
         <h3 className="text-[20px] leading-7 font-medium">{question.text}</h3>
         <p className="text-[14px] text-fg-2">
-          {question.several
-            ? "Pick all that fit, or type your own below"
-            : "Pick one, or type your own below"}
+          {question.several ? "Pick all that fit" : "Pick one"}
         </p>
       </div>
       {question.several ? (
@@ -173,6 +185,7 @@ export function Questions({
               description={hint ? <span className="text-[14px]">{hint}</span> : undefined}
             />
           ))}
+          <CheckboxCard {...own} />
         </CheckboxCardGroup>
       ) : (
         <RadioCardGroup
@@ -190,6 +203,7 @@ export function Questions({
               description={hint && <span className="text-[14px]">{hint}</span>}
             />
           ))}
+          <RadioCard {...own} />
         </RadioCardGroup>
       )}
       {!!files.length && (
@@ -205,7 +219,7 @@ export function Questions({
       <div className="flex flex-wrap items-center gap-3">
         <Button
           variant="primary"
-          disabled={!picked.length && !typed}
+          disabled={!picked.some((name) => name !== OWN) && !typed}
           trailingIcon={<ArrowRightIcon size={16} />}
           onClick={onNext}
         >
