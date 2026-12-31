@@ -8,9 +8,11 @@ import type {
   TurnStatus,
 } from "../shared/types.ts";
 import { type Agent, AgentError, type Ask, LimitError } from "./agent.ts";
+import { JobTools } from "./job-tools.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
-import type { Reader } from "./reader.ts";
+import type { Look, Reader } from "./reader.ts";
+import { Schedules } from "./schedules.ts";
 import type { Skills } from "./skills.ts";
 import type { NewPrompt, Store } from "./store.ts";
 import type { Upload } from "./uploads.ts";
@@ -27,23 +29,30 @@ const HOLD = 90_000;
 /** Runs one question at a time per space, and the waiting ones after it. A turn belongs to the server, so closing the page does not end it. */
 export class Turns {
   readonly workers: Workers;
+  readonly schedules: Schedules;
   #running = new Map<string, Running>();
   #held = new Map<string, { id: string; end: Timer }>();
   #listeners = new Map<string, Set<Listener>>();
   #store: Store;
   #agent: Agent;
   #reader: Reader;
+  #look: Look;
   #skills: Skills;
 
-  constructor(store: Store, agent: Agent, reader: Reader, skills: Skills) {
+  constructor(store: Store, agent: Agent, reader: Reader, look: Look, skills: Skills) {
     this.#store = store;
     this.#agent = agent;
     this.#reader = reader;
+    this.#look = look;
     this.#skills = skills;
-    this.workers = new Workers(store, agent, reader, skills, {
+    this.workers = new Workers(store, agent, reader, look, skills, {
       change: (spaceId) => this.#publishWorkers(spaceId),
       done: (spaceId) => this.#next(spaceId),
+      jobs: (spaceId) => this.publishJobs(spaceId),
     });
+    this.schedules = new Schedules(store, agent, look, this.workers, (spaceId) =>
+      this.publishJobs(spaceId),
+    );
   }
 
   /** Starts at once, or waits in line while the space is answering. Returns the turn when it started. */
@@ -225,6 +234,14 @@ export class Turns {
         ...this.#store.session(space.id),
         tools,
         profile: new ProfileTools(this.#store, space.id, onStep),
+        jobs: new JobTools(
+          this.#store,
+          this.#look,
+          space.id,
+          onStep,
+          () => this.publishJobs(space.id),
+          { schedules: this.schedules, main: asked.choice },
+        ),
         signal: abort.signal,
         onStep,
         onText,
@@ -278,6 +295,13 @@ export class Turns {
 
   #publishQueue(spaceId: string) {
     this.#tell(spaceId, { queue: this.#store.queue(spaceId) });
+  }
+
+  publishJobs(spaceId: string) {
+    this.#tell(spaceId, {
+      jobs: this.#store.jobs(spaceId),
+      schedules: this.#store.schedules(spaceId),
+    });
   }
 
   #publishWorkers(spaceId: string) {

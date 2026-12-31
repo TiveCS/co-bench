@@ -36,6 +36,8 @@ import {
 } from "../shared/roadmap.ts";
 import type { Teaching } from "../shared/teaching.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
+import { type JobInput, jobKey, type JobStatus, type Vacancy } from "../shared/jobs.ts";
+import type { Schedule } from "../shared/schedule.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
 import { asText, type Card, type CardOf, type KeptCard } from "../shared/cards.ts";
 import type { Bucket } from "./bucket.ts";
@@ -84,7 +86,7 @@ type WorkerRow = Omit<Worker, "steps" | "usage" | "dismissed" | "model"> & {
   dismissed: number;
 };
 const WORKER =
-  "id, spaceId, title, status, choice, steps, error, usage, tell, dismissed, startedAt, finishedAt";
+  "id, spaceId, title, status, schedule, choice, steps, error, usage, tell, dismissed, startedAt, finishedAt";
 const toWorker = ({ choice, steps, usage, dismissed, ...row }: WorkerRow): Worker => ({
   ...row,
   model: (JSON.parse(choice) as Choice).model,
@@ -427,6 +429,25 @@ export class Store {
         WHERE usage ->> '$.model' LIKE 'gemini%' AND usage ->> '$.tokens.read' IS NOT NULL;`;
       this.#db.exec(`BEGIN; ${fix("turns")} ${fix("workers")} PRAGMA user_version = 24; COMMIT;`);
     }
+    if (version < 25) {
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE vacancies (
+          id TEXT PRIMARY KEY, spaceId TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL,
+          checked INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'new', note TEXT,
+          foundAt TEXT NOT NULL, closedAt TEXT, UNIQUE (spaceId, key)
+        );
+        CREATE TABLE schedules (
+          id TEXT PRIMARY KEY, spaceId TEXT NOT NULL, title TEXT NOT NULL, brief TEXT NOT NULL, skill TEXT,
+          days TEXT NOT NULL, time TEXT NOT NULL, zone TEXT NOT NULL, paused INTEGER NOT NULL, main TEXT NOT NULL,
+          nextAt TEXT, startAt TEXT, waits TEXT, lastAt TEXT
+        );
+        ALTER TABLE workers ADD COLUMN schedule TEXT;
+        ALTER TABLE library ADD COLUMN zone TEXT NOT NULL DEFAULT 'UTC';
+        PRAGMA user_version = 25;
+        COMMIT;
+      `);
+    }
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -551,7 +572,15 @@ export class Store {
       this.#db
         .query("DELETE FROM turns WHERE spaceId = ? AND id NOT IN (SELECT turnId FROM attachments)")
         .run(id);
-      for (const table of ["facts", "inbox", "roadmaps", "teaching", "workers"])
+      for (const table of [
+        "facts",
+        "inbox",
+        "roadmaps",
+        "teaching",
+        "workers",
+        "vacancies",
+        "schedules",
+      ])
         this.#db.query(`DELETE FROM ${table} WHERE spaceId = ?`).run(id);
       this.#db
         .query("DELETE FROM spaces WHERE id = ? AND id NOT IN (SELECT spaceId FROM sources)")
@@ -621,6 +650,8 @@ export class Store {
       queue: this.queue(space.id),
       workers: this.workers(space.id),
       workerSettings: this.workerSettings(),
+      jobs: this.jobs(space.id),
+      schedules: this.schedules(space.id),
       facts: this.facts(space.id),
     };
   }
@@ -1286,6 +1317,177 @@ export class Store {
     this.#db.query("UPDATE spaces SET queuePause = ? WHERE id = ?").run(why, spaceId);
   }
 
+  /** Where the user's clock is. */
+  zone(): string {
+    return (this.#db.query("SELECT zone FROM library").get() as { zone: string }).zone;
+  }
+
+  setZone(zone: string) {
+    this.#db.query("UPDATE library SET zone = ?").run(zone);
+  }
+
+  jobs(spaceId: string): Vacancy[] {
+    const rows = this.#db
+      .query(
+        "SELECT id, data, checked, status, note, foundAt, closedAt FROM vacancies WHERE spaceId = ? ORDER BY foundAt DESC, rowid DESC",
+      )
+      .all(spaceId) as (Omit<Vacancy, keyof JobInput | "checked"> & {
+      data: string;
+      checked: number;
+    })[];
+    return rows.map(({ data, checked, ...row }) => ({
+      ...(JSON.parse(data) as JobInput),
+      ...row,
+      checked: !!checked,
+    }));
+  }
+
+  /** The same ad, or the same job at the same company found on another site. */
+  findJob(spaceId: string, { url, title, company, place }: JobInput): Vacancy | null {
+    const same = (a: string | null, b: string | null) => a?.toLowerCase() === b?.toLowerCase();
+    const jobs = this.jobs(spaceId);
+    return (
+      jobs.find((j) => jobKey(j.url) === jobKey(url)) ??
+      jobs.find((j) => same(j.title, title) && same(j.company, company) && same(j.place, place)) ??
+      null
+    );
+  }
+
+  /** What the user decided about a known one stays. One that was closed is open again when it was found again. */
+  saveJob(spaceId: string, input: JobInput, checked: boolean): { id: string; isNew: boolean } {
+    const known = this.findJob(spaceId, input);
+    if (known) {
+      // The first address stays, because the user may have used it.
+      const data = JSON.stringify({ ...input, url: known.url });
+      this.#db
+        .query("UPDATE vacancies SET data = ?, checked = ?, closedAt = NULL WHERE id = ?")
+        .run(data, Number(checked), known.id);
+      return { id: known.id, isNew: false };
+    }
+    const id = randomUUID();
+    this.#db
+      .query(
+        "INSERT INTO vacancies (id, spaceId, key, data, checked, foundAt) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        id,
+        spaceId,
+        jobKey(input.url),
+        JSON.stringify(input),
+        Number(checked),
+        new Date().toISOString(),
+      );
+    return { id, isNew: true };
+  }
+
+  markJobs(
+    spaceId: string,
+    ids: string[],
+    { status, note, closed }: { status?: JobStatus; note?: string | null; closed?: boolean },
+  ): number {
+    let changed = 0;
+    for (const id of ids) {
+      const job = this.jobs(spaceId).find((j) => j.id === id);
+      if (!job) continue;
+      const now = status ?? job.status;
+      changed += this.#db
+        .query("UPDATE vacancies SET status = ?, note = ?, closedAt = ? WHERE id = ?")
+        .run(
+          now,
+          // The reason belongs to "Not for me" only.
+          now === "no" ? (note === undefined ? job.note : note) : null,
+          closed === undefined ? job.closedAt : closed ? new Date().toISOString() : null,
+          id,
+        ).changes;
+    }
+    return changed;
+  }
+
+  schedules(spaceId: string): Schedule[] {
+    return this.#schedules("spaceId = ?", spaceId).map((s) => s.schedule);
+  }
+
+  schedule(spaceId: string, id: string) {
+    return this.#schedules("spaceId = ? AND id = ?", spaceId, id)[0] ?? null;
+  }
+
+  /** Those whose time has come, in spaces that are not deleted. */
+  dueSchedules(now: Date) {
+    return this.#schedules(
+      `paused = 0 AND COALESCE(startAt, nextAt) <= ? AND spaceId NOT IN ${DELETED_SPACES}`,
+      now.toISOString(),
+    );
+  }
+
+  #schedules(where: string, ...values: string[]): { schedule: Schedule; main: Choice }[] {
+    const rows = this.#db
+      .query(
+        `SELECT id, spaceId, title, brief, skill, days, time, zone, paused, nextAt, waits, lastAt, main
+         FROM schedules WHERE ${where} ORDER BY rowid`,
+      )
+      .all(...values) as (Omit<Schedule, "days" | "paused"> & {
+      days: string;
+      paused: number;
+      main: string;
+    })[];
+    return rows.map(({ days, paused, main, ...row }) => ({
+      schedule: { ...row, days: JSON.parse(days) as number[], paused: !!paused },
+      main: JSON.parse(main) as Choice,
+    }));
+  }
+
+  saveSchedule(
+    spaceId: string,
+    s: Omit<Schedule, "id" | "spaceId" | "waits" | "lastAt"> & { id?: string },
+    main: Choice,
+  ): string {
+    const id = s.id ?? randomUUID();
+    this.#db
+      .query(
+        `INSERT INTO schedules (id, spaceId, title, brief, skill, days, time, zone, paused, main, nextAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET title = excluded.title, brief = excluded.brief, skill = excluded.skill,
+           days = excluded.days, time = excluded.time, zone = excluded.zone, paused = excluded.paused,
+           main = excluded.main, nextAt = excluded.nextAt, startAt = NULL, waits = NULL`,
+      )
+      .run(
+        id,
+        spaceId,
+        s.title,
+        s.brief,
+        s.skill,
+        JSON.stringify(s.days),
+        s.time,
+        s.zone,
+        Number(s.paused),
+        JSON.stringify(main),
+        s.nextAt,
+      );
+    return id;
+  }
+
+  ranSchedule(id: string, at: Date, nextAt: string | null) {
+    this.#db
+      .query(
+        "UPDATE schedules SET lastAt = ?, nextAt = ?, startAt = NULL, waits = NULL WHERE id = ?",
+      )
+      .run(at.toISOString(), nextAt, id);
+  }
+
+  /** It is due, but starts later. */
+  holdSchedule(id: string, until: Date, why: string) {
+    this.#db
+      .query("UPDATE schedules SET startAt = ?, waits = ? WHERE id = ?")
+      .run(until.toISOString(), why, id);
+  }
+
+  removeSchedule(spaceId: string, id: string): boolean {
+    return (
+      this.#db.query("DELETE FROM schedules WHERE id = ? AND spaceId = ?").run(id, spaceId)
+        .changes > 0
+    );
+  }
+
   workerSettings(): WorkerSettings {
     const { workers } = this.#db.query("SELECT workers FROM library").get() as { workers: string };
     return JSON.parse(workers);
@@ -1314,7 +1516,7 @@ export class Store {
     const id = randomUUID();
     this.#db
       .query(
-        "INSERT INTO workers (id, spaceId, title, brief, skill, choice, main, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting')",
+        "INSERT INTO workers (id, spaceId, title, brief, skill, schedule, choice, main, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
       )
       .run(
         id,
@@ -1322,6 +1524,7 @@ export class Store {
         job.title,
         job.brief,
         job.skill,
+        job.schedule ?? null,
         JSON.stringify(choice),
         JSON.stringify(main),
       );
@@ -1341,7 +1544,7 @@ export class Store {
 
   workerJob(id: string): Job & { choice: Choice; main: Choice; report: string | null } {
     const { choice, main, ...job } = this.#db
-      .query("SELECT title, brief, skill, choice, main, report FROM workers WHERE id = ?")
+      .query("SELECT title, brief, skill, schedule, choice, main, report FROM workers WHERE id = ?")
       .get(id) as Job & { choice: string; main: string; report: string | null };
     return { ...job, choice: JSON.parse(choice), main: JSON.parse(main) };
   }

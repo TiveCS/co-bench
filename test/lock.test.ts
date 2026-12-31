@@ -6,7 +6,7 @@ import type { HTMLBundle } from "bun";
 import { serve } from "../server/app.ts";
 import { type Access, accessFrom } from "../server/lock.ts";
 import { Skills } from "../server/skills.ts";
-import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
+import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 
 const PASSWORD = "a-long-password-1";
@@ -23,6 +23,7 @@ function start(access?: Access, dir = mkdtempSync(join(tmpdir(), "co-bench-lock-
     skills: new Skills(join(dir, "skills"), standInFetcher),
     agent: standIn(0),
     reader: standInReader,
+    look: standInLook,
     page: new Response("page") as unknown as HTMLBundle,
     port: 0,
     access,

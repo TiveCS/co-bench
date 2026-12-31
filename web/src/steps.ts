@@ -16,5 +16,7 @@ export const STEP: Record<StepKind, string> = {
   teaching: "Learning how to teach this",
   skill: "Using a skill",
   worker: "Handing it to a worker",
+  jobs: "Updating your jobs",
+  schedule: "Setting when it repeats",
   shorten: "Shortening the earlier conversation",
 };

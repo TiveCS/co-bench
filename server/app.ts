@@ -18,7 +18,9 @@ import { type Agent, AgentError } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { type Access, Lock } from "./lock.ts";
 import { isPdf } from "./pdf.ts";
-import type { Reader } from "./reader.ts";
+import type { Look, Reader } from "./reader.ts";
+import { JOB_STATUSES } from "../shared/jobs.ts";
+import { isZone, WhenInput } from "../shared/schedule.ts";
 import { SkillError, type Skills } from "./skills.ts";
 import type { Image, Store } from "./store.ts";
 import { MAX_BYTES, MAX_FILES, readUpload, type Upload, UploadError } from "./uploads.ts";
@@ -28,6 +30,7 @@ type Config = {
   store: Store;
   agent: Agent;
   reader: Reader;
+  look: Look;
   skills: Skills;
   page: HTMLBundle;
   port: number;
@@ -90,7 +93,7 @@ const SubjectsInput = z
     z
       .array(
         z.object({
-          kind: z.enum(["source", "picture", "step", "text"]),
+          kind: z.enum(["source", "picture", "step", "text", "job"]),
           title: z.string().min(1).max(300),
           sourceId: z.string().nullable(),
           picture: z.number().int().min(0).nullable(),
@@ -120,6 +123,14 @@ const SkillInput = z.object({
   instructions: z.string().trim().min(1).max(50_000),
   isNew: z.boolean(),
 });
+
+const ZoneInput = z.object({ zone: z.string().max(60).refine(isZone) });
+const JobChange = z.object({
+  id: z.string(),
+  status: z.enum(JOB_STATUSES),
+  note: z.string().trim().max(300).nullable(),
+});
+const ScheduleChange = z.object({ paused: z.boolean(), ...WhenInput.shape }).partial();
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 
@@ -177,6 +188,7 @@ export function serve({
   store,
   agent,
   reader,
+  look,
   skills,
   page,
   port,
@@ -184,7 +196,8 @@ export function serve({
   development = false,
 }: Config) {
   const lock = new Lock(store, access.password);
-  const turns = new Turns(store, agent, reader, skills);
+  const turns = new Turns(store, agent, reader, look, skills);
+  turns.schedules.start();
 
   /** Other websites open in the same browser must not reach this program, by any name for this computer. */
   const ours =
@@ -516,6 +529,45 @@ export function serve({
           else if (params.action === "retry") turns.workers.retry(space.id, id);
           else if (params.action === "tell") turns.tell(space.id);
           else if (params.action === "dismiss") store.dismissWorker(space.id, id);
+          else return notFound();
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/zone": {
+        POST: local(async (req) => {
+          const input = ZoneInput.safeParse(await req.json().catch(() => null));
+          if (!input.success) return notFound();
+          store.setZone(input.data.zone);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/jobs": {
+        POST: inSpace(async (space, req) => {
+          const input = JobChange.safeParse(await req.json().catch(() => null));
+          if (!input.success) return notFound();
+          const { id, ...change } = input.data;
+          if (!store.markJobs(space.id, [id], change)) return notFound();
+          turns.publishJobs(space.id);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/schedules/:schedule/:action": {
+        POST: inSpace(async (space, req, params) => {
+          const id = params.schedule!;
+          const { schedules } = turns;
+          if (!store.schedule(space.id, id)) return notFound();
+          if (params.action === "run") {
+            if (!schedules.run(space.id, id))
+              return Response.json({ error: "It is running already." }, { status: 409 });
+          } else if (params.action === "change") {
+            const change = ScheduleChange.safeParse(await req.json().catch(() => null));
+            if (!change.success)
+              return Response.json(
+                { error: "Pick at least one day, and a time." },
+                { status: 400 },
+              );
+            schedules.change(space.id, id, change.data);
+          } else if (params.action === "delete") schedules.remove(space.id, id);
           else return notFound();
           return new Response(null, { status: 204 });
         }),

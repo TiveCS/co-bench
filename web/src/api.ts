@@ -1,4 +1,6 @@
 import type { KeptCard } from "../../shared/cards.ts";
+import type { JobStatus, Vacancy } from "../../shared/jobs.ts";
+import type { Schedule, When } from "../../shared/schedule.ts";
 import type {
   Added,
   Attachment,
@@ -156,6 +158,14 @@ export const api = {
   stop: (id: string) => call<void>(`/spaces/${id}/stop`, {}),
   saveFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts`, fact),
   removeFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts/remove`, fact),
+  /** Schedules mean the time on the user's own clock. */
+  setZone: () => call<void>("/zone", { zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  decideJob: (id: string, job: Vacancy, status: JobStatus, note: string | null) =>
+    call<void>(`/spaces/${id}/jobs`, { id: job.id, status, note }),
+  schedule: (id: string, s: Schedule, action: "run" | "delete") =>
+    call<void>(`/spaces/${id}/schedules/${s.id}/${action}`, {}),
+  changeSchedule: (id: string, s: Schedule, change: Partial<When & { paused: boolean }>) =>
+    call<void>(`/spaces/${id}/schedules/${s.id}/change`, change),
   overview: () => call<SpaceSummary[]>("/overview"),
   /** Without a space, this looks through all of them. */
   search: (id: string | null, query: string) =>

@@ -108,6 +108,23 @@ the agent tells you the result when it is done. Under "Workers" you set how many
 model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the plan
 that answers your chat. Nothing starts by itself after Co-Bench was closed.
 
+## Finding jobs, again and again
+
+Tell the agent what work you want, such as "find backend jobs in Japan, and look again every Monday at 7". It asks what it
+does not know about you, and a worker then looks at the times you set. Everything it finds is under "Jobs", in the three
+dots menu:
+
+- **Recommended**: the few to apply to now, each with the reason.
+- **Your gaps**: what the ads ask for and you lack. "Learn this" starts a roadmap for it.
+- **Pay**: the average, with the number of ads behind it. Nothing is estimated.
+- **All jobs**: mark one as Interested, Applied or Not for me. The next search learns from your reason.
+
+Co-Bench opens each ad itself. One without a page is not saved, and one that it could not check says so. Before each run it
+closes the ads that are gone. A run waits when your plan's limit is nearly used up, and you hear only about something new.
+"Run now", "Pause" and the times are on the same page. When Co-Bench was off at the set time, it runs once after the start.
+
+It never applies for you. It does not read LinkedIn, which forbids programs, and other sites can refuse too.
+
 ## Making your Claude limit last
 
 Each space keeps its own model, picked under the prompt box. A new one starts on Sonnet with medium effort. Pick Opus with low

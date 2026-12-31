@@ -9,6 +9,8 @@
      main.tsx loads that font from the server, piece by piece. */
   --font-geist-sans: "Geist Variable", "Noto Sans JP Variable";
   --font-geist-mono: "Geist Mono Variable", "Noto Sans JP Variable";
+  /* A menu that opens inside a panel has to be above that panel. */
+  --z-dropdown: 40;
 }
 
 body {

@@ -2,9 +2,10 @@ import { setTimeout as wait } from "node:timers/promises";
 import { isGemini, EFFORTS } from "../shared/types.ts";
 import type { ModelOption } from "../shared/types.ts";
 import type { Card } from "../shared/cards.ts";
+import type { JobInput } from "../shared/jobs.ts";
 import type { Roadmap, RoadmapPlan } from "../shared/roadmap.ts";
 import { type Agent, AgentError, type GeminiAccount, LimitError } from "./agent.ts";
-import type { Reader } from "./reader.ts";
+import { Gone, type Look, type Reader } from "./reader.ts";
 import type { Fetcher } from "./skills.ts";
 import type { Image } from "./store.ts";
 
@@ -78,6 +79,90 @@ export const standInReader: Reader = async (url) => {
   const page = PAGES.find((p) => p.url === url);
   if (!page) throw new Error("The stand-in only knows its sample pages.");
   return { kind: page.kind, text: page.text, image: page.image, pictures: page.pictures };
+};
+
+const sampleJob = (
+  [slug, title, company]: [string, string, string],
+  why: string,
+  more: Partial<JobInput> = {},
+): JobInput => ({
+  url: `https://example.com/jobs/${slug}`,
+  title,
+  company,
+  place: "Tokyo",
+  remote: "hybrid",
+  pay: null,
+  language: "Japanese N3",
+  visa: true,
+  skills: ["TypeScript", "SQL"],
+  fit: "strong",
+  gaps: [],
+  why,
+  ...more,
+});
+const yen = (min: number, max: number | null) => ({
+  min: min * 1e6,
+  max: max && max * 1e6,
+  currency: "JPY",
+  per: "year" as const,
+});
+const JOBS = [
+  sampleJob(
+    ["backend-hoshi", "Backend developer", "Hoshi Pay"],
+    "You know everything they require, and they hire from abroad.",
+    { pay: yen(6, 8), gaps: [{ name: "AWS", required: false, learn: true }] },
+  ),
+  sampleJob(
+    ["platform-kumo", "Platform engineer", "Kumo Cloud"],
+    "They take people without cloud work and teach it in the first months.",
+    {
+      pay: yen(7, 9),
+      remote: "remote",
+      gaps: [{ name: "Kubernetes", required: false, learn: true }],
+    },
+  ),
+  sampleJob(
+    ["api-midori", "API developer", "Midori Travel"],
+    "Small team, and your years of work are what they ask for.",
+    { place: "Osaka", language: "No Japanese needed" },
+  ),
+  sampleJob(
+    ["go-sora", "Go developer", "Sora Games"],
+    "They want Go, but accept people who know another typed language well.",
+    { fit: "try", pay: yen(5, null), gaps: [{ name: "Go", required: true, learn: true }] },
+  ),
+  sampleJob(
+    ["cloud-tetsu", "Cloud developer for a very old railway booking system", "Tetsu Rail Systems"],
+    "The work fits, but two years with AWS are a must.",
+    {
+      fit: "try",
+      remote: "office",
+      language: "Japanese N2",
+      visa: null,
+      gaps: [
+        { name: "AWS", required: true, learn: true },
+        { name: "Japanese N2", required: true, learn: true },
+      ],
+    },
+  ),
+  sampleJob(
+    ["lead-yama", "Lead architect", "Yama Bank"],
+    "They require ten years and fluent Japanese.",
+    {
+      fit: "no",
+      pay: yen(12, 15),
+      gaps: [
+        { name: "AWS", required: true, learn: true },
+        { name: "10 years of work", required: true, learn: false },
+      ],
+    },
+  ),
+];
+
+/** The page of the last job names nobody, and "closed" pages are gone. */
+export const standInLook: Look = async (url) => {
+  if (url.includes("closed")) throw new Gone("There is no page at this address.");
+  return url.endsWith("api-midori") ? "Our careers" : JOBS.map((j) => j.company).join(" ");
 };
 
 const sampleSkill = (name: string, description: string) =>
@@ -452,6 +537,7 @@ export const standIn = (pause = 700): Agent => ({
   async ask({
     role,
     desk,
+    jobs,
     question,
     skill,
     space,
@@ -483,6 +569,10 @@ export const standIn = (pause = 700): Agent => ({
       onStep({ kind: "web", detail: question });
       for (let i = 0; i < 6; i++) await step();
       if (question.includes("broken")) throw new AgentError("Your Claude plan's limit is reached.");
+      if (skill === "job-research") {
+        await jobs.save(JOBS);
+        return "Six jobs. The best one is **Backend developer at Hoshi Pay**.";
+      }
       const { url, title, reason, labels, folder } = PAGES[0]!;
       await tools.save({ url, title, reason, labels, folder });
       for (let i = 0; i < 6; i++) await step();
@@ -511,8 +601,24 @@ export const standIn = (pause = 700): Agent => ({
     }
     if (question.startsWith("This message is from Co-Bench")) {
       await step();
+      if (question.includes("Six jobs"))
+        return write(
+          "Six new jobs. Start with **Backend developer at Hoshi Pay**, because you know everything they require.",
+        );
       tools.show([JSON.parse(tools.search("hand"))[0].id]);
       return write("Most teachers start with **one flat box**. I would do the same.");
+    }
+    if (/jobs/i.test(question) && /every/i.test(question)) {
+      await step();
+      jobs.schedule({
+        title: "Backend jobs in Japan",
+        brief: "Find backend jobs in Japan for someone with three years of work.",
+        skill: "job-research",
+        days: [1],
+        time: "07:00",
+        paused: false,
+      });
+      return write("I look every Monday at 07:00. Press **Run now** to start today.");
     }
     if (question.startsWith("Look into ")) {
       const title = question.replace("Look into ", "");

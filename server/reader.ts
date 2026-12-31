@@ -24,6 +24,11 @@ export type ReadPage = {
   missing?: string;
 };
 export type Reader = (url: string) => Promise<ReadPage>;
+/** The words on a page, or null when it has none to read. Cheaper than a Reader, which also gets the pictures. */
+export type Look = (url: string) => Promise<string | null>;
+
+/** There is no page at the address. */
+export class Gone extends Error {}
 
 /** The page is there, but its words cannot be had. The link can still be worth keeping. */
 export class Unreadable extends Error {}
@@ -86,7 +91,7 @@ async function download(address: string): Promise<{ url: URL; type: string; byte
       }
       if (!res.ok) {
         const gone = res.status === 404 || res.status === 410;
-        throw new (gone ? Error : Unreadable)(
+        throw new (gone ? Gone : Unreadable)(
           gone
             ? "There is no page at this address."
             : `The page answered with error ${res.status}.`,
@@ -285,6 +290,18 @@ export const readWeb: Reader = async (address) => {
     downloadImage(page.image),
   ]);
   return { kind: "page", ...inside, image, title: page.title };
+};
+
+export const lookAtWeb: Look = async (address) => {
+  const { type, bytes } = await download(address);
+  if (!/html/.test(type)) return null;
+  const { document } = parseHTML(decode(bytes, type));
+  // Many job pages are built by a script, and keep the vacancy as data for search engines.
+  const data = [...document.querySelectorAll('script[type="application/ld+json"]')].map(
+    (s) => s.textContent,
+  );
+  for (const el of document.querySelectorAll("script, style")) el.remove();
+  return [document.title, document.body?.textContent, ...data].join(" ").replaceAll(/\s+/g, " ");
 };
 
 export const htmlToMarkdown = (html: string) =>

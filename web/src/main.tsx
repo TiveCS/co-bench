@@ -1,5 +1,6 @@
 import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { AtIcon } from "@phosphor-icons/react/dist/csr/At";
+import { BriefcaseIcon } from "@phosphor-icons/react/dist/csr/Briefcase";
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
@@ -45,7 +46,10 @@ import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
 import { Toaster, ToastProvider, useToast } from "@/components/ui/toast";
 import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
+import { JOB_RESEARCH } from "../../shared/jobs.ts";
 import { api, message } from "./api.ts";
+import { JobsPanel, placeOf } from "./jobs.tsx";
+import { type ScheduleActions, Schedules } from "./schedules.tsx";
 import { Arrive } from "./arrive.tsx";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
@@ -164,6 +168,8 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
   }, [checkLogin, checkStorage]);
   useEffect(() => {
     checkUsage();
+    // Not worth a message: it tries again on the next visit.
+    api.setZone().catch(() => {});
     api.spaces().then(
       (found) => {
         adopt(found.map((s) => s.id));
@@ -528,6 +534,7 @@ function SpaceScreen({
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
+  const [jobsOpen, setJobsOpen] = useState(false);
   const toast = useToast();
   const last = useRef<HTMLElement>(null);
   /** Prompts that waited here. They start by themselves, maybe while the user still reads. */
@@ -588,6 +595,7 @@ function SpaceScreen({
             savedByWorkers.current = saved;
             return;
           }
+          if ("jobs" in event) return setView((v) => v && { ...v, ...event });
           const { turn } = event;
           if (turn.status === "running") return update(turn);
           void load();
@@ -818,6 +826,28 @@ function SpaceScreen({
       });
     focusWhenClosed(box);
   };
+  /** Starts a question for the user, who can still change it before it is sent. */
+  const suggest = (question: string) => {
+    setJobsOpen(false);
+    setManagingWorkers(false);
+    questions?.onOpen(false);
+    setDraft([question, draft].filter(Boolean).join("\n\n"));
+    focusWhenClosed(box);
+  };
+  const scheduleActions: ScheduleActions = {
+    onRun: (s) => change(api.schedule(space.id, s, "run")),
+    onChange: (s, to) => change(api.changeSchedule(space.id, s, to)),
+    onDelete: (s) => {
+      const move = async () => {
+        await api.schedule(space.id, s, "delete");
+        toast.add({ title: "It does not repeat anymore", description: s.title });
+      };
+      change(move());
+    },
+    onRewrite: (s) => suggest(`Change what "${s.title}" looks for: `),
+  };
+  const jobSearches = view?.schedules.filter((s) => s.skill === JOB_RESEARCH) ?? [];
+  const hasJobs = !!view?.jobs.length || !!jobSearches.length;
   const [pointing, setPointing] = useState(false);
   /** Where the @ was typed that opened the list of sources. It comes back when nothing is picked. */
   const typedAt = useRef<number | null>(null);
@@ -1128,6 +1158,17 @@ function SpaceScreen({
                 </span>
               </Button>
             )}
+            {hasJobs && (
+              <Button
+                variant="ghost"
+                // A phone has it in the menu.
+                className="max-sm:hidden"
+                leadingIcon={<BriefcaseIcon size={16} />}
+                onClick={() => setJobsOpen(true)}
+              >
+                {`Jobs, ${view?.jobs.filter((j) => placeOf(j) === "new").length}`}
+              </Button>
+            )}
             {(account || usesGemini) && (
               <Button
                 variant="ghost"
@@ -1174,6 +1215,7 @@ function SpaceScreen({
                 change(move());
               }}
               onProfile={() => setProfile(true)}
+              onJobs={() => setJobsOpen(true)}
               onOverview={onOverview}
               onDelete={onDelete}
               describe={message}
@@ -1255,6 +1297,15 @@ function SpaceScreen({
                         )
                       }
                       onInbox={() => setLibrary("inbox")}
+                      onJobs={
+                        hasJobs &&
+                        (turn.steps.some((s) => s.kind === "jobs" || s.kind === "schedule") ||
+                          turn.workers.some((w) =>
+                            view?.workers.some((it) => it.id === w.id && it.schedule),
+                          ))
+                          ? () => setJobsOpen(true)
+                          : undefined
+                      }
                       tick={tickReviewed}
                       onAsk={(question, about = []) =>
                         void ask(
@@ -1303,7 +1354,29 @@ function SpaceScreen({
               setView({ ...view, workerSettings });
               change(api.setWorkers(workerSettings));
             }}
+            repeats={
+              !!view.schedules.length && (
+                <Schedules schedules={view.schedules} workers={view.workers} {...scheduleActions} />
+              )
+            }
             {...workerActions}
+          />
+        )}
+        {view && (
+          <JobsPanel
+            jobs={view.jobs}
+            schedules={jobSearches}
+            workers={view.workers}
+            open={jobsOpen}
+            onOpenChange={setJobsOpen}
+            onDecide={(job, status, note) => change(api.decideJob(space.id, job, status, note))}
+            onSetUp={() => suggest("Find jobs that fit me, and look again every Monday morning.")}
+            onLearn={(gap) =>
+              suggest(
+                `Make me a roadmap to learn ${gap.name}, far enough for the jobs that ask for it.`,
+              )
+            }
+            {...scheduleActions}
           />
         )}
         <WorkerReport spaceId={space.id} worker={report} onClose={() => setReport(null)} />
@@ -1434,6 +1507,7 @@ function Reply({
   onKeep,
   onProfile,
   onInbox,
+  onJobs,
   onRoadmap,
   roadmap,
   tick,
@@ -1451,6 +1525,8 @@ function Reply({
   onKeep: (at: number) => void;
   onProfile: () => void;
   onInbox: () => void;
+  /** Only when this answer has to do with them. */
+  onJobs?: () => void;
   onRoadmap: () => void;
   roadmap: React.ReactNode;
   tick: (card: CardOf<"review">) => React.ReactNode;
@@ -1547,6 +1623,17 @@ function Reply({
           onClick={onRoadmap}
         >
           Roadmap updated
+        </Button>
+      )}
+      {onJobs && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="self-start"
+          leadingIcon={<BriefcaseIcon size={16} />}
+          onClick={onJobs}
+        >
+          See the jobs
         </Button>
       )}
       {!!more && (

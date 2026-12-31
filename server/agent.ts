@@ -9,6 +9,7 @@ import type {
   Step,
   Turn,
 } from "../shared/types.ts";
+import type { JobTools } from "./job-tools.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
 import type { Image } from "./store.ts";
@@ -36,6 +37,7 @@ export type Ask = {
   told: Told;
   tools: LibraryTools;
   profile: ProfileTools;
+  jobs: JobTools;
   /** Hands work to workers. Null for a worker itself, and when the user turned them off. */
   desk: WorkerDesk | null;
   signal: AbortSignal;
@@ -52,7 +54,9 @@ export type Ask = {
 export type Pointed = { title: string; text: string; image: Image | null };
 
 /** What changes while a space is used, one text for each part. */
-export type Told = Partial<Record<"today" | "user" | "roadmap" | "library" | "workers", string>>;
+export type Told = Partial<
+  Record<"today" | "user" | "roadmap" | "library" | "workers" | "jobs", string>
+>;
 
 /** The user's Google plan. */
 export type GeminiAccount = {
