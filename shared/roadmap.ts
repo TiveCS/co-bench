@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PurposeInput } from "./purpose.ts";
 
 // One roadmap per space: stages in order, each with small tasks the user ticks off.
 
@@ -13,7 +14,10 @@ const TaskInput = z.object({
     .string()
     .min(1)
     .max(300)
-    .describe("How to do it and when it is good enough, in plain words"),
+    .describe(
+      "How to do it and when it is good enough, in plain words. Good enough is judged only by what it trains",
+    ),
+  purpose: PurposeInput.optional().describe("Always set when the task is practice"),
   minutes: z.number().int().min(5).max(240),
   sourceId: z.string().optional().describe("A saved source to use for this task"),
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Card, problem } from "../shared/cards.ts";
+import { asText, type Card, problem } from "../shared/cards.ts";
 import { depths } from "../web/src/depths.ts";
 
 const part = (id: string) => ({ id, name: id, hint: "", about: id, here: false });
@@ -59,4 +59,18 @@ test("advice in a question must name one of its options", () => {
   expect(ask(["Paper", "Tablet"], true)).toBeNull();
   expect(ask(["paper"])).toContain("word for word");
   expect(ask(["Paper", "Tablet"])).toContain("pick only one");
+});
+
+test("the reason for an exercise is saved with it, so it can be found and read again", () => {
+  const steps = [
+    { title: "Make dots", text: "Ten pairs." },
+    { title: "Join them", text: "One stroke." },
+  ];
+  const purpose = { trains: "Hand control", usedFor: "Clean outlines", ignore: "Missing the dot" };
+  const saved = asText({ kind: "steps", title: "Lines", purpose, steps });
+  expect(saved).toContain("Hand control");
+  expect(saved).toContain("Clean outlines");
+  expect(saved).toContain("Missing the dot");
+  // Cards from before this have none.
+  expect(asText({ kind: "steps", title: "Lines", steps })).toStartWith("## 1. Make dots");
 });

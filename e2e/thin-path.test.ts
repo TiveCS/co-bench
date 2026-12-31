@@ -575,7 +575,7 @@ test.concurrent.each([
     const roadmap = tab.getByRole("region", { name: "Roadmap" });
     await ask(tab, "Drawing");
     await goal.waitFor();
-    await tab.getByText("Pick one, or type your own below").waitFor();
+    await tab.getByText("Pick one", { exact: true }).waitFor();
     await shot("40-interview");
     await tab.getByRole("radio", { name: "Draw my own anime character" }).click();
     await tab.getByRole("button", { name: "Next", exact: true }).click();
@@ -1072,6 +1072,71 @@ test.concurrent(
     await send.click();
     await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
     expect(errors).toEqual([]);
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "every question offers to type an own answer",
+  async () => {
+    const { tab, server, errors, shot, second } = await withQuestions("own");
+    const box = tab.getByPlaceholder("Type your own answer");
+    const next = tab.getByRole("button", { name: "Next", exact: true });
+    await tab.getByRole("radio", { name: "Type my own answer" }).click();
+    await tab.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+    expect(await next.isDisabled()).toBe(true);
+    await tab.keyboard.type("Only Sunday");
+    await shot("98-own-answer");
+    await next.click();
+
+    await second.waitFor();
+    await tab.getByRole("button", { name: "Back", exact: true }).click();
+    expect(await tab.getByRole("radio", { name: "Type my own answer" }).isChecked()).toBe(true);
+    expect(await box.inputValue()).toBe("Only Sunday");
+    await box.press("Enter");
+
+    await second.waitFor();
+    await tab.getByRole("checkbox", { name: "Clean lines" }).click();
+    await tab.getByRole("checkbox", { name: "Type my own answer" }).click();
+    await tab.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+    await tab.keyboard.type("hands");
+    await tab.keyboard.press("Enter");
+    await tab
+      .getByText(
+        "You said: How much time do you have? Only Sunday / What do you want first? Clean lines, hands",
+        { exact: true },
+      )
+      .waitFor();
+    expect(errors).toEqual([]);
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
+  "an exercise says what it trains, on its card and in the roadmap",
+  async () => {
+    const server = start("purpose", 60, true);
+    for (const width of [1280, 390]) {
+      const { tab, errors, shot } = await open(server.url, width, 800);
+      if (width === 1280) {
+        await ask(tab, "Drawing");
+        const skip = tab.getByRole("button", { name: "Skip", exact: true });
+        await skip.click();
+        await skip.click();
+        await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+        await tab.getByText("Trains: Hand control").waitFor();
+        await shot("99-task-purpose");
+        await ask(tab, "Show me how to draw a hand");
+      }
+      const card = tab.getByRole("region", { name: "Hand from boxes" });
+      await card.getByText("Seeing big shapes first").waitFor();
+      await card.getByText("Shaky lines").waitFor();
+      await shot("99-card-purpose");
+      expect(errors).toEqual([]);
+      await tab.close();
+    }
     await server.stop(true);
   },
   60_000,
