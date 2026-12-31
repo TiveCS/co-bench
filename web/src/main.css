@@ -17,6 +17,24 @@ body {
   line-height: 1.5;
 }
 
+/* stealth.pm keeps running text gray and only bold text bright. Answers are read from start to end, so here all of it is
+   bright, and what matters gets the stroke of stealth.pm's own marker. */
+[data-prose].reading,
+[data-prose].reading blockquote {
+  color: var(--fg);
+}
+[data-prose].reading :is(strong, b) {
+  font-weight: 600;
+}
+[data-prose].marked :is(p, li, td) > :is(strong, b) {
+  margin: 0 -0.12em;
+  padding: 0 0.12em;
+  border-radius: 0.2em;
+  background: color-mix(in oklab, var(--info) 22%, transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 /* stealth.pm's code colors are gray only. These use its own status colors, so keywords and text stand apart. */
 .sh-keyword {
   color: var(--info);

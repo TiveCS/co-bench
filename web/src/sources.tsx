@@ -493,6 +493,7 @@ function SavedText({ source }: { source: Source }) {
     <div className="pb-8">
       {typeof saved === "string" ? (
         <Markdown
+          plain
           // The text names its pictures by number. They come from the library, also when the page is gone.
           text={saved.replaceAll(
             /\]\(picture:(\d+)\)/g,
