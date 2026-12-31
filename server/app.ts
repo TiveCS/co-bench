@@ -2,9 +2,10 @@ import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { SPACE_PURPOSES } from "../shared/space-purpose.ts";
 import { z } from "zod";
-import { EFFORTS, MAX_FACT, type Space } from "../shared/types.ts";
+import { EFFORTS, MAX_FACT, type Session, type Space } from "../shared/types.ts";
 import type { Agent } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
+import { type Access, Lock } from "./lock.ts";
 import type { Reader } from "./reader.ts";
 import { SkillError, type Skills } from "./skills.ts";
 import type { Image, Store } from "./store.ts";
@@ -18,12 +19,19 @@ type Config = {
   skills: Skills;
   page: HTMLBundle;
   port: number;
+  access?: Access;
   development?: boolean;
 };
 
 const JAPANESE_FONT = dirname(
   Bun.resolveSync("@fontsource-variable/noto-sans-jp/index.css", import.meta.dir),
 );
+
+/** Often enough that no web server in between ends a quiet connection. */
+const BEAT = 20_000;
+
+/** Only a web server in front of Co-Bench adds these. */
+const FORWARDED = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"];
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
@@ -72,24 +80,58 @@ const picture = ({ bytes, type }: Image) =>
       "content-type": type,
       "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
       "x-content-type-options": "nosniff",
-      "cache-control": "max-age=31536000, immutable",
+      "cache-control": "private, max-age=31536000, immutable",
     },
   });
 
-export function serve({ store, agent, reader, skills, page, port, development = false }: Config) {
+const refuse = (error: string) => Response.json({ error }, { status: 403 });
+
+export function serve({
+  store,
+  agent,
+  reader,
+  skills,
+  page,
+  port,
+  access = { address: null, password: null },
+  development = false,
+}: Config) {
+  const lock = new Lock(store, access.password);
   const turns = new Turns(store, agent, reader, skills);
 
   /** Other websites open in the same browser must not reach this program, by any name for this computer. */
-  const local =
+  const ours =
     <R extends Request>(handler: (req: R) => Response | Promise<Response>) =>
     (req: R) => {
       const { host } = new URL(req.url);
       const origin = req.headers.get("origin");
-      const known = [`localhost:${server.port}`, `127.0.0.1:${server.port}`];
-      if (!known.includes(host) || (origin && !known.includes(origin.replace("http://", ""))))
-        return new Response("Forbidden", { status: 403 });
+      const known = ["localhost", "127.0.0.1"].map(
+        (name) => new URL(`http://${name}:${server.port}`),
+      );
+      if (access.address) known.push(access.address);
+      if (!lock.on && FORWARDED.some((name) => req.headers.has(name)))
+        return refuse(
+          "Co-Bench has no password yet. Set CO_BENCH_URL and CO_BENCH_PASSWORD in its .env file, then start it again.",
+        );
+      if (
+        !known.some((url) => url.host === host) ||
+        (origin && !known.some((u) => u.origin === origin))
+      )
+        return refuse(
+          "Co-Bench does not know this address. Set it as CO_BENCH_URL in its .env file.",
+        );
       return handler(req);
     };
+
+  /** For everything that shows or changes the library. */
+  const local = <R extends Request>(handler: (req: R) => Response | Promise<Response>) =>
+    ours(async (req: R) => {
+      if (!lock.allows(req)) return Response.json({ error: "Sign in to go on." }, { status: 401 });
+      const res = await handler(req);
+      // Nothing between here and the user's browser may keep a copy.
+      if (!res.headers.has("cache-control")) res.headers.set("cache-control", "private, no-store");
+      return res;
+    });
 
   /** Reads the input, does the work, and answers with the skills as they are now. */
   const withSkills = <T>(input: z.ZodType<T>, work: (value: T) => void | Promise<void>) =>
@@ -132,7 +174,7 @@ export function serve({ store, agent, reader, skills, page, port, development = 
     routes: {
       "/": page,
       "/fonts/noto-sans-jp/*": {
-        GET: local(async (req) => {
+        GET: ours(async (req) => {
           const name = new URL(req.url).pathname.replace("/fonts/noto-sans-jp/", "");
           const known = name === "index.css" || /^files\/[\w-]+\.woff2$/.test(name);
           const file = Bun.file(join(JAPANESE_FONT, name));
@@ -140,6 +182,25 @@ export function serve({ store, agent, reader, skills, page, port, development = 
             ? new Response(file, { headers: { "cache-control": "max-age=604800" } })
             : notFound();
         }),
+      },
+      "/api/session": {
+        GET: ours((req) =>
+          Response.json({ locked: lock.on, signedIn: lock.allows(req) } satisfies Session, {
+            headers: { "cache-control": "no-store" },
+          }),
+        ),
+        POST: ours(async (req) => {
+          const tried = lock.signIn(req, (await field(req, "password", 200)) ?? "");
+          return "error" in tried
+            ? Response.json({ error: tried.error }, { status: tried.status })
+            : new Response(null, { status: 204, headers: { "set-cookie": tried.cookie } });
+        }),
+      },
+      "/api/session/end": {
+        POST: ours(
+          (req) =>
+            new Response(null, { status: 204, headers: { "set-cookie": lock.signOut(req) } }),
+        ),
       },
       "/api/login": { GET: local(async () => Response.json(await agent.login())) },
       "/api/usage": {
@@ -385,7 +446,7 @@ export function serve({ store, agent, reader, skills, page, port, development = 
             headers: {
               "content-type": attachment.isImage ? "image/webp" : "application/octet-stream",
               "x-content-type-options": "nosniff",
-              "cache-control": "max-age=31536000, immutable",
+              "cache-control": "private, max-age=31536000, immutable",
               ...(!attachment.isImage && {
                 "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name)}`,
               }),
@@ -397,17 +458,33 @@ export function serve({ store, agent, reader, skills, page, port, development = 
         GET: inSpace((space, req) => {
           server.timeout(req, 0);
           let end = () => {};
+          let beat: Timer;
           const stream = new ReadableStream({
             start(controller) {
               controller.enqueue(": open\n\n");
               end = turns.listen(space.id, (turn) =>
                 controller.enqueue(`data: ${JSON.stringify(turn)}\n\n`),
               );
+              beat = setInterval(() => {
+                if (lock.allows(req)) return controller.enqueue(": still here\n\n");
+                // Signed out in another tab, or the days are over.
+                clearInterval(beat);
+                end();
+                controller.close();
+              }, BEAT);
             },
-            cancel: () => end(),
+            cancel: () => {
+              clearInterval(beat);
+              end();
+            },
           });
           return new Response(stream, {
-            headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+            headers: {
+              "content-type": "text/event-stream",
+              "cache-control": "no-store",
+              // Without this, nginx holds the answer back until it is finished.
+              "x-accel-buffering": "no",
+            },
           });
         }),
       },

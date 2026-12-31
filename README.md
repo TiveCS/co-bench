@@ -25,8 +25,25 @@ Claude Desktop is not needed, only Claude Code in the terminal. Follow the same 
 in, press `c` to copy the link and open it in the browser on your own computer. Start Co-Bench inside `tmux`, so it keeps
 running after you disconnect.
 
-Co-Bench has no password, so it only answers the computer it runs on. Never open its port to the internet. Reach it with
-`ssh -L 4747:localhost:4747 you@your-server`, then open http://localhost:4747. YouTube may refuse requests from a server.
+Co-Bench only answers the computer it runs on. YouTube may refuse requests from a server. There are two ways to open it from
+your own computer or phone. Never open port 4747 itself to the internet.
+
+- **Without a password:** run `ssh -L 4747:localhost:4747 you@your-server`, then open http://localhost:4747.
+- **On your own address, with a password:** set `CO_BENCH_URL` and `CO_BENCH_PASSWORD` in `.env`, then start Co-Bench again.
+  Point the address to your server and put a web server in front, for example [Caddy](https://caddyserver.com), which also
+  takes care of https. Its whole `Caddyfile`:
+
+  ```
+  bench.example.com {
+      reverse_proxy localhost:4747
+  }
+  ```
+
+  With nginx, pass the visitor's address on (`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`), so one
+  person's wrong passwords do not make everyone wait, and allow uploads (`client_max_body_size 50m;`).
+
+You stay signed in for 30 days on each device. Sign out under "About you". A new password signs every device out. After five
+wrong passwords, that visitor has to wait.
 
 ## Where your files are
 
