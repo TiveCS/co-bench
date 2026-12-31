@@ -1,3 +1,5 @@
+import { ArticleIcon } from "@phosphor-icons/react/dist/csr/Article";
+import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { useEffect, useState } from "react";
 import type { SearchHit, Source } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
@@ -18,8 +20,16 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 import { api } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
 
-const subtitle = (s: Source) =>
-  [s.kind === "video" ? "Video" : "Web page", ...s.labels].join(" · ");
+function Subtitle({ source }: { source: Source }) {
+  const [Icon, kind] =
+    source.kind === "video" ? [PlayCircleIcon, "Video"] : [ArticleIcon, "Web page"];
+  return (
+    <>
+      <Icon size={16} className="me-1.5 inline-block align-[-3px]" aria-hidden />
+      {[kind, ...source.labels].join(" · ")}
+    </>
+  );
+}
 
 export function SourceCard({
   source,
@@ -43,7 +53,7 @@ export function SourceCard({
             {source.title}
           </MorphDialogTitle>
           <MorphDialogSubtitle className="mt-1 text-[14px] text-fg-2">
-            {subtitle(source)}
+            <Subtitle source={source} />
           </MorphDialogSubtitle>
         </span>
       </MorphDialogTrigger>
@@ -55,7 +65,7 @@ export function SourceCard({
               {source.title}
             </MorphDialogTitle>
             <MorphDialogSubtitle className="text-[15px] text-fg-2">
-              {subtitle(source)}
+              <Subtitle source={source} />
             </MorphDialogSubtitle>
           </div>
           <MorphDialogFade className="flex flex-col items-start gap-4">

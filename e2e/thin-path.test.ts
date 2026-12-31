@@ -9,12 +9,13 @@ import { Store } from "../server/store.ts";
 import page from "../web/index.html";
 
 // Set SHOTS to a folder to keep screenshots.
+// Set CHROMIUM_PATH to use a browser that Playwright did not install.
 const shots = process.env.SHOTS;
 let dir: string;
 let browser: Browser;
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "co-bench-e2e-"));
-  browser = await chromium.launch();
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 });
 afterAll(async () => {
   await browser?.close();

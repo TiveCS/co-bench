@@ -1,3 +1,6 @@
+import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
+import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
@@ -232,7 +235,10 @@ function SpaceScreen({
 
   const suggestions = view?.sources.length
     ? []
-    : ["Find good beginner sources", "What should I learn first?"];
+    : [
+        { text: "Find good beginner sources", Icon: MagnifyingGlassIcon },
+        { text: "What should I learn first?", Icon: CompassIcon },
+      ];
   const prompt = (
     <div className="flex w-full flex-col gap-3">
       {error && <Callout tone="danger">{error}</Callout>}
@@ -249,9 +255,14 @@ function SpaceScreen({
       />
       {!turns.length && !!suggestions.length && (
         <Suggestions onPick={(text) => void ask(text)}>
-          {suggestions.map((s) => (
-            <Suggestion key={s} prompt={s} className="h-10 text-[15px]">
-              {s}
+          {suggestions.map(({ text, Icon }) => (
+            <Suggestion
+              key={text}
+              prompt={text}
+              icon={<Icon size={16} />}
+              className="h-10 text-[15px]"
+            >
+              {text}
             </Suggestion>
           ))}
         </Suggestions>
@@ -275,6 +286,7 @@ function SpaceScreen({
         </div>
         <Button
           variant="secondary"
+          leadingIcon={<BooksIcon size={16} />}
           onClick={() => setLibrary(true)}
         >{`Library, ${view?.sources.length ?? 0}`}</Button>
       </header>
