@@ -43,7 +43,7 @@ import { api } from "./api.ts";
 import { Arrive } from "./arrive.tsx";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
-import { Cards } from "./cards.tsx";
+import { Cards, type OpenSource } from "./cards.tsx";
 import { SpaceMenu } from "./space-menu.tsx";
 import { PurposeList } from "./space-purpose.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
@@ -747,6 +747,13 @@ function SpaceScreen({
     onDismiss: (w: Worker) => change(api.worker(space.id, w.id, "dismiss")),
     onReport: setReport,
   };
+  const openSource: OpenSource = (id) => {
+    const source = view?.sources.find((s) => s.id === id);
+    if (source?.hasCopy) return () => setReading(source);
+    const link = source && opens(source);
+    return link ? () => window.open(link, "_blank", "noopener") : undefined;
+  };
+
   const prompt = (
     <div className="flex w-full flex-col gap-3">
       {problem}
@@ -1024,6 +1031,7 @@ function SpaceScreen({
                     onInbox={() => setLibrary("inbox")}
                     tick={tickReviewed}
                     onAsk={(question) => void ask(question)}
+                    openSource={openSource}
                     onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
                   />
                   {i === turns.length - 1 && questions && (
@@ -1139,6 +1147,7 @@ function Reply({
   tick,
   onRetry,
   onAsk,
+  openSource,
 }: {
   turn: Turn;
   /** It came in while the page was open. */
@@ -1154,6 +1163,7 @@ function Reply({
   tick: (card: CardOf<"review">) => React.ReactNode;
   onRetry?: () => void;
   onAsk: (question: string) => void;
+  openSource: OpenSource;
 }) {
   const cards = (
     <Cards
@@ -1163,6 +1173,7 @@ function Reply({
       kept={kept}
       roadmap={roadmap}
       tick={tick}
+      openSource={openSource}
       onKeep={turn.status === "running" ? undefined : onKeep}
     />
   );

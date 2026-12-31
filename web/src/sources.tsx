@@ -21,7 +21,7 @@ import { Combobox } from "@/components/ui/combobox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { HighlightMatch } from "@/components/ui/highlight-match";
 import { IconButton } from "@/components/ui/icon-button";
-import { Lightbox, LightboxTrigger } from "@/components/ui/lightbox";
+import { LightboxTrigger } from "@/components/ui/lightbox";
 import {
   MorphDialog,
   MorphDialogContent,
@@ -42,6 +42,7 @@ import { Inbox } from "./inbox.tsx";
 import { hasLabels, LabelFilter } from "./label-filter.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Masonry } from "./masonry.tsx";
+import { PictureCarousel, PictureViewer, type Shown } from "./pictures.tsx";
 
 const KINDS = {
   page: { Icon: ArticleIcon, name: "Web page", open: "Open page", read: "Read saved copy" },
@@ -105,6 +106,7 @@ export function SourceCard({
 }) {
   const [open, setOpen] = useState(false);
   const link = opens(source);
+  const pictures = picturesOf(source);
   const image = source.hasImage && (
     <MorphDialogImage aspect="8 / 5">
       <img
@@ -128,7 +130,15 @@ export function SourceCard({
         </span>
       </MorphDialogTrigger>
       <MorphDialogContent width={520}>
-        {image}
+        {!!pictures.length && (
+          <MorphDialogImage aspect="8 / 5">
+            <PictureCarousel
+              label={`Pictures of ${source.title}`}
+              pictures={pictures}
+              cover={source.hasImage && !source.pages ? "object-cover" : undefined}
+            />
+          </MorphDialogImage>
+        )}
         <div className="flex flex-col gap-3 p-4">
           <div>
             <MorphDialogTitle className="text-[22px] leading-7 font-medium">
@@ -143,7 +153,6 @@ export function SourceCard({
             {!source.hasCopy && NO_COPY[source.kind] && (
               <Callout tone="note">{NO_COPY[source.kind]}</Callout>
             )}
-            {!!source.pictures.length && <Pictures source={source} />}
             <div className="flex flex-wrap gap-2">
               {link && (
                 <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
@@ -186,29 +195,23 @@ export function SourceCard({
   );
 }
 
-/** What is inside a saved page. Each opens large. */
-function Pictures({ source }: { source: Source }) {
-  return (
-    <Lightbox
-      images={source.pictures.map(({ caption, width, height }, i) => ({
-        src: api.picture(source.spaceId, source.id, i + 1),
-        alt: caption || `Picture ${i + 1}`,
-        width,
-        height,
-      }))}
-    >
-      <div className="grid w-full grid-cols-4 gap-2">
-        {source.pictures.map((_, i) => (
-          <LightboxTrigger
-            key={i}
-            index={i}
-            className="aspect-square overflow-hidden rounded-lg bg-white"
-            imgClassName="size-full object-contain"
-          />
-        ))}
-      </div>
-    </Lightbox>
-  );
+/** Everything there is to see of a source: its cover and the pictures inside, or the pages of a PDF. */
+function picturesOf(source: Source): Shown[] {
+  if (source.pages)
+    return Array.from({ length: source.pages }, (_, i) => ({
+      src: api.picture(source.spaceId, source.id, i + 1),
+      alt: `Page ${i + 1} of ${source.title}`,
+    }));
+  return [
+    ...(source.hasImage ? [{ src: api.image(source), alt: source.title }] : []),
+    ...source.pictures.map(({ caption, width, height }, i) => ({
+      src: api.picture(source.spaceId, source.id, i + 1),
+      alt: caption || `Picture ${i + 1}`,
+      caption,
+      width,
+      height,
+    })),
+  ];
 }
 
 function FolderCard({
@@ -556,7 +559,7 @@ export function SavedCopy({ source, onClose }: { source: Source | null; onClose:
 }
 
 /** The words of one page, with the page itself a tap away. */
-function PdfPage({ source, page, text }: { source: Source; page: number; text: string }) {
+function PdfPage({ page, text }: { page: number; text: string }) {
   const [seen, setSeen] = useState(false);
   return (
     <section
@@ -570,10 +573,10 @@ function PdfPage({ source, page, text }: { source: Source; page: number; text: s
         </Button>
       </div>
       {seen && (
-        <img
-          src={api.picture(source.spaceId, source.id, page)}
-          alt={`Page ${page} of ${source.title}`}
-          className="min-h-40 w-full rounded-lg border border-line-2 bg-white"
+        <LightboxTrigger
+          index={page - 1}
+          className="min-h-40 w-full border border-line-2 bg-white"
+          imgClassName="h-auto"
         />
       )}
       <p className="text-[16px] leading-7 whitespace-pre-line">
@@ -598,16 +601,24 @@ function SavedText({ source }: { source: Source }) {
   }, [source]);
   if (failed) return <Callout tone="danger">The saved copy could not be opened.</Callout>;
   if (saved === null) return null;
+  const inside = picturesOf(source).slice(source.hasImage && !source.pages ? 1 : 0);
   const pages = source.kind === "pdf" && typeof saved === "string" ? splitPages(saved) : [];
   return (
     <div className="pb-8">
+      {inside.length > 1 && (
+        <div className="mb-6 aspect-[8/5] overflow-hidden rounded-xl border border-line-2">
+          <PictureCarousel label={`Pictures of ${source.title}`} pictures={inside} />
+        </div>
+      )}
       {typeof saved === "string" && pages.length ? (
-        pages.map(({ page, text }) => (
-          <PdfPage key={page} source={source} page={page} text={text} />
-        ))
+        <PictureViewer pictures={inside}>
+          {pages.map(({ page, text }) => (
+            <PdfPage key={page} page={page} text={text} />
+          ))}
+        </PictureViewer>
       ) : typeof saved === "string" ? (
-        <Markdown
-          plain
+        <PageText
+          pictures={inside}
           // The text names its pictures by number. They come from the library, also when the page is gone.
           text={saved.replaceAll(
             /\]\(picture:(\d+)\)/g,
@@ -618,5 +629,35 @@ function SavedText({ source }: { source: Source }) {
         <CardView id={source.cardId!} card={saved} spaceId={source.spaceId} />
       )}
     </div>
+  );
+}
+
+/** The text of a saved page. A tap on a picture in it opens that one large. */
+function PageText({ text, pictures }: { text: string; pictures: Shown[] }) {
+  const [at, setAt] = useState(0);
+  const [open, setOpen] = useState(false);
+  return (
+    <PictureViewer
+      pictures={pictures}
+      index={at}
+      onIndexChange={setAt}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <div
+        role="presentation"
+        className={pictures.length ? "[&_img]:cursor-zoom-in" : undefined}
+        // Only a shortcut. The same pictures are buttons where the source opens.
+        onClick={({ target }) => {
+          if (!(target instanceof HTMLImageElement)) return;
+          const found = pictures.findIndex((p) => p.src === target.getAttribute("src"));
+          if (found < 0) return;
+          setAt(found);
+          setOpen(true);
+        }}
+      >
+        <Markdown plain text={text} />
+      </div>
+    </PictureViewer>
   );
 }

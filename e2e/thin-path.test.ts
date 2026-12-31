@@ -143,9 +143,9 @@ test.concurrent.each([
     await tab.getByRole("button", { name: /^Hands\s*2$/ }).click();
     // A page keeps its own pictures. Each opens large, and Escape steps back one level at a time.
     await tab.getByRole("button", { name: /^漫画の手の描き方/ }).click();
-    await tab.getByRole("button", { name: /指/ }).waitFor();
+    await tab.getByRole("button", { name: "Page 3 of 3" }).click();
     await shot("7-page-pictures");
-    await tab.getByRole("button", { name: /指/ }).click();
+    await tab.getByRole("button", { name: "View 指" }).click();
     const large = tab.getByRole("button", { name: "Zoom in" });
     await large.waitFor();
     await shot("7-picture-large");
@@ -1890,9 +1890,11 @@ test.concurrent.each([
     const second = tab.getByRole("region", { name: "Page 2" });
     await second.getByText("Knuckles sit on a curve").waitFor();
     await second.getByRole("button", { name: "See the page" }).click();
-    const picture = second.getByRole("img", { name: "Page 2 of hands" });
+    const picture = second.getByRole("button", { name: "View Page 2 of hands" });
     await tab.waitForFunction(() =>
-      [...document.images].some((i) => i.alt === "Page 2 of hands" && i.naturalWidth > 500),
+      [...document.querySelectorAll<HTMLImageElement>('[aria-label="Page 2"] img')].some(
+        (i) => i.naturalWidth > 500,
+      ),
     );
     await picture.scrollIntoViewIfNeeded();
     await shot("add-5-read");
@@ -2161,6 +2163,98 @@ test.concurrent.each([
     await openAll();
     await tab.getByRole("button", { name: /^The bones/ }).click();
     await tab.getByRole("button", { name: "Library, 0" }).waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    void server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "pictures can be swiped through and opened large wherever they are (%i wide)",
+  async (width, height) => {
+    const server = start(`pictures-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    const large = tab.getByRole("button", { name: "Zoom in" });
+    const isLarge = async () => {
+      await large.waitFor();
+      // The picture first flies to the middle, and takes no keys until it is there.
+      await tab.waitForTimeout(600);
+    };
+    const close = async () => {
+      await tab.keyboard.press("Escape");
+      await large.waitFor({ state: "detached" });
+    };
+    const inView = (name: string) =>
+      tab.waitForFunction(
+        (label) =>
+          [...document.querySelectorAll(`[aria-label="${label}"]`)].some((el) => {
+            const at = el.getBoundingClientRect();
+            const box = el.closest("section")!.getBoundingClientRect();
+            return at.width > 0 && Math.abs(at.left - box.left) < 2;
+          }),
+        name,
+      );
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "I can't draw hands");
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+
+    // In a source: the cover first, then every picture inside.
+    await tab.getByRole("button", { name: /^漫画の手の描き方/ }).click();
+    const carousel = tab.getByRole("region", { name: "Pictures of 漫画の手の描き方" });
+    await inView("View 漫画の手の描き方");
+    await shot("pic-1-source");
+    await carousel.getByRole("group", { name: /slides$/ }).focus();
+    await tab.keyboard.press("ArrowRight");
+    await inView("View 手のひら");
+    await tab.waitForTimeout(700);
+    // Every picture is as wide as the box, and the one asked for is the one in it.
+    const [box, picture] = await Promise.all([
+      carousel.boundingBox(),
+      carousel.getByRole("button", { name: "View 手のひら" }).boundingBox(),
+    ]);
+    expect(Math.abs(picture!.width - box!.width)).toBeLessThan(2);
+    expect(Math.abs(picture!.x - box!.x)).toBeLessThan(2);
+    await shot("pic-2-next");
+    await carousel.getByRole("button", { name: "View 手のひら" }).click();
+    await isLarge();
+    // Going on in the large view takes the carousel along.
+    await tab.keyboard.press("ArrowRight");
+    await tab.getByText("Photo 3 of 3: 指").waitFor({ state: "attached" });
+    // Fast presses all count.
+    for (const key of ["ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight"])
+      await tab.keyboard.press(key);
+    await tab.waitForTimeout(900);
+    await tab.getByText("Photo 3 of 3: 指").waitFor({ state: "attached" });
+    await shot("pic-3-large");
+    await close();
+    await inView("View 指");
+
+    // In the saved page, a tap on a picture in the text.
+    await tab.getByRole("button", { name: "Read saved copy" }).click();
+    const copy = tab.getByRole("dialog", { name: "漫画の手の描き方" });
+    await copy.getByRole("img", { name: "指" }).last().click();
+    await tab.getByText(/^Photo 2 of 2/).waitFor({ state: "attached" });
+    await close();
+    await shot("pic-4-copy");
+    await tab.keyboard.press("Escape");
+    await copy.waitFor({ state: "detached" });
+
+    // In the steps of an answer, with the way to the source.
+    await ask(tab, "Show me the steps from my source");
+    await tab.getByRole("button", { name: "View Copy picture 1" }).click();
+    await isLarge();
+    await tab.keyboard.press("ArrowRight");
+    await tab.getByText(/^Photo 2 of 2/).waitFor({ state: "attached" });
+    await close();
+    await shot("pic-5-steps");
+    await tab.getByRole("button", { name: "Open the source" }).first().click();
+    await copy.waitFor();
+    await tab.keyboard.press("Escape");
     expect(errors).toEqual([]);
     await tab.close();
     void server.stop(true);

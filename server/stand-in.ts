@@ -556,6 +556,20 @@ export const standIn = (pause = 700): Agent => ({
     const card = SAMPLE_CARDS.find((c) => c.when.test(skill ?? question));
     if (card) {
       await step();
+      if (/ source$/i.test(question) && card.card.kind === "steps") {
+        const { sources } = JSON.parse(tools.list()) as {
+          sources: { id: string; title: string }[];
+        };
+        const sourceId = sources.find((s) => s.title === PAGES[1]!.title)!.id;
+        const from = [1, 2].map((number) => ({
+          title: `Copy picture ${number}`,
+          text: "Look first.",
+          sourceId,
+          picture: number,
+        }));
+        tools.card({ ...card.card, steps: from });
+        return write(card.say);
+      }
       const id = tools.card(card.card).match(/Card id: (\S+)/)?.[1];
       if (id && card.card.kind === "map")
         tools.saveCard({ id, reason: "See what comes next.", labels: ["Path"], folder: "My goal" });
