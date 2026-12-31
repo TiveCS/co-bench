@@ -71,7 +71,12 @@ export function bucketFrom(env: Record<string, string | undefined>): Bucket | nu
   };
   return {
     name,
-    write: async (key, body) => void (await call(client.write(at(key), body as Blob), SLOW)),
+    // Cloudflare R2 compresses text on the way out and then gives no size, so nothing is marked as text.
+    write: async (key, body) =>
+      void (await call(
+        client.write(at(key), body as Blob, { type: "application/octet-stream" }),
+        SLOW,
+      )),
     read: (key) => orNull(call(client.file(at(key)).bytes(), QUICK)),
     size: async (key) => (await orNull(call(client.stat(at(key)), QUICK)))?.size ?? null,
     savedAt: async (key) => (await orNull(call(client.stat(at(key)), QUICK)))?.lastModified ?? null,
