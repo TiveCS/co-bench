@@ -92,8 +92,7 @@ export class LibraryTools {
       .sources(this.#spaceId)
       .filter(
         (s) =>
-          folder === undefined ||
-          isInFolder(s.folder?.toLowerCase() ?? null, tidyFolder(folder)?.toLowerCase() ?? ""),
+          folder === undefined || isInFolder(s.folder?.toLowerCase() ?? null, this.#folder(folder)),
       );
     const end = start + LIST_PAGE;
     return JSON.stringify({
@@ -406,6 +405,36 @@ export class LibraryTools {
     for (const { ids, folder } of moves) {
       this.#onStep({ kind: "organize", detail: folder });
       this.#store.moveSources(this.#spaceId, ids, folder);
+    }
+    return this.outline();
+  }
+
+  /** The folder that is meant, in lower case. An old one can have a slash in its own name. */
+  #folder(written: string): string {
+    const name = written.trim().toLowerCase();
+    return this.#store.sources(this.#spaceId).some((s) => s.folder?.toLowerCase() === name)
+      ? name
+      : (tidyFolder(name) ?? "");
+  }
+
+  /** What is in an inner folder keeps it, unless the new place is an inner folder itself. */
+  moveFolders(moves: { from: string; to: string }[]): string {
+    for (const { from, to } of moves) {
+      const start = this.#folder(from);
+      const goal = tidyFolder(to);
+      const inside = this.#store
+        .sources(this.#spaceId)
+        .filter((s) => isInFolder(s.folder?.toLowerCase() ?? null, start));
+      if (!goal || !inside.length) throw new Error(`There is no folder "${from}".`);
+      this.#onStep({ kind: "organize", detail: goal });
+      for (const [folder, held] of Map.groupBy(inside, (s) => s.folder!)) {
+        const keepsInner = goal === topFolder(goal) && start === topFolder(start);
+        this.#store.moveSources(
+          this.#spaceId,
+          held.map((s) => s.id),
+          keepsInner ? goal + folder.slice(start.length) : goal,
+        );
+      }
     }
     return this.outline();
   }

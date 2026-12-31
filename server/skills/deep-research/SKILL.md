@@ -15,9 +15,9 @@ If no topic is given, use what the conversation is about. If it is still unclear
    When the topic has to be seen being done, such as drawing, speaking or handling a tool, videos are half of the research: call find_videos for each question too, in each of those languages. Look for pages with step pictures as well.
 4. **Open the best ten to fifteen pages.** Prefer the people who made or tested the thing, official documentation and recent dates. Do not rely on search snippets.
 5. **Check what matters.** Confirm each important claim in two independent sources. When sources disagree, find out why. Search once for the strongest argument against your conclusion.
-6. **Save every source that earns its place** with save_source, all in one fitting folder. There is no number to reach, and twelve is the most. Each one fits the user's level and adds something the others do not. For a topic that has to be seen, three to six of them are videos, from different teachers. Pick videos by title, teacher, length, views and description. You have not watched them, so say what they cover, not how good they are.
+6. **Save every source that earns its place** with save_source, all in one folder that fits the library's own rules. There is no number to reach, and twelve is the most. Each one fits the user's level and adds something the others do not. For a topic that has to be seen, three to six of them are videos, from different teachers. Pick videos by title, teacher, length, views and description. You have not watched them, so say what they cover, not how good they are.
    Leave up to ten other good ones with add_to_inbox. Drop the weak and repeated ones.
-7. **Write the findings** as one note with save_note, in the same folder, in this order:
+7. **Write the findings** as one note with save_note, in the folder where notes on this subject go, in this order:
    - The answer, in two or three sentences.
    - What it means for this user, as steps they can start today.
    - One section for each smaller question, short, with a link after each claim: [name](address).

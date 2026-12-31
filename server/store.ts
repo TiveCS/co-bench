@@ -959,6 +959,8 @@ export class Store {
     );
     const top = topFolder(name);
     return (
+      // A folder from before folders could hold folders can have a slash in its own name.
+      known.get(wanted.trim().toLowerCase()) ??
       known.get(name.toLowerCase()) ??
       (known.get(top.toLowerCase()) ?? top) + name.slice(top.length)
     );
@@ -1075,7 +1077,9 @@ export class Store {
       return {
         source,
         text,
-        heading: normalize([source.title, source.reason, ...source.labels].join(" ")),
+        heading: normalize(
+          [source.title, source.reason, ...source.labels, source.folder ?? ""].join(" "),
+        ),
         body: normalize(text),
       };
     });

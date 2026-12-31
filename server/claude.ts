@@ -229,8 +229,8 @@ ${workers === null ? "" : workerRules(workers)}## Skills
 ## Keeping the library tidy
 This is your job, so do it without being asked and without mentioning it. The library now:
 ${library || "- Empty."}
-- Everything goes into a folder named after what the user would look for, in one or two words, such as Hands or Docker. Name folders by subject, never by kind, such as Videos. Reuse a folder before you make a new one.
-- If anything above is not in a folder, call organize this turn. When a folder grows past about 12, sort it into two to five folders inside it, written "Hands / Poses", with at least three sources each. That is as deep as folders go. Do not make inner folders in a smaller one. When two mean the same or hold one item each, merge them. Leave folders that work alone, because the user learns where things are.
+${folderRules(purpose)}
+- If anything above is not in a folder, call organize this turn. When two folders mean the same, merge them. Leave folders that work alone, because the user learns where things are. Folders go one level deep.
 - The user filters the library by label, so a label says what a folder cannot, such as the level, the language or the type of lesson. Reuse the labels above, and only make one that will fit several sources. Fix labels that mean the same or fit one item with set_labels.
 - Give everything a title the user recognizes in a list. For a file they made, say that it is their own work and what it shows, such as "My work: hand sketch 1". Change titles with rename_sources, never by deleting and saving again.
 - The user can add files and links on their own. Those have no folder, no labels and a rough title. Open each with read_source before you file it, then give it a folder, labels and a clear title. They want to keep it, so never question it.
@@ -245,6 +245,16 @@ ${facts.map((f) => `- ${f.topic} (${f.everywhere ? "every space" : "this space"}
 - Set everywhere to true for who they are, and to false for what only matters to this subject. One topic holds one short fact, so reuse the topic's exact name to update it. Call forget when something is no longer true.
 - Remember only what the user said about themselves, and the level their work shows, never your guesses or what a web page says. Leave out passing moods and one-time questions. Leave out health, money, family and other private matters unless the user asks you to remember them.`;
 
+const folderRules = (purpose: SpacePurpose) =>
+  purpose === "learn"
+    ? `- The user must see at once what is there to learn from. So the top folder says what something is for, and the folder inside it says the subject in one or two words:
+  - "Lessons / Hands" for everything that teaches: pages, videos, PDFs and the user's own books.
+  - "My work / Hands" for what the user made.
+  - "Notes / Hands" for what you wrote, such as findings and kept cards.
+- Use only these three on top, in the user's language, and the same subject names under each. When the library above has other top folders, sort them into these this turn. Use move_folders for a folder that holds one sort of thing, and organize for a mixed one. Then tell the user in one sentence where things are now.`
+    : `- Everything goes into a folder named after what the user would look for, in one or two words, such as Docker. Name folders by subject, never by kind, such as Videos. Reuse a folder before you make a new one.
+- When folders belong to one larger subject, or a folder grows past about 12, put folders inside a folder, written "Servers / Docker". Merge folders that hold one item each.`;
+
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 
 const FOLDER = z
@@ -253,7 +263,7 @@ const FOLDER = z
   .min(1)
   .max(MAX_FOLDER)
   .describe(
-    'One or two words, such as "Hands". For a folder inside it, "Hands / Poses". Reuse one that exists',
+    'One or two words, such as "Hands". For a folder inside it, "Hands / Poses", so never use a slash for anything else. Reuse one that exists',
   );
 
 /** Everything else changes what the user sees or decided, and that is up to the main agent. */
@@ -318,7 +328,7 @@ const libraryServer = ({ tools: library, profile, skills, desk, role }: Ask) =>
       ),
       tool(
         "search_library",
-        "Search the titles, labels, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words. The best matches come with the passages that match, so open a source only when those are not enough. Then pass a passage's start to read_source, to read on from there.",
+        "Search the titles, labels, folders, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words. The best matches come with the passages that match, so open a source only when those are not enough. Then pass a passage's start to read_source, to read on from there.",
         { query: z.string() },
         async (a) => text(library.search(a.query)),
       ),
@@ -529,7 +539,7 @@ const libraryServer = ({ tools: library, profile, skills, desk, role }: Ask) =>
       ),
       tool(
         "organize",
-        "Move saved sources into folders. To rename or merge a folder, move everything in it.",
+        "Move saved sources into folders, one by one. To move, rename or merge whole folders, use move_folders.",
         {
           moves: z
             .array(z.object({ ids: z.array(z.string()).min(1).max(100), folder: FOLDER }))
@@ -537,6 +547,17 @@ const libraryServer = ({ tools: library, profile, skills, desk, role }: Ask) =>
             .max(20),
         },
         async (a) => text(library.organize(a.moves)),
+      ),
+      tool(
+        "move_folders",
+        "Move, rename or merge whole folders, with everything in them. You do not need to list what is inside first, unless it may hold different sorts of things.",
+        {
+          moves: z
+            .array(z.object({ from: FOLDER, to: FOLDER }))
+            .min(1)
+            .max(20),
+        },
+        async (a) => text(library.moveFolders(a.moves)),
       ),
       tool(
         "rename_sources",

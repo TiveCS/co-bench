@@ -18,7 +18,7 @@ If you do not know their goal and what they can do today, ask first with ask_use
    When the space is not for learning, look for how people really did this, such as finished projects and official guides, in place of courses.
 
 5. Search once for what goes wrong with the popular order, such as where beginners quit.
-6. Save the ones you build on with save_source, all in one folder named after the goal. Read only parts of a page you need, and never use a page you could not open.
+6. Save the ones you build on with save_source, in folders that fit the library's own rules. Read only parts of a page you need, and never use a page you could not open.
    When the skill has to be seen, also save a video for each task of the first stage that one can show, and set it as the sourceId of that task.
 
 ## Learn how to teach it

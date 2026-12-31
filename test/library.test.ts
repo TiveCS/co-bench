@@ -882,7 +882,7 @@ test("pictures inside a page can be shown, looked at, and go when the page goes"
   expect(steps(3)).toThrow("picture:3");
 });
 
-test("a folder can hold folders, one level deep, without splitting names like UI/UX", () => {
+test("a folder can hold folders, one level deep, typed with or without spaces", () => {
   const tools = new LibraryTools(
     store,
     () => Promise.reject(new Error("no web")),
@@ -895,8 +895,8 @@ test("a folder can hold folders, one level deep, without splitting names like UI
   expect(save("b", "hands / Poses")).toBe("Hands / Poses");
   expect(save("c", "HANDS /  poses ")).toBe("Hands / Poses");
   expect(save("d", "Hands / Poses / Fists")).toBe("Hands / Poses/Fists");
-  expect(save("e", "UI/UX")).toBe("UI/UX");
-  expect(save("f", "Eyes / ")).toBe("Eyes");
+  expect(save("e", "eyes/lashes")).toBe("eyes / lashes");
+  expect(save("f", "Noses / ")).toBe("Noses");
   expect(save("g", " / ")).toBe(null as never);
   expect(save("h", "Feet / Toes")).toBe("Feet / Toes");
   // The folder around it is known, even when nothing is directly in it.
@@ -905,9 +905,16 @@ test("a folder can hold folders, one level deep, without splitting names like UI
   expect(outline).toContain(
     "- Hands: 4, 1 of them not in an inner folder\n  - Hands / Poses/Fists: 1\n  - Hands / Poses: 2",
   );
-  expect(outline).toContain("- UI/UX: 1");
   expect(JSON.parse(tools.list("hands")).total).toBe(4);
-  expect(JSON.parse(tools.list("Hands / poses")).total).toBe(2);
+  expect(JSON.parse(tools.list("Hands/poses")).total).toBe(2);
+  // An old folder with a slash in its name is still found, reused and moved as one.
+  const database = new Database(join(dir, "library.db"));
+  database.run("UPDATE sources SET folder = 'UI/UX' WHERE title = 'a'");
+  database.close();
+  expect(save("j", "ui/ux")).toBe("UI/UX");
+  expect(JSON.parse(tools.list("UI/UX")).total).toBe(2);
+  tools.moveFolders([{ from: "ui/ux", to: "Design" }]);
+  expect(JSON.parse(tools.list("Design")).total).toBe(2);
 });
 
 test("the overview counts each space's library, and its search looks through all of them", () => {
@@ -933,10 +940,40 @@ test("the overview counts each space's library, and its search looks through all
       answering: false,
     },
   ]);
+  // A folder's name finds what is in it.
+  expect(store.search(space, "heads").map((h) => h.source.title)).toEqual(["Eye"]);
   // A shared source is found once, with the space that saved it.
   expect(store.search(null, "palm").map((h) => [h.source.title, h.source.from])).toEqual([
     ["Palm", "Drawing"],
   ]);
   store.deleteSpace(space);
   expect(store.overview().map((s) => s.space.name)).toEqual(["Anatomy"]);
+});
+
+test("whole folders move at once, and refuse a name that is not there", () => {
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  const folders = () =>
+    store
+      .sources(space)
+      .map((s) => `${s.title}: ${s.folder}`)
+      .toSorted();
+  for (const [title, folder] of [
+    ["a", "Hands"],
+    ["b", "Hands / Poses"],
+    ["c", "Eyes"],
+  ] as const)
+    store.saveSource(space, source({ title, folder, url: `https://example.com/${title}` }));
+  tools.moveFolders([{ from: "eyes", to: "Lessons / Eyes" }]);
+  tools.moveFolders([{ from: "HANDS", to: "Bodies" }]);
+  expect(folders()).toEqual(["a: Bodies", "b: Bodies / Poses", "c: Lessons / Eyes"]);
+  tools.moveFolders([{ from: "Bodies", to: "Lessons / Hands" }]);
+  expect(folders()).toEqual(["a: Lessons / Hands", "b: Lessons / Hands", "c: Lessons / Eyes"]);
+  tools.moveFolders([{ from: "Lessons / Eyes", to: "Faces" }]);
+  expect(folders()[2]).toBe("c: Faces");
+  expect(() => tools.moveFolders([{ from: "Feet", to: "Lessons / Feet" }])).toThrow("no folder");
 });

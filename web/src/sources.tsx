@@ -358,11 +358,17 @@ export function Library({
                   }}
                 />
                 <p className="-mt-2 text-[14px] text-fg-2">
-                  For a folder inside another, type “Hands / Poses”.
+                  For a folder inside another, type “Lessons/Hands”.
                 </p>
               </>
             }
           />
+          {!browsing && source.folder && (
+            <p className="flex items-center gap-1.5 px-3 text-[14px] leading-5 text-fg-2">
+              <FolderIcon size={16} className="shrink-0" aria-hidden />
+              <span className="min-w-0 truncate">{source.folder}</span>
+            </p>
+          )}
           {excerpt && (
             <p className="px-3 pb-2 text-[14px] leading-5 text-fg-2">
               <HighlightMatch text={excerpt} query={wanted} />

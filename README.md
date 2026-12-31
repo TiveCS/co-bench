@@ -69,7 +69,7 @@ They are saved right away without Claude, and the agent sorts them into folders 
 A PDF is kept whole, together with its text, so the agent can quote it by page and look at the drawings on a page. A scan
 has no text to search, but the agent can still look at its pages. A PDF with a password cannot be added.
 
-Folders can hold folders, one level deep. Type "Hands / Poses" as the folder of a source to make one. "All spaces", in the
+Folders can hold folders, one level deep. Type "Lessons/Hands" as the folder of a source to make one. "All spaces", in the
 three dots menu, shows what every space holds and searches all their libraries at once.
 
 ## Reviews of your work

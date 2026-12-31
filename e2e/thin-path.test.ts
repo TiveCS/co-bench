@@ -1463,6 +1463,8 @@ test.concurrent(
     await password.waitFor();
     await password.fill("a-long-password-1");
     await signIn.click();
+    // The password box counts as a text box too, until it is gone.
+    await password.waitFor({ state: "detached" });
     await tab.getByRole("textbox").waitFor();
     expect(await tab.getByRole("textbox").inputValue()).toBe("half a question");
     expect(cookies).toHaveLength(1);
@@ -2094,7 +2096,7 @@ test.concurrent.each([
     await tab.getByRole("button", { name: "Library, 2" }).click();
     await tab.getByRole("button", { name: /^Hands\s*2$/ }).click();
     await tab.getByRole("button", { name: /^Hands built from boxes/ }).click();
-    await tab.getByRole("combobox", { name: "Folder" }).fill("hands / Boxes");
+    await tab.getByRole("combobox", { name: "Folder" }).fill("hands/Boxes");
     await tab.getByRole("option", { name: /Create/ }).click();
     await shot("all-1-move");
     // The open folder now shows the inner one, and going back leads up one level at a time.
@@ -2106,6 +2108,20 @@ test.concurrent.each([
     await shot("all-2-inner");
     await tab.getByRole("button", { name: "All folders" }).click();
     await tab.getByRole("button", { name: /^Hands\s*2$/ }).waitFor();
+    // A label and a search also find what is in an inner folder, and say where it is.
+    const found = tab.getByRole("button", { name: /^Hands built from boxes/ });
+    await tab.getByRole("button", { name: /^Beginner/ }).click();
+    await found.waitFor();
+    await tab.getByText("Hands / Boxes").waitFor();
+    await shot("all-2-label");
+    await tab.getByRole("button", { name: /^Beginner/ }).click();
+    await found.waitFor({ state: "detached" });
+    await tab.getByLabel("Search the library").fill("Hands Boxes");
+    await found.waitFor();
+    await tab.getByText("Hands / Boxes").waitFor();
+    // The first Escape empties the search, and the second closes the library.
+    await tab.keyboard.press("Escape");
+    await found.waitFor({ state: "detached" });
     await tab.keyboard.press("Escape");
 
     await openAll();

@@ -1,4 +1,4 @@
-/** A folder inside another is written with its parent: "Hands / Poses". "UI/UX", without the spaces, is one name. */
+/** A folder inside another is kept with its parent: "Hands / Poses". The user can type it with or without the spaces. */
 const SPLIT = " / ";
 const LONGEST = 30;
 export const MAX_FOLDER = LONGEST * 2 + SPLIT.length;
@@ -6,7 +6,7 @@ export const MAX_FOLDER = LONGEST * 2 + SPLIT.length;
 /** Null when there is no name left. Folders go one level deep, so a third name stays part of the second. */
 export function tidyFolder(written: string): string | null {
   const [top, ...rest] = written
-    .split(/(?:^|\s)\/(?=\s|$)/)
+    .split("/")
     .map((name) => name.trim())
     .filter(Boolean);
   if (!top) return null;
