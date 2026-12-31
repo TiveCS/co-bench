@@ -31,6 +31,7 @@ const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) 
 
 const MoveInput = z.object({ folder: z.string().trim().min(1).max(30).nullable() });
 const DismissInput = z.object({ ids: z.array(z.string()).min(1), dismissed: z.boolean() });
+const TickInput = z.object({ id: z.string(), done: z.boolean() });
 const ShelfInput = z.object({ on: z.boolean() });
 const AskInput = z.object({
   question: z.string().trim().max(20_000),
@@ -243,6 +244,14 @@ export function serve({ store, agent, reader, skills, page, port, development = 
             if (!store.putBack(space.id, id)) return notFound();
           } else store.remove(space.id, id);
           return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/roadmap/tick": {
+        POST: inSpace(async (space, req) => {
+          const tick = TickInput.safeParse(await req.json().catch(() => null));
+          return tick.success && store.tickTasks(space.id, [tick.data.id], tick.data.done).length
+            ? new Response(null, { status: 204 })
+            : notFound();
         }),
       },
       "/api/spaces/:id/inbox/dismiss": {

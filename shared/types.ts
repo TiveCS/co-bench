@@ -1,4 +1,5 @@
 import type { Card } from "./cards.ts";
+import type { Roadmap } from "./roadmap.ts";
 
 export type Space = { id: string; name: string };
 
@@ -33,7 +34,16 @@ export type Source = {
 
 export type TurnStatus = "running" | "done" | "stopped" | "failed";
 export type StepKind =
-  "library" | "web" | "read" | "save" | "remember" | "organize" | "delete" | "inbox" | "skill";
+  | "library"
+  | "web"
+  | "read"
+  | "save"
+  | "remember"
+  | "organize"
+  | "delete"
+  | "inbox"
+  | "roadmap"
+  | "skill";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused and costs far less. */
@@ -102,6 +112,7 @@ export type SpaceView = {
   deleted: Source[];
   /** Extra finds that wait for the user, newest first. */
   inbox: Find[];
+  roadmap: Roadmap | null;
   turns: Turn[];
   facts: Fact[];
 };

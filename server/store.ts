@@ -17,6 +17,7 @@ import type {
   Turn,
   TurnStatus,
 } from "../shared/types.ts";
+import { type Roadmap, type Task, tasksOf } from "../shared/roadmap.ts";
 import { asText, type Card, type KeptCard } from "../shared/cards.ts";
 import type { Upload } from "./uploads.ts";
 import { excerpt, normalize, rank } from "./search.ts";
@@ -207,6 +208,14 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 9) {
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY REFERENCES spaces(id), roadmap TEXT NOT NULL);
+        PRAGMA user_version = 9;
+        COMMIT;
+      `);
+    }
     this.#erase("s.deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
     // A dismissed find keeps its row, so the agent never offers it again.
     this.#db
@@ -243,6 +252,7 @@ export class Store {
       sources: this.sources(space.id),
       deleted: this.deleted(space.id),
       inbox: this.inbox(space.id),
+      roadmap: this.roadmap(space.id),
       turns: this.turns(space.id),
       facts: this.facts(space.id),
     };
@@ -311,6 +321,29 @@ export class Store {
   /** The one in this space's library, or else one that another space saved. */
   sourceByUrl(spaceId: string, url: string): Source | null {
     return this.#find(spaceId, "s.url = $value", canonicalUrl(url))[0] ?? null;
+  }
+
+  roadmap(spaceId: string): Roadmap | null {
+    const row = this.#db.query("SELECT roadmap FROM roadmaps WHERE spaceId = ?").get(spaceId) as {
+      roadmap: string;
+    } | null;
+    return row && (JSON.parse(row.roadmap) as Roadmap);
+  }
+
+  saveRoadmap(spaceId: string, roadmap: Roadmap) {
+    this.#db
+      .query("INSERT OR REPLACE INTO roadmaps (spaceId, roadmap) VALUES (?, ?)")
+      .run(spaceId, JSON.stringify(roadmap));
+  }
+
+  /** Returns the tasks it found. */
+  tickTasks(spaceId: string, ids: string[], done: boolean): Task[] {
+    const roadmap = this.roadmap(spaceId);
+    if (!roadmap) return [];
+    const found = tasksOf(roadmap).filter((t) => ids.includes(t.id));
+    for (const task of found) task.done = done;
+    this.saveRoadmap(spaceId, roadmap);
+    return found;
   }
 
   inbox(spaceId: string): Find[] {
@@ -522,7 +555,7 @@ export class Store {
   /** Keeps a card from the conversation, or puts it in place of an older one. Null when there is no such card. */
   keepCard(spaceId: string, cardId: string, about: About, older?: Source): Source | null {
     const card = this.#card(spaceId, cardId);
-    if (!card || card.kind === "questions") return null;
+    if (!card || card.kind === "questions" || card.kind === "roadmap") return null;
     const kept = this.#find(spaceId, "shelves.sourceId IS NOT NULL AND s.cardId = $value", cardId);
     if (kept[0]) return kept[0];
     const input = { ...about, title: card.title, text: asText(card), cardId, card };

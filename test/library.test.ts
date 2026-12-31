@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Card, KeptCard } from "../shared/cards.ts";
+import { tasksOf } from "../shared/roadmap.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { type NewSource, Store } from "../server/store.ts";
 import { readUpload } from "../server/uploads.ts";
@@ -385,4 +386,46 @@ test("the inbox holds each find once, until it is saved, dismissed or old", asyn
   store = new Store(dir);
   setSystemTime();
   expect(waiting()).toEqual([]);
+});
+
+test("the roadmap keeps what the user finished when the agent changes it", () => {
+  const shown: string[] = [];
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+    ({ kind }) => String(shown.push(kind)),
+  );
+  const task = (title: string, id?: string) => ({ title, how: "H", minutes: 10, id });
+  const plan = (...first: ReturnType<typeof task>[]) => ({
+    goal: "Draw",
+    stages: [
+      { name: "Lines", result: "R", tasks: first },
+      { name: "Heads", result: "R", tasks: [task("Circle")] },
+    ],
+  });
+  expect(tools.roadmapNow()).toBe("");
+  tools.setRoadmap(plan(task("Line"), task("Box")));
+  const [line, box] = store.roadmap(space)!.stages[0]!.tasks;
+  tools.tickTasks([line!.id], true);
+  expect(tools.roadmapNow()).toContain("Lines 1/2, Heads 0/1");
+  expect(tools.roadmapNow()).toContain(`[to do] Box, id ${box!.id}`);
+
+  expect(() => tools.setRoadmap(plan(task("Curve")))).toThrow(`"Line", id ${line!.id}`);
+  tools.setRoadmap(plan(task("Straight line", line!.id), task("Copy", line!.id)));
+  expect(store.roadmap(space)!.stages[0]!.tasks).toMatchObject([
+    { id: line!.id, title: "Straight line", done: true },
+    { title: "Copy", done: false },
+  ]);
+  tools.tickTasks(
+    tasksOf(store.roadmap(space)!).map((t) => t.id),
+    true,
+  );
+  expect(tools.roadmapNow()).toContain("Everything is done");
+  tools.setRoadmap(plan(task("New")), true);
+  expect(tools.roadmapNow()).toContain("Lines 0/1");
+  expect(() => tools.tickTasks(["nope"], true)).toThrow("read_roadmap");
+  expect(shown).toEqual(["roadmap"]);
+  expect(store.roadmap(store.createSpace("Cloud").id)).toBeNull();
 });

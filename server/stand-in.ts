@@ -1,6 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { EFFORTS } from "../shared/types.ts";
 import type { Card } from "../shared/cards.ts";
+import type { Roadmap, RoadmapPlan } from "../shared/roadmap.ts";
 import type { Agent } from "./agent.ts";
 import type { Reader } from "./reader.ts";
 import type { Fetcher } from "./skills.ts";
@@ -124,7 +125,7 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
     },
   },
   {
-    when: /path|^What do you want to be able to do/i,
+    when: /path/i,
     say: "You are at boxes. Tap a stop to see why it matters.",
     card: {
       kind: "map",
@@ -237,6 +238,50 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
   },
 ];
 
+const PLAN: RoadmapPlan = {
+  goal: "Draw my own anime character",
+  stages: [
+    {
+      name: "Lines and boxes",
+      result: "You can draw a box from any side.",
+      tasks: [
+        {
+          title: "Draw 20 straight lines",
+          how: "Use your whole arm, not your wrist. Good enough when half of them look straight.",
+          minutes: 10,
+        },
+        {
+          title: "Draw 10 boxes from different sides",
+          how: "Copy a real box, such as a phone case. Good enough when it looks solid.",
+          minutes: 15,
+        },
+      ],
+    },
+    {
+      name: "Heads",
+      result: "You can draw a simple head from the front and the side.",
+      tasks: [
+        {
+          title: "Draw 5 heads from the front",
+          how: "Start with a circle, then add the jaw. Good enough when both eyes sit on one line.",
+          minutes: 20,
+        },
+      ],
+    },
+    {
+      name: "Your character",
+      result: "You have one finished character.",
+      tasks: [
+        {
+          title: "Draw your character standing",
+          how: "Use boxes first, then clothes. Send me a photo when you are done.",
+          minutes: 60,
+        },
+      ],
+    },
+  ],
+};
+
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 export const standIn = (pause = 700): Agent => ({
@@ -290,7 +335,7 @@ export const standIn = (pause = 700): Agent => ({
       }
       return answer;
     };
-    if (/^(I'm stuck|Tell me more|How much time)/.test(question)) {
+    if (/^(I'm stuck|Help me with|Tell me more|How much time)/.test(question)) {
       await step();
       return write(`You said: ${question.replaceAll("\n", " / ")}`);
     }
@@ -311,11 +356,22 @@ export const standIn = (pause = 700): Agent => ({
       tools.delete([hit.id]);
       return write("Deleted. You can restore it from the library.");
     }
-    const card = SAMPLE_CARDS.find((c) => c.when.test(skill ?? question));
-    if (card) {
+    if (question.startsWith("What do you want to be able to do")) {
       await step();
       const goal = question.match(/^What do you want to be able to do\? (?!\(skipped\))(.+)/)?.[1];
       if (goal) profile.remember({ topic: "Goal", text: goal, everywhere: false });
+      tools.setRoadmap(PLAN);
+      return write("Today, draw 20 straight lines. It takes 10 minutes.");
+    }
+    if (question.startsWith("I drew the lines")) {
+      await step();
+      const { stages } = JSON.parse(tools.roadmap()) as Roadmap;
+      tools.tickTasks([stages[0]!.tasks[0]!.id], true);
+      return write("Nice. Boxes are next.");
+    }
+    const card = SAMPLE_CARDS.find((c) => c.when.test(skill ?? question));
+    if (card) {
+      await step();
       const id = tools.card(card.card).match(/Card id: (\S+)/)?.[1];
       if (id && card.card.kind === "map")
         tools.saveCard({ id, reason: "See what comes next.", labels: ["Path"], folder: "My goal" });

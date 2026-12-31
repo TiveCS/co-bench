@@ -1,0 +1,61 @@
+import { z } from "zod";
+
+// One roadmap per space: stages in order, each with small tasks the user ticks off.
+
+const TaskInput = z.object({
+  id: z.string().optional().describe("Give the id of a task that stays, so its tick is kept"),
+  title: z
+    .string()
+    .min(1)
+    .max(80)
+    .describe("One action, such as: Draw 20 boxes from different sides"),
+  how: z
+    .string()
+    .min(1)
+    .max(300)
+    .describe("How to do it and when it is good enough, in plain words"),
+  minutes: z.number().int().min(5).max(240),
+  sourceId: z.string().optional().describe("A saved source to use for this task"),
+});
+
+export const RoadmapInput = {
+  goal: z.string().min(1).max(80).describe("What the user will be able to do at the end"),
+  stages: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(40),
+        result: z.string().min(1).max(140).describe("What the user can do after this stage"),
+        tasks: z.array(TaskInput).min(1).max(8),
+      }),
+    )
+    .min(2)
+    .max(8),
+};
+
+export type RoadmapPlan = z.infer<z.ZodObject<typeof RoadmapInput>>;
+export type Task = Omit<z.infer<typeof TaskInput>, "id"> & { id: string; done: boolean };
+export type Stage = Omit<RoadmapPlan["stages"][number], "tasks"> & { tasks: Task[] };
+export type Roadmap = { goal: string; stages: Stage[] };
+
+export const tasksOf = (roadmap: Roadmap) => roadmap.stages.flatMap((s) => s.tasks);
+
+/** The first stage with something left to do, or null when all is done. */
+export const currentStage = (roadmap: Roadmap) =>
+  roadmap.stages.find((s) => s.tasks.some((t) => !t.done)) ?? null;
+
+/** Turns the agent's plan into the roadmap. Tasks it names by id keep their tick. */
+export function applyPlan(old: Roadmap | null, plan: RoadmapPlan, newId: () => string): Roadmap {
+  const before = new Map(old && tasksOf(old).map((t) => [t.id, t]));
+  return {
+    goal: plan.goal,
+    stages: plan.stages.map((stage) => ({
+      ...stage,
+      tasks: stage.tasks.map((task) => {
+        const known = before.get(task.id ?? "");
+        // The same id twice would tick two tasks at once.
+        if (known) before.delete(known.id);
+        return { ...task, id: known?.id ?? newId(), done: known?.done ?? false };
+      }),
+    })),
+  };
+}
