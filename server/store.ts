@@ -494,7 +494,7 @@ export class Store {
         input.title,
         input.kind,
         input.reason,
-        JSON.stringify(input.labels),
+        JSON.stringify(this.#labelNames(spaceId, input.labels)),
         this.#folderName(spaceId, input.folder),
         Number(input.text !== null),
         input.image?.type ?? null,
@@ -515,6 +515,24 @@ export class Store {
       "UPDATE shared SET folder = ? WHERE sourceId = ? AND spaceId = ?",
     );
     for (const id of ids) for (const move of [own, shared]) move.run(name, id, spaceId);
+  }
+
+  setLabels(spaceId: string, ids: string[], labels: string[]) {
+    const known = JSON.stringify(this.#labelNames(spaceId, labels));
+    const change = this.#db.query("UPDATE sources SET labels = ? WHERE id = ?");
+    for (const id of ids) change.run(known, id);
+  }
+
+  /** "beginner" becomes an existing "Beginner", so letter case never makes a second label. */
+  #labelNames(spaceId: string, wanted: string[]): string[] {
+    const known = new Map(
+      this.sources(spaceId).flatMap((s) => s.labels.map((l) => [l.toLowerCase(), l] as const)),
+    );
+    return [
+      ...new Map(
+        wanted.map((l) => l.trim()).map((l) => [l.toLowerCase(), known.get(l.toLowerCase()) ?? l]),
+      ).values(),
+    ].filter(Boolean);
   }
 
   /** "hands" goes into an existing "Hands", so letter case never makes a second folder. */
@@ -541,7 +559,7 @@ export class Store {
       .run(
         input.title,
         input.reason,
-        JSON.stringify(input.labels),
+        JSON.stringify(this.#labelNames(spaceId, input.labels)),
         input.text,
         input.cardId ?? null,
         input.card ? JSON.stringify(input.card) : null,

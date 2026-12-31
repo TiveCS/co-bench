@@ -33,6 +33,7 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 import { api } from "./api.ts";
 import { CardView } from "./cards.tsx";
 import { Inbox } from "./inbox.tsx";
+import { hasLabels, LabelFilter } from "./label-filter.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Masonry } from "./masonry.tsx";
 
@@ -245,13 +246,23 @@ export function Library({
   );
   // The agent can empty the open folder at any time.
   const folder = folders.find((f) => f.id === opened);
-  const here = folder ? folder.inside : sources.filter((s) => s.folder === null);
+  const [picked, setPicked] = useState<string[]>([]);
   // A search always looks through every folder.
   const searching = !!wanted && !!hits;
-  const shown = (searching ? hits : here.map((source) => ({ source, excerpt: "" }))).map((hit) => ({
-    id: hit.source.id,
-    ...hit,
-  }));
+  const scope = searching
+    ? hits
+    : (folder?.inside ?? sources).map((source) => ({ source, excerpt: "" }));
+  // A label can disappear when the agent changes it.
+  const labels = picked.filter((l) =>
+    [...sources, ...scope.map((hit) => hit.source)].some((s) => s.labels.includes(l)),
+  );
+  // Without a search or a label, sources in folders stay in their folders.
+  const browsing = !searching && !labels.length;
+  const shown = scope
+    .filter(({ source }) =>
+      browsing && !folder ? source.folder === null : hasLabels(source, labels),
+    )
+    .map((hit) => ({ id: hit.source.id, ...hit }));
   const results = (found: typeof shown) => (
     <Masonry items={found} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
       {({ source, excerpt }) => (
@@ -309,7 +320,12 @@ export function Library({
                 aria-label="Search the library"
                 placeholder="Search titles and what is inside"
               />
-              {!searching && !folder && !!inbox.length && (
+              <LabelFilter
+                sources={scope.map((hit) => hit.source)}
+                picked={labels}
+                onPick={setPicked}
+              />
+              {browsing && !folder && !!inbox.length && (
                 <Button
                   variant="secondary"
                   className="self-start"
@@ -327,7 +343,7 @@ export function Library({
                   <h3 className="text-[17px] font-medium">{folder.id}</h3>
                 </div>
               )}
-              {!searching && !folder && !!folders.length && (
+              {browsing && !folder && !!folders.length && (
                 <Masonry items={folders} height={(f) => (f.inside.some((s) => s.hasImage) ? 3 : 1)}>
                   {(f) => (
                     <FolderCard name={f.id} sources={f.inside} onOpen={() => setOpened(f.id)} />
@@ -341,7 +357,16 @@ export function Library({
                   {results(shown.filter((hit) => !hit.source.here))}
                 </section>
               )}
+              {!shown.length && !!labels.length && (
+                <EmptyState
+                  variant="no-results"
+                  heading={`Nothing here with ${labels.join(" and ")}`}
+                >
+                  <Button onClick={() => setPicked([])}>Clear labels</Button>
+                </EmptyState>
+              )}
               {!shown.length &&
+                !labels.length &&
                 (searching || !sources.length) &&
                 (wanted ? (
                   <EmptyState
@@ -366,7 +391,7 @@ export function Library({
                     description="Ask for something and the best sources land here."
                   />
                 ))}
-              {!searching && !folder && !!deleted.length && (
+              {browsing && !folder && !!deleted.length && (
                 <section className="flex flex-col gap-2 border-t border-line pt-4">
                   <Button
                     variant="ghost"

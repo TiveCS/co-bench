@@ -245,6 +245,15 @@ export class LibraryTools {
     return this.outline();
   }
 
+  setLabels(changes: { ids: string[]; labels: string[] }[]): string {
+    for (const id of changes.flatMap((c) => c.ids)) this.#requireHere(id);
+    for (const { ids, labels } of changes) {
+      this.#onStep({ kind: "organize", detail: labels.join(", ") });
+      this.#store.setLabels(this.#spaceId, ids, labels);
+    }
+    return this.outline();
+  }
+
   /** The folders with their sizes, and what still needs one. */
   outline(): string {
     const sources = this.#store.sources(this.#spaceId);
@@ -252,7 +261,16 @@ export class LibraryTools {
     const loose = folders.get(null) ?? [];
     folders.delete(null);
     const waiting = this.#store.inbox(this.#spaceId).length;
+    const labels = [
+      ...Map.groupBy(
+        sources.flatMap((s) => s.labels),
+        (l) => l,
+      ),
+    ];
     return [
+      ...(labels.length
+        ? [`- Labels: ${labels.map(([name, all]) => `${name} ${all.length}`).join(", ")}`]
+        : []),
       ...(waiting ? [`- Waiting in the inbox: ${waiting}`] : []),
       ...[...folders].map(([name, inside]) => `- ${name}: ${inside.length}`),
       ...loose.map((s) => `- Not in a folder: "${s.title}", id ${s.id}`),
