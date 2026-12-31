@@ -13,11 +13,12 @@ import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import { Handle, type Node, Position, ReactFlow } from "@xyflow/react";
-import { Fragment, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import type { CardOf, KeptCard } from "../../shared/cards.ts";
 import type { Turn } from "../../shared/types.ts";
 import { Badge } from "@/components/ui/badge";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
+import { Arrive } from "./arrive.tsx";
 import { Button } from "@/components/ui/button";
 import { type SortableColumn, SortableTable } from "@/components/ui/sortable-table";
 import { Stepper, StepperStep } from "@/components/ui/stepper";
@@ -29,12 +30,15 @@ type Ask = ((question: string) => void) | undefined;
 
 export function Cards({
   turn,
+  fresh,
   onAsk,
   kept,
   onKeep,
   roadmap,
 }: {
   turn: Turn;
+  /** The cards came in while the page was open. */
+  fresh: boolean;
   onAsk: Ask;
   /** The ids of the cards that are in the library. */
   kept: Set<string | null>;
@@ -44,7 +48,12 @@ export function Cards({
 }) {
   return turn.cards.map((card, i) => {
     const id = `${turn.id}:${i}`;
-    if (card.kind === "roadmap") return <Fragment key={id}>{roadmap}</Fragment>;
+    if (card.kind === "roadmap")
+      return (
+        <Arrive key={id} fresh={fresh}>
+          {roadmap}
+        </Arrive>
+      );
     if (card.kind === "questions") return null;
     const keep = kept.has(id) ? (
       <span className="flex h-8 shrink-0 items-center gap-1.5 text-[14px] text-fg-2">
@@ -63,7 +72,9 @@ export function Cards({
       )
     );
     return (
-      <CardView key={id} id={id} card={card} spaceId={turn.spaceId} onAsk={onAsk} action={keep} />
+      <Arrive key={id} fresh={fresh}>
+        <CardView id={id} card={card} spaceId={turn.spaceId} onAsk={onAsk} action={keep} />
+      </Arrive>
     );
   });
 }

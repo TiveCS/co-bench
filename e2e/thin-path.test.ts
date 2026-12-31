@@ -242,6 +242,9 @@ test.concurrent(
     const top = async () => (await answer.boundingBox())!.y;
     const before = await top();
     await shot("10-writing");
+    // A short answer cannot be scrolled away, so there is no empty space under it.
+    await tab.locator("[data-conversation]").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    expect(await top()).toBe(before);
     await tab.getByRole("button", { name: /stop/i }).click();
     await tab.getByText("This answer was stopped.").waitFor();
     expect(await answer.innerText()).toContain("Good to know.");
@@ -713,7 +716,14 @@ test.concurrent.each([
     await shot("60-roadmap");
     await panel.getByRole("button", { name: /Heads/ }).click();
     await panel.getByText("Good enough when both eyes sit on one line.").waitFor();
-    await panel.getByRole("button", { name: "Close Heads" }).first().click();
+    // The same place closes it again, and another stage does not close by itself.
+    await panel.getByRole("button", { name: /Heads/ }).click();
+    await panel
+      .getByText("Good enough when both eyes sit on one line.")
+      .waitFor({ state: "detached" });
+    const lines = panel.getByRole("button", { name: /Lines and boxes/ });
+    expect(await lines.getAttribute("aria-expanded")).toBe("true");
+    await lines.click();
     await panel.getByRole("button", { name: /Lines and boxes.*You are here/s }).click();
     await panel.getByRole("checkbox", { name: /Draw 10 boxes/ }).click();
     // Finishing a stage opens the next one.
@@ -803,6 +813,28 @@ test.concurrent.each([
     await ask(tab, "Show me once more");
     await tab.getByRole("region", { name: "Hand from boxes" }).nth(2).waitFor();
     await shot("80-long");
+    // The scrollbar runs to the bottom of the window, and the newest question sits at the top.
+    const scroller = tab.locator("[data-conversation]");
+    const box = (await scroller.boundingBox())!;
+    expect(Math.round(box.y + box.height)).toBe(height);
+    const gap = async () =>
+      (await tab.locator("main > div > section").last().boundingBox())!.y - box.y;
+    expect(await gap()).toBeLessThan(40);
+    // The text box grows with every line and cuts none, also where a line wraps by itself.
+    const input = tab.getByRole("textbox");
+    const hidden = () => input.evaluate((el) => el.scrollHeight - el.clientHeight);
+    const words = "I already try tracing the existing art then the lineart ";
+    let tall = 0;
+    for (const times of [1, 2, 3, 4]) {
+      await input.fill(words.repeat(width > 600 ? times : 1 + times / 4));
+      expect(await hidden()).toBeLessThanOrEqual(0);
+      tall = (await input.boundingBox())!.height;
+    }
+    expect(tall).toBeGreaterThan(64);
+    await shot("81-long-text");
+    // Typing never moves the conversation.
+    expect(await gap()).toBeLessThan(40);
+    await input.fill("");
     await tab.getByRole("button", { name: /^Library/ }).waitFor();
     expect(await tab.evaluate(() => document.documentElement.scrollTop)).toBe(0);
     expect(errors).toEqual([]);

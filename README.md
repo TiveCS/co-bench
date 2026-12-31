@@ -63,4 +63,4 @@ the interviews, turn off the Interview skill in that same list.
 | `bun run e2e`    | Tests the screens in a browser. Needs `bunx playwright install chromium` once |
 
 `server/` holds the engine, `web/` the page and `shared/` the types both use. The screen uses
-[stealth.pm](https://www.stealth.pm) components, copied unmodified into `web/src/components/ui`.
+[stealth.pm](https://www.stealth.pm) components, copied into `web/src/components/ui` (changes are listed in its `LICENSE.md`).
