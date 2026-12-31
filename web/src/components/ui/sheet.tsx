@@ -302,7 +302,7 @@ export function SheetBody({ className, children, ...rest }: SheetBodyProps) {
       <Drawer.Content
         ref={scroller}
         className={cn(
-          "min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3 outline-none",
+          "min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-5 py-3 outline-none",
           "focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-fg-4",
           className,
         )}

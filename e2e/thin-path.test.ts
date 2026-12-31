@@ -9,6 +9,8 @@ import { StorageError } from "../server/bucket.ts";
 import { Skills } from "../server/skills.ts";
 import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
+import type { Card } from "../shared/cards.ts";
+import { startTurn } from "../test/start-turn.ts";
 import page from "../web/index.html";
 
 // Set SHOTS to a folder to keep screenshots.
@@ -52,21 +54,46 @@ async function open(url: URL, width: number, height: number) {
   const shot = async (name: string) => {
     await tab.waitForTimeout(500);
     // Only the parts inside the page scroll, never the page itself.
-    const { over, below, sideways } = await tab.evaluate(() => ({
-      over: document.documentElement.scrollWidth - innerWidth,
-      below: document.documentElement.scrollHeight - innerHeight,
-      // The conversation scrolls by itself, so something too wide in it never shows in the page's own width.
-      sideways: [...document.querySelectorAll("main, [data-conversation]")].map(
-        (e) => e.scrollWidth - e.clientWidth,
-      ),
-    }));
-    expect(Math.max(0, ...sideways)).toBe(0);
-    expect(over).toBeLessThanOrEqual(0);
+    const below = await tab.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    expect(await tooWide(tab)).toEqual([]);
     expect(below).toBeLessThanOrEqual(0);
     if (shots) await tab.screenshot({ path: join(shots, `${name}-${width}.png`) });
   };
   return { tab, errors, shot };
 }
+
+/**
+ * What sticks out sideways in the page, the chat and every open panel. This has to stay empty. Only tables, code and rows
+ * of pictures or labels scroll sideways, each inside its own frame.
+ */
+const tooWide = (tab: Page) =>
+  tab.evaluate(() => {
+    const frames = [
+      ...document.querySelectorAll(
+        "html, main, [data-conversation], [role=dialog], [role=dialog] *",
+      ),
+    ];
+    return frames
+      .filter(
+        (f) =>
+          f.scrollWidth > f.clientWidth &&
+          (!f.closest("[role=dialog]") || /auto|scroll/.test(getComputedStyle(f).overflowY)) &&
+          !f.matches("pre, textarea, table, :has(> table)") &&
+          !/ overflow-x-auto/.test(` ${f.className}`),
+      )
+      .flatMap((f) => {
+        const edge = f.getBoundingClientRect().left + f.clientWidth;
+        const wide = [...f.querySelectorAll("*")].filter((e) => {
+          const { left, right } = e.getBoundingClientRect();
+          const inside = getComputedStyle(e).overflowX === "visible" ? left + e.scrollWidth : 0;
+          return Math.max(right, inside) > edge + 1;
+        });
+        return [
+          `${f.tagName} by ${f.scrollWidth - f.clientWidth}`,
+          ...wide.slice(-3).map((e) => e.outerHTML.slice(0, 200)),
+        ];
+      });
+  });
 
 const ask = async (tab: Page, text: string) => {
   await tab.getByRole("textbox").fill(text);
@@ -2885,3 +2912,193 @@ test("a phone can change, pause and delete what repeats", async () => {
   expect(errors).toEqual([]);
   await server.stop(true);
 }, 60_000);
+
+test.each([320, 360])(
+  "nothing an answer can show is wider than a phone (%i wide)",
+  async (width) => {
+    const server = start(`long-${width}`);
+    const store = new Store(join(dir, `long-${width}`));
+    const { id } = store.createSpace("Work", "learn");
+    const word = "Supercalifragilisticexpialidocious";
+    const link = `https://example.com/${"never-ends-".repeat(12)}`;
+    const text = `${word.repeat(3)} ${link} \`${link}\`\n\n\`\`\`sh\n${link}\n\`\`\`\n\n| a | b |\n|-|-|\n| ${link} | b |`;
+    const cards: Card[] = [
+      {
+        kind: "steps",
+        title: `${word} ${word.slice(0, 20)}`,
+        purpose: { trains: link, usedFor: word.repeat(3) },
+        steps: [
+          { title: word + word.slice(0, 20), text },
+          { title: "Next", text },
+        ],
+      },
+      {
+        kind: "map",
+        title: word,
+        parts: ["a", "b", "c"].map((part) => ({
+          id: part,
+          name: word.slice(0, 18),
+          hint: word.slice(0, 20),
+          about: link,
+          here: part === "a",
+        })),
+        links: [
+          { from: "a", to: "b" },
+          { from: "a", to: "c" },
+        ],
+      },
+      {
+        kind: "comparison",
+        title: word,
+        options: ["One", "Two", word.slice(0, 30)],
+        pick: "One",
+        points: [
+          { name: word.slice(0, 30), values: [link.slice(0, 90), "x", word] },
+          { name: "b", values: ["1", "2", "3"] },
+        ],
+        note: link,
+      },
+      {
+        kind: "review",
+        title: word.repeat(2),
+        result: "partly there",
+        good: [{ what: link, where: word }],
+        missing: [{ what: word.repeat(4), where: link }],
+        next: link,
+      },
+      {
+        kind: "questions",
+        questions: [
+          {
+            text: word.repeat(3),
+            several: false,
+            options: [
+              { name: word, hint: link },
+              { name: "B", hint: "" },
+            ],
+          },
+        ],
+      },
+    ];
+    const source = store.saveSource(id, {
+      url: link,
+      title: word.repeat(3),
+      kind: "page",
+      reason: link,
+      labels: ["Japan", "Full stack", "No Japanese needed", word],
+      folder: null,
+      text,
+      image: null,
+    });
+    for (const card of cards) {
+      const turn = startTurn(store, id, `${word.repeat(2)} ${link}`);
+      store.finishTurn({
+        ...turn,
+        status: card.kind === "map" ? "failed" : "done",
+        error: card.kind === "map" ? link : null,
+        answer: `## ${word.repeat(2)}\n\n${text}\n\n<details><summary>${word.repeat(3)}</summary>x</details>`,
+        cards: [card],
+        sources: [source],
+      });
+    }
+    store.saveJob(
+      id,
+      {
+        url: link,
+        title: word.repeat(2),
+        company: word.repeat(2),
+        place: word.repeat(2),
+        remote: "hybrid",
+        pay: { min: 6e6, max: 8e6, currency: "JPY", per: "year" },
+        language: word,
+        visa: null,
+        skills: [word, word],
+        fit: "strong",
+        why: link,
+        gaps: [{ name: word, required: true, learn: true }],
+      },
+      true,
+    );
+    store.saveSchedule(
+      id,
+      {
+        title: word.repeat(2),
+        brief: link,
+        skill: "job-research",
+        days: [1, 2, 4, 6],
+        time: "07:00",
+        zone: "UTC",
+        paused: true,
+        nextAt: null,
+      },
+      { model: null, effort: null },
+    );
+    store.saveFact(id, { topic: word, text: link, everywhere: true });
+    // A finger is not a mouse: some controls grow for it.
+    const tab = await browser.newPage({
+      viewport: { width, height: 740 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    await tab.goto(server.url.href, { timeout: 30_000 });
+    await tab.locator("[data-conversation]").waitFor();
+    await tab.getByRole("button", { name: "Save" }).first().waitFor();
+    // The browser only moves a chat sideways when something in it sticks out.
+    expect(await tooWide(tab)).toEqual([]);
+    if (shots) await tab.screenshot({ path: join(shots, `long-${width}.png`) });
+
+    const panels: [string, () => Promise<unknown>][] = [
+      // In the chat, a card that is open leaves a hidden copy behind.
+      [
+        "chat card",
+        () =>
+          tab
+            .locator("[data-conversation]")
+            .getByRole("button", { name: /Web page/ })
+            .last()
+            .click(),
+      ],
+      ["library", () => tab.getByRole("button", { name: /^Library/ }).click()],
+      [
+        "source",
+        () =>
+          tab
+            .getByRole("dialog")
+            .getByRole("button", { name: /^Super/ })
+            .last()
+            .click(),
+      ],
+      ["jobs", () => fromMenu(tab, "Jobs")],
+      [
+        "job",
+        () =>
+          tab
+            .getByRole("dialog")
+            .getByRole("button", { name: /Strong fit/ })
+            .first()
+            .click(),
+      ],
+      ["about you", () => fromMenu(tab, "About you")],
+      ["workers", () => tab.getByRole("button", { name: "Workers" }).click()],
+      ["usage", () => tab.getByRole("button", { name: /^Usage/ }).click()],
+      ["all spaces", () => fromMenu(tab, "All spaces")],
+    ];
+    const wide: Record<string, string[]> = {};
+    for (const [name, show] of panels) {
+      // These two open on top of the one before.
+      if (name !== "source" && name !== "job")
+        while (await tab.getByRole("dialog").count()) {
+          await tab.keyboard.press("Escape");
+          await tab.waitForTimeout(400);
+        }
+      await show();
+      await tab.waitForTimeout(500);
+      const found = await tooWide(tab);
+      if (found.length) wide[name] = found;
+      if (shots) await tab.screenshot({ path: join(shots, `long-${name}-${width}.png`) });
+    }
+    expect(wide).toEqual({});
+    await server.stop(true);
+  },
+  40_000,
+);

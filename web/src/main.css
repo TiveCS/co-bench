@@ -17,10 +17,16 @@ body {
   margin: 0;
   font-size: 16px;
   line-height: 1.5;
+  /* A word or address that is longer than its line breaks, so it never makes the page wider than a phone. */
+  overflow-wrap: break-word;
 }
 
 /* stealth.pm keeps running text gray and only bold text bright. Answers are read from start to end, so here all of it is
    bright, and what matters is blue. Links stay white and underlined, so the two do not look alike. */
+/* Its text sits in a flex box, which only gets narrower than a long word when the word may break anywhere. */
+[data-prose] summary {
+  overflow-wrap: anywhere;
+}
 [data-prose].reading,
 [data-prose].reading blockquote {
   color: var(--fg);

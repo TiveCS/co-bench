@@ -1,6 +1,9 @@
 The components in this folder, `../../lib` and `../../styles/stealth.css` come from
-Stealth UI (https://www.stealth.pm), used under the MIT License. They are unmodified copies, except for three that we own from here on:
+Stealth UI (https://www.stealth.pm), used under the MIT License. They are unmodified copies, except for six that we own from here on:
 
 - `prompt-input.tsx`: text is 16px on every screen, with matching line heights. It says so when Firefox passes on only one pasted file, and it can send while an answer is running. An attachment can also be a tag, which is something to ask about and not a file.
 - `onboarding-checklist.tsx`: only the task rows, so the card around them can be any other component.
+- `morph-dialog.tsx`: the hidden copy that a card leaves while it is open is a block like the card itself. As inline text it was wider than a phone.
+- `two-step-confirm.tsx`: the hidden copies that measure its labels no longer stick out of the button.
+- `sheet.tsx`: its body never scrolls sideways.
 - `lightbox.tsx`: dims what is behind it, also when it opens on top of another dialog. It takes a button of ours beside zoom and close.
