@@ -75,8 +75,9 @@ export class Turns {
     };
     if (asked.skill) onStep({ kind: "skill", detail: asked.skill });
     const tools = new LibraryTools(this.#store, this.#reader, space.id, onStep, (card) => {
-      turn.cards.push(card);
+      const id = this.#store.addCard(turn, card);
       this.#publish(turn);
+      return id;
     });
     let waiting: Timer | null = null;
     const onText = (text: string) => {

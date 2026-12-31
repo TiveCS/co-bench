@@ -3,9 +3,13 @@ import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
+import { ListNumbersIcon } from "@phosphor-icons/react/dist/csr/ListNumbers";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
+import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
+import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { useEffect, useState } from "react";
+import type { KeptCard } from "../../shared/cards.ts";
 import type { SearchHit, Source } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -25,6 +29,7 @@ import {
 import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { api } from "./api.ts";
+import { CardView } from "./cards.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Masonry } from "./masonry.tsx";
 
@@ -39,6 +44,9 @@ const KINDS = {
     read: "What the agent saw",
   },
   file: { Icon: FileTextIcon, name: "Your file", open: "Download", read: "Read saved copy" },
+  steps: { Icon: ListNumbersIcon, name: "Steps", open: "", read: "Open steps" },
+  map: { Icon: PathIcon, name: "Map", open: "", read: "Open map" },
+  comparison: { Icon: ScalesIcon, name: "Comparison", open: "", read: "Open comparison" },
 };
 
 function Subtitle({ source }: { source: Source }) {
@@ -46,7 +54,7 @@ function Subtitle({ source }: { source: Source }) {
   return (
     <>
       <Icon size={16} className="me-1.5 inline-block align-[-3px]" aria-hidden />
-      {[name, ...source.labels].join(" · ")}
+      {[name, ...source.labels, ...(source.from ? [`From ${source.from}`] : [])].join(" · ")}
     </>
   );
 }
@@ -56,10 +64,13 @@ const opens = (source: Source) => source.url ?? (source.attachmentId ? api.file(
 export function SourceCard({
   source,
   onRead,
+  onShelve,
   mover,
 }: {
   source: Source;
   onRead: (source: Source) => void;
+  /** Adds another space's source to this library, or takes it out again. */
+  onShelve: (source: Source, on: boolean) => void;
   /** The control that moves it to another folder, where moving makes sense. */
   mover?: React.ReactNode;
 }) {
@@ -118,8 +129,19 @@ export function SourceCard({
                   {KINDS[source.kind].read}
                 </Button>
               )}
+              {source.from && (
+                <Button
+                  variant={source.here ? "ghost" : "secondary"}
+                  onClick={() => {
+                    setOpen(false);
+                    onShelve(source, !source.here);
+                  }}
+                >
+                  {source.here ? "Take out of this library" : "Add to this library"}
+                </Button>
+              )}
             </div>
-            {mover}
+            {source.here && mover}
           </MorphDialogFade>
         </div>
       </MorphDialogContent>
@@ -167,6 +189,7 @@ export function Library({
   open,
   onOpenChange,
   onRead,
+  onShelve,
   onMove,
   onAsk,
 }: {
@@ -175,6 +198,7 @@ export function Library({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRead: (source: Source) => void;
+  onShelve: (source: Source, on: boolean) => void;
   onMove: (source: Source, folder: string | null) => void;
   onAsk: (question: string) => void;
 }) {
@@ -207,6 +231,39 @@ export function Library({
     id: hit.source.id,
     ...hit,
   }));
+  const results = (found: typeof shown) => (
+    <Masonry items={found} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
+      {({ source, excerpt }) => (
+        <div className="flex flex-col gap-1">
+          <SourceCard
+            source={source}
+            onRead={onRead}
+            onShelve={onShelve}
+            mover={
+              <Combobox
+                label="Folder"
+                noun="folders"
+                placeholder="Pick or name a folder"
+                className="w-full"
+                options={folders.map((f) => ({ value: f.id, label: f.id }))}
+                value={source.folder}
+                onValueChange={(to) => onMove(source, to)}
+                onCreate={(name) => ({
+                  value: name.slice(0, 30),
+                  label: name.slice(0, 30),
+                })}
+              />
+            }
+          />
+          {excerpt && (
+            <p className="px-3 pb-2 text-[14px] leading-5 text-fg-2">
+              <HighlightMatch text={excerpt} query={wanted} />
+            </p>
+          )}
+        </div>
+      )}
+    </Masonry>
+  );
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent defaultWidth={520} maxWidth={760} resizable>
@@ -238,36 +295,13 @@ export function Library({
                 )}
               </Masonry>
             )}
-            <Masonry items={shown} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
-              {({ source, excerpt }) => (
-                <div className="flex flex-col gap-1">
-                  <SourceCard
-                    source={source}
-                    onRead={onRead}
-                    mover={
-                      <Combobox
-                        label="Folder"
-                        noun="folders"
-                        placeholder="Pick or name a folder"
-                        className="w-full"
-                        options={folders.map((f) => ({ value: f.id, label: f.id }))}
-                        value={source.folder}
-                        onValueChange={(to) => onMove(source, to)}
-                        onCreate={(name) => ({
-                          value: name.slice(0, 30),
-                          label: name.slice(0, 30),
-                        })}
-                      />
-                    }
-                  />
-                  {excerpt && (
-                    <p className="px-3 pb-2 text-[14px] leading-5 text-fg-2">
-                      <HighlightMatch text={excerpt} query={wanted} />
-                    </p>
-                  )}
-                </div>
-              )}
-            </Masonry>
+            {results(shown.filter((hit) => hit.source.here))}
+            {shown.some((hit) => !hit.source.here) && (
+              <section aria-label="In your other spaces" className="flex flex-col gap-3">
+                <h3 className="text-[17px] font-medium">In your other spaces</h3>
+                {results(shown.filter((hit) => !hit.source.here))}
+              </section>
+            )}
             {!shown.length &&
               (searching || !sources.length) &&
               (wanted ? (
@@ -314,12 +348,12 @@ export function SavedCopy({ source, onClose }: { source: Source | null; onClose:
 }
 
 function SavedText({ source }: { source: Source }) {
-  const [text, setText] = useState("");
+  const [saved, setSaved] = useState<string | KeptCard | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let current = true;
-    api.text(source).then(
-      (t) => current && setText(t),
+    (source.cardId ? api.card(source) : api.text(source)).then(
+      (found) => current && setSaved(found),
       () => current && setFailed(true),
     );
     return () => {
@@ -327,9 +361,14 @@ function SavedText({ source }: { source: Source }) {
     };
   }, [source]);
   if (failed) return <Callout tone="danger">The saved copy could not be opened.</Callout>;
+  if (saved === null) return null;
   return (
     <div className="pb-8">
-      <Markdown text={text} />
+      {typeof saved === "string" ? (
+        <Markdown text={saved} />
+      ) : (
+        <CardView id={source.cardId!} card={saved} spaceId={source.spaceId} />
+      )}
     </div>
   );
 }

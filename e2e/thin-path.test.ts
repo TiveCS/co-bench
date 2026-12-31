@@ -467,6 +467,10 @@ test.concurrent.each([
     await map.getByRole("button", { name: /^Heads/ }).click();
     await map.getByText("Your goal is a face.").waitFor();
     await shot("31-map");
+    // The agent keeps a path by itself. The user keeps the rest.
+    await map.getByText("In library").waitFor();
+    await steps.getByRole("button", { name: "Save" }).click();
+    await steps.getByText("In library").waitFor();
     await map.getByRole("button", { name: "Tell me more" }).click();
     await tab.getByText("You said: Tell me more about Heads.").waitFor();
 
@@ -486,6 +490,34 @@ test.concurrent.each([
       )
       .waitFor();
     expect(await tab.getByRole("radiogroup").count()).toBe(0);
+
+    await tab.getByRole("button", { name: "Library, 2" }).click();
+    const library = tab.getByRole("dialog", { name: "Library" });
+    await library.getByRole("button", { name: /^Hand from boxes/ }).click();
+    await tab.getByRole("button", { name: "Open steps" }).click();
+    const opened = tab.getByRole("dialog", { name: "Hand from boxes" });
+    // Kept steps open where the conversation left off.
+    await opened.getByText("The middle one is the longest.").waitFor();
+    await shot("34-kept-steps");
+    await tab.keyboard.press("Escape");
+    await opened.waitFor({ state: "hidden" });
+    await tab.keyboard.press("Escape");
+
+    // Another space finds it, adds it, and lets it go again.
+    await tab.getByRole("combobox", { name: "Space" }).click();
+    await tab.getByLabel("Find a space").fill("Comics");
+    await tab.keyboard.press("Enter");
+    await tab.getByRole("button", { name: "Library, 0" }).click();
+    await library.getByRole("searchbox").fill("boxes");
+    const others = library.getByRole("region", { name: "In your other spaces" });
+    await others.getByRole("button", { name: /^Hand from boxes/ }).click();
+    await shot("35-other-space");
+    await tab.getByRole("button", { name: "Add to this library" }).click();
+    await others.getByRole("button", { name: /^Hand from boxes/ }).waitFor({ state: "hidden" });
+    await shot("36-shared");
+    await library.getByRole("button", { name: /^Hand from boxes.*From Drawing/s }).click();
+    await tab.getByRole("button", { name: "Take out of this library" }).click();
+    await others.getByRole("button", { name: /^Hand from boxes/ }).waitFor();
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);

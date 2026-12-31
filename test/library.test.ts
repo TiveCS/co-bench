@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Card, KeptCard } from "../shared/cards.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { type NewSource, Store } from "../server/store.ts";
 import { readUpload } from "../server/uploads.ts";
@@ -75,12 +76,89 @@ test("the same page is saved once, whatever tracking tags the link has", () => {
   expect(store.sources(space)).toHaveLength(1);
 });
 
-test("spaces do not see each other's sources", () => {
-  const saved = store.saveSource(space, source({}));
-  const other = store.createSpace("Japanese").id;
+test("a source can be in two libraries without a copy, each with its own folder", () => {
+  const other = store.createSpace("Cloud").id;
+  const saved = store.saveSource(space, source({ title: "Palm", folder: "Hands" }));
   expect(store.sources(other)).toEqual([]);
-  expect(store.search(other, "page")).toEqual([]);
-  expect(store.source(other, saved.id)).toBeNull();
+  const [hit] = store.search(other, "palm");
+  expect(hit!.source).toMatchObject({ id: saved.id, from: "Drawing", here: false, folder: null });
+
+  store.share(other, hit!.source, "Bodies");
+  store.share(other, hit!.source, "Again");
+  expect(store.sources(other)).toMatchObject([{ id: saved.id, here: true, folder: "Bodies" }]);
+  expect(store.sources(space)).toMatchObject([{ id: saved.id, from: null, folder: "Hands" }]);
+  store.moveSources(other, [saved.id], "Shapes");
+  expect(store.source(space, saved.id)!.folder).toBe("Hands");
+  expect(store.source(other, saved.id)!.folder).toBe("Shapes");
+
+  store.unshare(other, saved.id);
+  store.unshare(space, saved.id);
+  expect(store.sources(other)).toEqual([]);
+  expect(store.sources(space)).toHaveLength(1);
+});
+
+test("this library's matches come before other spaces', and the same page shows once", () => {
+  const other = store.createSpace("Cloud").id;
+  store.saveSource(other, source({ title: "Palm palm", url: "https://example.com/other" }));
+  store.saveSource(other, source({ title: "Palm twin", url: "https://example.com/twin" }));
+  store.saveSource(
+    space,
+    source({ title: "Trees", text: "a palm", url: "https://example.com/twin" }),
+  );
+  expect(store.search(space, "palm").map((h) => h.source.title)).toEqual(["Trees", "Palm palm"]);
+});
+
+test("the agent borrows from another space instead of downloading again", async () => {
+  const other = store.createSpace("Cloud").id;
+  const saved = store.saveSource(space, source({ title: "Palm" }));
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    other,
+    () => {},
+  );
+  expect(tools.search("palm")).toContain('"savedIn":"Drawing","inThisLibrary":false');
+  expect(tools.read(saved.id)).toBeTruthy();
+  expect(() => tools.organize([{ ids: [saved.id], folder: "X" }])).toThrow("add_to_library");
+  const about = { title: "Palm", reason: "R", labels: [], folder: "Bodies" };
+  expect(await tools.save({ ...about, url: saved.url! })).toContain('"Drawing" had already');
+  expect(store.sources(other)).toMatchObject([{ id: saved.id, folder: "Bodies" }]);
+});
+
+test("a card is kept once, found by its words, and replaced by a newer one", () => {
+  const turn = store.startTurn(space, "path?", []);
+  const map = (here: string): Card => ({
+    kind: "map",
+    title: "Path",
+    parts: ["Lines", "Boxes"].map((name) => ({
+      id: name,
+      name,
+      hint: "",
+      about: `Practice ${name}`,
+      here: name === here,
+    })),
+    links: [{ from: "Lines", to: "Boxes" }],
+  });
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+    (card) => store.addCard(turn, card),
+  );
+  const cardId = (said: string) => said.split("Card id: ")[1]!;
+  const about = { reason: "R", labels: [], folder: "Goal" };
+  const first = cardId(tools.card(map("Lines")));
+  tools.saveCard({ ...about, id: first });
+  tools.saveCard({ ...about, id: first });
+  const [kept] = store.search(space, "practice boxes").map((h) => h.source);
+  expect(store.sources(space)).toMatchObject([{ id: kept!.id, kind: "map", cardId: first }]);
+  expect(tools.read(kept!.id)).toContain("Lines → Boxes");
+
+  tools.saveCard({ ...about, id: cardId(tools.card(map("Boxes"))), replaces: kept!.id });
+  expect(store.sources(space)).toHaveLength(1);
+  expect(store.keptCard(kept!)).toEqual(map("Boxes") as KeptCard);
+  expect(() => tools.saveCard({ ...about, id: `${turn.id}:9` })).toThrow("No card");
 });
 
 test("the library survives a restart, and an unfinished answer is marked as stopped", () => {

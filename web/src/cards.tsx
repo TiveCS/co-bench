@@ -1,6 +1,8 @@
 import { ArrowRightIcon } from "@phosphor-icons/react/dist/csr/ArrowRight";
 import { BookOpenIcon } from "@phosphor-icons/react/dist/csr/BookOpen";
+import { BookmarkSimpleIcon } from "@phosphor-icons/react/dist/csr/BookmarkSimple";
 import { BrowserIcon } from "@phosphor-icons/react/dist/csr/Browser";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { CodeIcon } from "@phosphor-icons/react/dist/csr/Code";
 import { DatabaseIcon } from "@phosphor-icons/react/dist/csr/Database";
 import { FlagIcon } from "@phosphor-icons/react/dist/csr/Flag";
@@ -13,7 +15,7 @@ import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import { Handle, type Node, Position, ReactFlow } from "@xyflow/react";
 import { useState, useSyncExternalStore } from "react";
-import type { CardOf } from "../../shared/cards.ts";
+import type { CardOf, KeptCard } from "../../shared/cards.ts";
 import type { Turn } from "../../shared/types.ts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,29 +28,77 @@ import { Markdown } from "./markdown.tsx";
 
 type Ask = ((question: string) => void) | undefined;
 
-export function Cards({ turn, onAsk }: { turn: Turn; onAsk: Ask }) {
+export function Cards({
+  turn,
+  onAsk,
+  kept,
+  onKeep,
+}: {
+  turn: Turn;
+  onAsk: Ask;
+  /** The ids of the cards that are in the library. */
+  kept: Set<string | null>;
+  /** Missing while the answer is still being written. */
+  onKeep?: (at: number) => void;
+}) {
   return turn.cards.map((card, i) => {
-    const key = `${turn.id}:${i}`;
-    switch (card.kind) {
-      case "steps":
-        return <Steps key={key} id={key} card={card} spaceId={turn.spaceId} onAsk={onAsk} />;
-      case "map":
-        return <PartsMap key={key} card={card} spaceId={turn.spaceId} onAsk={onAsk} />;
-      case "comparison":
-        return <Comparison key={key} card={card} />;
-      case "questions":
-        return onAsk && <Questions key={key} card={card} onAsk={onAsk} />;
-    }
+    const id = `${turn.id}:${i}`;
+    if (card.kind === "questions") return onAsk && <Questions key={id} card={card} onAsk={onAsk} />;
+    const keep = kept.has(id) ? (
+      <span className="flex h-8 shrink-0 items-center gap-1.5 text-[14px] text-fg-2">
+        <CheckIcon size={16} aria-hidden />
+        In library
+      </span>
+    ) : (
+      onKeep && (
+        <Button
+          className="shrink-0"
+          leadingIcon={<BookmarkSimpleIcon size={16} />}
+          onClick={() => onKeep(i)}
+        >
+          Save
+        </Button>
+      )
+    );
+    return (
+      <CardView key={id} id={id} card={card} spaceId={turn.spaceId} onAsk={onAsk} action={keep} />
+    );
   });
+}
+
+/** The id is the card's own, so steps stay where you were in the conversation and in the library. */
+export function CardView({
+  id,
+  card,
+  spaceId,
+  onAsk,
+  action,
+}: {
+  id: string;
+  card: KeptCard;
+  spaceId: string;
+  onAsk?: Ask;
+  action?: React.ReactNode;
+}) {
+  switch (card.kind) {
+    case "steps":
+      return <Steps id={id} card={card} spaceId={spaceId} onAsk={onAsk} action={action} />;
+    case "map":
+      return <PartsMap card={card} spaceId={spaceId} onAsk={onAsk} action={action} />;
+    case "comparison":
+      return <Comparison card={card} action={action} />;
+  }
 }
 
 function Panel({
   title,
   note,
+  action,
   children,
 }: {
   title: string;
   note?: string;
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -56,7 +106,10 @@ function Panel({
       aria-label={title}
       className="flex flex-col gap-5 rounded-2xl border border-line-2 bg-raised p-4 sm:p-5"
     >
-      <h3 className="text-[20px] leading-6 font-medium">{title}</h3>
+      <div className="flex items-start justify-between gap-3">
+        <h3 className="py-1 text-[20px] leading-6 font-medium">{title}</h3>
+        {action}
+      </div>
       {children}
       {note && <p className="text-[14px] leading-5 text-fg-2">{note}</p>}
     </section>
@@ -88,11 +141,13 @@ function Steps({
   card,
   spaceId,
   onAsk,
+  action,
 }: {
   id: string;
   card: CardOf<"steps">;
   spaceId: string;
   onAsk: Ask;
+  action: React.ReactNode;
 }) {
   const key = `co-bench:step:${id}`;
   const [at, setAt] = useState(() => Number(localStorage.getItem(key)) || 0);
@@ -102,7 +157,7 @@ function Steps({
   };
   const last = card.steps.length - 1;
   return (
-    <Panel title={card.title}>
+    <Panel title={card.title} action={action}>
       <Stepper
         orientation="vertical"
         linear={false}
@@ -216,7 +271,17 @@ const useNarrow = () =>
     () => narrow.matches,
   );
 
-function PartsMap({ card, spaceId, onAsk }: { card: CardOf<"map">; spaceId: string; onAsk: Ask }) {
+function PartsMap({
+  card,
+  spaceId,
+  onAsk,
+  action,
+}: {
+  card: CardOf<"map">;
+  spaceId: string;
+  onAsk: Ask;
+  action: React.ReactNode;
+}) {
   const { parts, links } = card;
   const [pickedId, setPickedId] = useState((parts.find((p) => p.here) ?? parts[0]!).id);
   const depth = depths(card);
@@ -245,7 +310,7 @@ function PartsMap({ card, spaceId, onAsk }: { card: CardOf<"map">; spaceId: stri
     };
   });
   return (
-    <Panel title={card.title}>
+    <Panel title={card.title} action={action}>
       <div
         style={{
           height: down ? (Math.max(...levels.keys()) + 1) * (tall + 36) : widest * (tall + 24) + 8,
@@ -316,8 +381,8 @@ const optionColumn = (option: string, at: number, pick?: string): SortableColumn
   ),
 });
 
-const Comparison = ({ card }: { card: CardOf<"comparison"> }) => (
-  <Panel title={card.title} note={card.note}>
+const Comparison = ({ card, action }: { card: CardOf<"comparison">; action: React.ReactNode }) => (
+  <Panel title={card.title} note={card.note} action={action}>
     <SortableTable
       caption={card.title}
       className="[&_td]:h-auto! [&_td]:py-2.5! [&_td]:align-top [&_td]:text-[15px]! [&_td]:leading-5 [&_th]:h-auto! [&_th]:py-2! [&_th]:text-[15px]!"

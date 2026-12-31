@@ -22,6 +22,7 @@ test("a library from before usage was recorded opens and keeps its answers and s
     CREATE TABLE sources (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,
       reason TEXT NOT NULL, labels TEXT NOT NULL, hasCopy INTEGER NOT NULL, imageType TEXT, savedAt TEXT NOT NULL, body TEXT NOT NULL,
       UNIQUE (spaceId, url));
+    INSERT INTO spaces VALUES ('s', 'Drawing', '2026', NULL);
     INSERT INTO sources VALUES ('x', 's', 'https://example.com', 'Hands', 'page', 'Good', '[]', 1, NULL, '2026', 'Palm');
     INSERT INTO turns (id, spaceId, question, status, answer) VALUES ('t', 's', 'Hands?', 'done', 'Boxes.');
   `);

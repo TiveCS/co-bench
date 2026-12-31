@@ -105,6 +105,37 @@ export type Card =
   | ({ kind: "comparison" } & Filled<typeof ComparisonInput>)
   | ({ kind: "questions" } & Filled<typeof QuestionsInput>);
 export type CardOf<K extends Card["kind"]> = Extract<Card, { kind: K }>;
+/** Questions end with their answer, so there is nothing to keep. */
+export type KeptCard = Exclude<Card, { kind: "questions" }>;
+
+/** The card in words, for searching and for the agent to read again. */
+export function asText(card: KeptCard): string {
+  switch (card.kind) {
+    case "steps":
+      return card.steps.map((s, i) => `## ${i + 1}. ${s.title}\n\n${s.text}`).join("\n\n");
+    case "map": {
+      const name = (id: string) => card.parts.find((p) => p.id === id)?.name ?? id;
+      return [
+        ...card.parts.map(
+          (p) => `- **${p.name}**${p.hint && ` (${p.hint})`}${p.here ? " [here]" : ""}: ${p.about}`,
+        ),
+        "",
+        ...card.links.map((l) => `- ${name(l.from)} → ${name(l.to)}`),
+      ].join("\n");
+    }
+    case "comparison": {
+      const row = (cells: string[]) =>
+        `| ${cells.map((c) => c.replaceAll("|", "/")).join(" | ")} |`;
+      return [
+        row(["", ...card.options]),
+        row(["", ...card.options].map(() => "---")),
+        ...card.points.map((p) => row([p.name, ...p.values])),
+        ...(card.pick ? ["", `Pick: ${card.pick}`] : []),
+        ...(card.note ? ["", card.note] : []),
+      ].join("\n");
+    }
+  }
+}
 
 /** Says what is wrong in words the agent can fix, or returns null. */
 export function problem(card: Card, hasPicture: (sourceId: string) => boolean): string | null {

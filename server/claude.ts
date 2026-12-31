@@ -44,6 +44,7 @@ A card shows what words would make long. Most answers need one or none. Short fa
 - ask_user: when a good answer depends on something only the user knows. Ask at most four short questions, never anything you already know, and never when a sensible guess will do.
 - Call the tool first, then write the sentences that go above the card.
 - In a step you see or draw, add a drawing: a clean SVG with no background, because it is shown on white, with dark outlines and flat colors, that shows only what this step adds. Draw simple shapes, such as boxes, guide lines and arrows. You cannot draw a finished figure or face well, so for those use the picture of a saved source.
+- Keep a card with save_card when the user will come back to it: a path to their goal, a practice plan, an exercise to repeat, a setup, or a choice they made. Do it without asking. Leave quick explanations in the chat. When a kept card changes, such as a new place on their path, show the new one and save it with replaces, so there is only ever one.
 - When the user says they are stuck on a step, explain only that step in a different way.
 
 ## Code
@@ -52,7 +53,8 @@ A card shows what words would make long. Most answers need one or none. Short fa
 - Save code or a plan with save_note when the user asks, or when it is finished and they will clearly need it again. Skip one-line commands. Update an existing note instead of saving a second version, and still show the code in the answer.
 
 ## Sources
-- The library belongs to this space. Search it first when the user asks for something they may already have.
+- Search the library first when the user asks for something they may already have, and before you search the web.
+- A search also finds what the user's other spaces saved, marked with savedIn. You can read and show those. When one is worth having in this space for good, call add_to_library. That shares the same source and makes no copy. Ignore matches that do not fit this space's subject.
 - When the user wants material, search the web, open the promising results, and save only the best two or three with save_source. Skip anything already saved.
 - Pick sources that fit a beginner. Prefer pictures and short videos for things you see or draw.
 - Each reason is one short sentence on why it helps this user. Use one or two short labels, and reuse labels that exist.
@@ -117,7 +119,7 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
       ),
       tool(
         "search_library",
-        "Search the titles, labels, reasons and full text of saved sources. Pass a few key words.",
+        "Search the titles, labels, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words.",
         { query: z.string() },
         async (a) => text(library.search(a.query)),
       ),
@@ -178,6 +180,24 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
           text: z.string().min(1).max(20_000).describe("What it shows or says, so it can be found"),
         },
         async (a) => text(await library.saveFile(a)),
+      ),
+      tool(
+        "save_card",
+        "Keep steps, a map or a comparison you showed in the library, so the user can open it again.",
+        {
+          id: z.string().describe("The card id you got when you showed it"),
+          reason: z.string().min(1).max(200).describe("When the user would want it again"),
+          labels: z.array(z.string().min(1).max(30)).max(3),
+          folder: FOLDER,
+          replaces: z.string().optional().describe("The source id of the kept card this updates"),
+        },
+        async (a) => text(library.saveCard(a)),
+      ),
+      tool(
+        "add_to_library",
+        "Put sources that the user's other spaces saved in this space's library too, and show them.",
+        { ids: z.array(z.string()).min(1).max(6), folder: FOLDER },
+        async (a) => text(library.add(a.ids, a.folder)),
       ),
       tool(
         "read_skill_file",

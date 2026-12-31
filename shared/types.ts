@@ -2,13 +2,20 @@ import type { Card } from "./cards.ts";
 
 export type Space = { id: string; name: string };
 
+/** A source as one space sees it. It is stored once, and other spaces can put it in their library too. */
 export type Source = {
   id: string;
+  /** The space that saved it. */
   spaceId: string;
+  /** That space's name, when it is not the space looking at it. */
+  from: string | null;
+  /** Whether it is in the library of the space looking at it. */
+  here: boolean;
   /** Null for a note, which the agent wrote itself, and for the user's own files. */
   url: string | null;
   title: string;
-  kind: "page" | "video" | "note" | "image" | "file";
+  /** The last three are cards the agent made, kept so they open as they were. */
+  kind: "page" | "video" | "note" | "image" | "file" | "steps" | "map" | "comparison";
   /** Why the agent kept it, in one line. */
   reason: string;
   labels: string[];
@@ -19,6 +26,8 @@ export type Source = {
   hasImage: boolean;
   /** The attached file it was made from, when it is one of the user's own. */
   attachmentId: string | null;
+  /** The card in the conversation it was made from. */
+  cardId: string | null;
   savedAt: string;
 };
 

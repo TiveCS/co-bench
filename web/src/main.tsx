@@ -321,6 +321,11 @@ function SpaceScreen({
     }
   };
 
+  /** Changes the library, then shows it as it is now. */
+  const change = (done: Promise<void>) => void done.then(load, (e) => setError(message(e)));
+  const shelve = (source: Source, on: boolean) => change(api.shelve(space.id, source, on));
+  const kept = new Set(view?.sources.map((s) => s.cardId));
+
   const suggestions = view?.sources.length
     ? []
     : [
@@ -471,6 +476,9 @@ function SpaceScreen({
                   <Reply
                     turn={turn}
                     onRead={setReading}
+                    onShelve={shelve}
+                    kept={kept}
+                    onKeep={(at) => change(api.keepCard(turn, at))}
                     onProfile={() => setProfile(true)}
                     onAsk={
                       i === turns.length - 1 && !busy ? (question) => void ask(question) : undefined
@@ -491,9 +499,8 @@ function SpaceScreen({
         <Library
           spaceId={space.id}
           sources={view.sources}
-          onMove={(source, folder) =>
-            void api.move(source, folder).then(load, (e) => setError(message(e)))
-          }
+          onMove={(source, folder) => change(api.move(space.id, source, folder))}
+          onShelve={shelve}
           open={library}
           onOpenChange={setLibrary}
           onRead={setReading}
@@ -542,18 +549,31 @@ const grouped = (steps: Step[]) =>
 function Reply({
   turn,
   onRead,
+  onShelve,
+  kept,
+  onKeep,
   onProfile,
   onRetry,
   onAsk,
 }: {
   turn: Turn;
   onRead: (source: Source) => void;
+  onShelve: (source: Source, on: boolean) => void;
+  kept: Set<string | null>;
+  onKeep: (at: number) => void;
   onProfile: () => void;
   onRetry?: () => void;
   /** Missing while an answer is on its way, and for older answers. */
   onAsk?: (question: string) => void;
 }) {
-  const cards = <Cards turn={turn} onAsk={onAsk} />;
+  const cards = (
+    <Cards
+      turn={turn}
+      onAsk={onAsk}
+      kept={kept}
+      onKeep={turn.status === "running" ? undefined : onKeep}
+    />
+  );
   if (turn.status === "running") {
     if (turn.answer)
       return (
@@ -588,7 +608,7 @@ function Reply({
         <div className="grid gap-4 sm:grid-cols-2">
           {turn.sources.map((source) => (
             <div key={source.id} className="flex flex-col gap-2">
-              <SourceCard source={source} onRead={onRead} />
+              <SourceCard source={source} onRead={onRead} onShelve={onShelve} />
               <p className="px-3 text-[15px] leading-5">{source.reason}</p>
             </div>
           ))}

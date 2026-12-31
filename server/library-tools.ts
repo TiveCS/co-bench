@@ -14,6 +14,8 @@ const describe = (s: Source) => ({
   folder: s.folder,
   reason: s.reason,
   url: s.url,
+  ...(s.from && { savedIn: s.from }),
+  ...(!s.here && { inThisLibrary: false }),
 });
 
 export type SaveInput = {
@@ -25,6 +27,8 @@ export type SaveInput = {
 };
 export type NoteInput = Omit<SaveInput, "url"> & { text: string; id?: string };
 
+export type CardInput = Omit<SaveInput, "url" | "title"> & { id: string; replaces?: string };
+
 export type FileInput = Omit<SaveInput, "url"> & { id: string; text: string };
 
 /** What the agent can do with one space's library during one turn. Every method returns text for the agent. */
@@ -35,14 +39,14 @@ export class LibraryTools {
   #reader: Reader;
   #spaceId: string;
   #onStep: (step: Step) => void;
-  #onCard: (card: Card) => void;
+  #onCard: (card: Card) => string;
 
   constructor(
     store: Store,
     reader: Reader,
     spaceId: string,
     onStep: (step: Step) => void,
-    onCard: (card: Card) => void = () => {},
+    onCard: (card: Card) => string = () => "",
   ) {
     this.#store = store;
     this.#reader = reader;
@@ -79,8 +83,13 @@ export class LibraryTools {
   async save(input: SaveInput): Promise<string> {
     const existing = this.#store.sourceByUrl(this.#spaceId, input.url);
     if (existing) {
-      this.shown.set(existing.id, existing);
-      return `Already in the library with id ${existing.id}.`;
+      const source = existing.here
+        ? existing
+        : this.#store.share(this.#spaceId, existing, input.folder);
+      this.shown.set(source.id, source);
+      return existing.here
+        ? `Already in the library with id ${source.id}.`
+        : `The space "${source.from}" had already saved it, so it is now in this library too, with id ${source.id}.`;
     }
     this.#onStep({ kind: "save", detail: input.title });
     const page = await this.#reader(input.url);
@@ -92,15 +101,36 @@ export class LibraryTools {
   }
 
   saveNote({ id, ...input }: NoteInput): string {
-    const existing = id === undefined ? null : this.#require(id);
+    const existing = id === undefined ? null : this.#requireHere(id);
     if (existing && existing.kind !== "note")
       throw new Error("Only notes can be changed. That is a saved page or video.");
     this.#onStep({ kind: "save", detail: input.title });
     const note = existing
-      ? this.#store.updateNote(existing, input)
+      ? this.#store.update(this.#spaceId, existing, input)
       : this.#store.saveSource(this.#spaceId, { ...input, url: null, kind: "note", image: null });
     this.shown.set(note.id, note);
     return `Saved with id ${note.id}.`;
+  }
+
+  /** Keeps a card this space showed, so it opens again as it was. */
+  saveCard({ id, replaces, ...about }: CardInput): string {
+    const older = replaces === undefined ? undefined : this.#requireHere(replaces);
+    if (older && !older.cardId) throw new Error("Only a saved card can be replaced by a card.");
+    const kept = this.#store.keepCard(this.#spaceId, id, about, older);
+    if (!kept) throw new Error(`No card with id ${id} that can be kept.`);
+    this.#onStep({ kind: "save", detail: kept.title });
+    return `Saved with id ${kept.id}. The user sees that on the card.`;
+  }
+
+  /** Puts sources that other spaces saved in this library too. */
+  add(ids: string[], folder: string): string {
+    const sources = ids.map((id) => this.#require(id));
+    for (const source of sources) {
+      this.#onStep({ kind: "save", detail: source.title });
+      const added = this.#store.share(this.#spaceId, source, folder);
+      this.shown.set(added.id, added);
+    }
+    return "Added. The user will see them as cards under your answer.";
   }
 
   /** Keeps a file the user attached, now or earlier. `text` is what the agent saw, which makes a picture searchable. */
@@ -134,7 +164,7 @@ export class LibraryTools {
   }
 
   organize(moves: { ids: string[]; folder: string }[]): string {
-    for (const id of moves.flatMap((m) => m.ids)) this.#require(id);
+    for (const id of moves.flatMap((m) => m.ids)) this.#requireHere(id);
     for (const { ids, folder } of moves) {
       this.#onStep({ kind: "organize", detail: folder });
       this.#store.moveSources(this.#spaceId, ids, folder);
@@ -164,15 +194,22 @@ export class LibraryTools {
   card(card: Card): string {
     const wrong = problem(card, (id) => this.#store.source(this.#spaceId, id)?.hasImage ?? false);
     if (wrong) throw new Error(wrong);
-    this.#onCard(card);
+    const id = this.#onCard(card);
     return card.kind === "questions"
       ? "The user sees the questions under your answer and replies in the next message. Write one short sentence and stop."
-      : "The user will see this under your answer. Do not repeat what is in it.";
+      : `The user will see this under your answer. Do not repeat what is in it. Card id: ${id}`;
   }
 
   #require(id: string): Source {
     const source = this.#store.source(this.#spaceId, id);
     if (!source) throw new Error(`No source with id ${id}. Use search_library to get ids.`);
+    return source;
+  }
+
+  #requireHere(id: string): Source {
+    const source = this.#require(id);
+    if (!source.here)
+      throw new Error(`"${source.title}" is not in this library. Call add_to_library first.`);
     return source;
   }
 }

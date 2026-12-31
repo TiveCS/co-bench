@@ -1,3 +1,4 @@
+import type { KeptCard } from "../../shared/cards.ts";
 import type {
   Attachment,
   Choice,
@@ -85,7 +86,14 @@ export const api = {
   removeFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts/remove`, fact),
   search: (id: string, query: string) =>
     call<SearchHit[]>(`/spaces/${id}/search?q=${encodeURIComponent(query)}`),
-  move: (s: Source, folder: string | null) => call<void>(`${sourcePath(s)}/move`, { folder }),
+  move: (id: string, s: Source, folder: string | null) =>
+    call<void>(`/spaces/${id}/sources/${s.id}/move`, { folder }),
+  /** Puts another space's source in this space's library, or takes it out again. */
+  shelve: (id: string, s: Source, on: boolean) =>
+    call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),
+  keepCard: (turn: Turn, at: number) =>
+    call<void>(`/spaces/${turn.spaceId}/cards/${turn.id}:${at}/keep`, {}),
+  card: (s: Source) => call<KeptCard>(`${sourcePath(s)}/card`),
   text: async (s: Source) => {
     const res = await fetch(`/api${sourcePath(s)}/text`);
     if (!res.ok) throw new Error("The saved copy could not be opened.");

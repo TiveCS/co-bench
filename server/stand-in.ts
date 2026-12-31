@@ -271,7 +271,9 @@ export const standIn = (pause = 700): Agent => ({
     const card = SAMPLE_CARDS.find((c) => c.when.test(question));
     if (card) {
       await step();
-      tools.card(card.card);
+      const id = tools.card(card.card).match(/Card id: (\S+)/)?.[1];
+      if (id && card.card.kind === "map")
+        tools.saveCard({ id, reason: "See what comes next.", labels: ["Path"], folder: "My goal" });
       return write(card.say);
     }
     if (/dockerfile/i.test(question)) {

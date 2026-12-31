@@ -15,18 +15,23 @@ import type {
   Turn,
   TurnStatus,
 } from "../shared/types.ts";
-import type { Card } from "../shared/cards.ts";
+import { asText, type Card, type KeptCard } from "../shared/cards.ts";
 import type { Upload } from "./uploads.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
 export type Image = { bytes: Uint8Array; type: string };
 export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labels" | "folder"> & {
   attachmentId?: string;
+  cardId?: string;
+  card?: KeptCard;
   text: string | null;
   image: Image | null;
 };
 
-type SourceRow = Omit<Source, "labels" | "hasCopy" | "hasImage"> & {
+type About = Pick<Source, "reason" | "labels" | "folder">;
+
+type SourceRow = Omit<Source, "labels" | "here" | "hasCopy" | "hasImage"> & {
+  here: number;
   labels: string;
   hasCopy: number;
   imageType: string | null;
@@ -39,14 +44,19 @@ type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments
   usage: string | null;
 };
 
-const SOURCE =
-  "id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId, savedAt";
+// `shelves` holds what is in each space's library. $space is the space that is looking.
+const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType,
+  s.attachmentId, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
+  CASE WHEN s.spaceId <> $space THEN spaces.name END AS "from"`;
+const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
+  LEFT JOIN shelves ON shelves.sourceId = s.id AND shelves.spaceId = $space`;
 const TURN =
   "id, spaceId, question, status, steps, answer, cards, sourceIds, error, usage, startedAt, finishedAt";
 
-const toSource = ({ labels, hasCopy, imageType, ...row }: SourceRow): Source => ({
+const toSource = ({ labels, here, hasCopy, imageType, ...row }: SourceRow): Source => ({
   ...row,
   labels: JSON.parse(labels),
+  here: !!here,
   hasCopy: !!hasCopy,
   hasImage: imageType !== null,
 });
@@ -153,6 +163,22 @@ export class Store {
         COMMIT;
       `);
     }
+    // A shared source stays one row and one file, so an update reaches every space that has it.
+    if (version < 6) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN cardId TEXT;
+        ALTER TABLE sources ADD COLUMN card TEXT;
+        CREATE TABLE shared (
+          spaceId TEXT NOT NULL REFERENCES spaces(id), sourceId TEXT NOT NULL REFERENCES sources(id), folder TEXT,
+          addedAt TEXT NOT NULL, PRIMARY KEY (spaceId, sourceId));
+        CREATE VIEW shelves AS
+          SELECT spaceId, id AS sourceId, folder, savedAt AS addedAt FROM sources
+          UNION ALL SELECT spaceId, sourceId, folder, addedAt FROM shared;
+        PRAGMA user_version = 6;
+        COMMIT;
+      `);
+    }
     // Nothing can still be running when the program has just started.
     this.#db.exec("UPDATE turns SET status = 'stopped' WHERE status = 'running'");
   }
@@ -227,43 +253,60 @@ export class Store {
     this.#db.query("UPDATE spaces SET sessionId = ? WHERE id = ?").run(sessionId, spaceId);
   }
 
-  sources(spaceId: string): Source[] {
+  #find(space: string, where: string, value?: string): Source[] {
     const rows = this.#db
-      .query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? ORDER BY rowid DESC`)
-      .all(spaceId);
+      .query(
+        `SELECT ${SOURCE} FROM ${SOURCES} WHERE ${where}
+        ORDER BY here DESC, shelves.addedAt DESC, s.rowid DESC`,
+      )
+      .all({ $space: space, ...(value !== undefined && { $value: value }) });
     return (rows as SourceRow[]).map(toSource);
   }
 
-  source(spaceId: string, id: string): Source | null {
-    const row = this.#db
-      .query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? AND id = ?`)
-      .get(spaceId, id);
-    return row ? toSource(row as SourceRow) : null;
+  /** This space's library, newest first. */
+  sources(spaceId: string): Source[] {
+    return this.#find(spaceId, "shelves.sourceId IS NOT NULL");
   }
 
+  /** Any space's source, as this space sees it. */
+  source(spaceId: string, id: string): Source | null {
+    return this.#find(spaceId, "s.id = $value", id)[0] ?? null;
+  }
+
+  /** The one in this space's library, or else one that another space saved. */
   sourceByUrl(spaceId: string, url: string): Source | null {
-    const row = this.#db
-      .query(`SELECT ${SOURCE} FROM sources WHERE spaceId = ? AND url = ?`)
-      .get(spaceId, canonicalUrl(url));
-    return row ? toSource(row as SourceRow) : null;
+    return this.#find(spaceId, "s.url = $value", canonicalUrl(url))[0] ?? null;
+  }
+
+  /** Puts another space's source in this library too. Returns what is there when the same page already was. */
+  share(spaceId: string, source: Source, folder: string | null): Source {
+    const twin = source.url === null ? null : this.sourceByUrl(spaceId, source.url);
+    if (twin?.here) return twin;
+    this.#db
+      .query(
+        "INSERT OR IGNORE INTO shared (spaceId, sourceId, folder, addedAt) VALUES (?, ?, ?, ?)",
+      )
+      .run(spaceId, source.id, this.#folderName(spaceId, folder), new Date().toISOString());
+    return this.source(spaceId, source.id)!;
+  }
+
+  /** Takes a shared source out of this library. It stays in the space that saved it. */
+  unshare(spaceId: string, id: string) {
+    this.#db.query("DELETE FROM shared WHERE spaceId = ? AND sourceId = ?").run(spaceId, id);
   }
 
   /** The same file sent again counts as the same source. */
   sourceByAttachment(spaceId: string, attachmentId: string): Source | null {
-    const row = this.#db
-      .query(
-        `SELECT ${SOURCE} FROM sources WHERE spaceId = ?1 AND attachmentId IN (
-           SELECT a.id FROM attachments a JOIN attachments b ON a.name = b.name AND a.size = b.size
-           WHERE a.spaceId = ?1 AND b.id = ?2)`,
-      )
-      .get(spaceId, attachmentId);
-    return row ? toSource(row as SourceRow) : null;
+    const same = `s.spaceId = $space AND s.attachmentId IN (
+      SELECT a.id FROM attachments a JOIN attachments b ON a.name = b.name AND a.size = b.size
+      WHERE a.spaceId = $space AND b.id = $value)`;
+    return this.#find(spaceId, same, attachmentId)[0] ?? null;
   }
 
   /** Saving a page twice keeps the first copy. */
   saveSource(spaceId: string, input: NewSource): Source {
     const existing = input.url === null ? null : this.sourceByUrl(spaceId, input.url);
-    if (existing) return existing;
+    if (existing?.here) return existing;
     const id = randomUUID();
     const url = input.url === null ? null : canonicalUrl(input.url);
     mkdirSync(join(this.#dir, "sources", spaceId), { recursive: true });
@@ -274,7 +317,10 @@ export class Store {
       );
     if (input.image) writeFileSync(this.#path(spaceId, id, "image"), input.image.bytes);
     this.#db
-      .query(`INSERT INTO sources (${SOURCE}, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .query(
+        `INSERT INTO sources (id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId,
+           cardId, card, savedAt, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
       .run(
         id,
         spaceId,
@@ -287,6 +333,8 @@ export class Store {
         Number(input.text !== null),
         input.image?.type ?? null,
         input.attachmentId ?? null,
+        input.cardId ?? null,
+        input.card ? JSON.stringify(input.card) : null,
         new Date().toISOString(),
         input.text ?? "",
       );
@@ -296,8 +344,11 @@ export class Store {
   /** Null takes them out of their folder. */
   moveSources(spaceId: string, ids: string[], folder: string | null) {
     const name = this.#folderName(spaceId, folder);
-    const move = this.#db.query("UPDATE sources SET folder = ? WHERE id = ? AND spaceId = ?");
-    for (const id of ids) move.run(name, id, spaceId);
+    const own = this.#db.query("UPDATE sources SET folder = ? WHERE id = ? AND spaceId = ?");
+    const shared = this.#db.query(
+      "UPDATE shared SET folder = ? WHERE sourceId = ? AND spaceId = ?",
+    );
+    for (const id of ids) for (const move of [own, shared]) move.run(name, id, spaceId);
   }
 
   /** "hands" goes into an existing "Hands", so letter case never makes a second folder. */
@@ -305,29 +356,71 @@ export class Store {
     const name = wanted?.trim();
     if (!name) return null;
     const known = this.#db
-      .query("SELECT folder FROM sources WHERE spaceId = ? AND folder = ? COLLATE NOCASE LIMIT 1")
+      .query("SELECT folder FROM shelves WHERE spaceId = ? AND folder = ? COLLATE NOCASE LIMIT 1")
       .get(spaceId, name) as { folder: string } | null;
     return known?.folder ?? name;
   }
 
-  updateNote(
-    note: Source,
-    input: Pick<NewSource, "title" | "reason" | "labels" | "folder"> & { text: string },
-  ) {
-    writeFileSync(this.#path(note.spaceId, note.id, "md"), `# ${input.title}\n\n${input.text}\n`);
+  /** Changes a note or a kept card everywhere it is shown. Only its folder belongs to this space alone. */
+  update(
+    spaceId: string,
+    { id, spaceId: home, kind }: Source,
+    input: About & { title: string; text: string; cardId?: string; card?: KeptCard },
+  ): Source {
+    writeFileSync(this.#path(home, id, "md"), `# ${input.title}\n\n${input.text}\n`);
     this.#db
       .query(
-        "UPDATE sources SET title = ?, reason = ?, labels = ?, folder = ?, body = ? WHERE id = ?",
+        "UPDATE sources SET title = ?, reason = ?, labels = ?, body = ?, cardId = ?, card = ?, kind = ? WHERE id = ?",
       )
       .run(
         input.title,
         input.reason,
         JSON.stringify(input.labels),
-        this.#folderName(note.spaceId, input.folder),
         input.text,
-        note.id,
+        input.cardId ?? null,
+        input.card ? JSON.stringify(input.card) : null,
+        input.card?.kind ?? kind,
+        id,
       );
-    return this.source(note.spaceId, note.id)!;
+    this.moveSources(spaceId, [id], input.folder);
+    return this.source(spaceId, id)!;
+  }
+
+  /** Keeps a card from the conversation, or puts it in place of an older one. Null when there is no such card. */
+  keepCard(spaceId: string, cardId: string, about: About, older?: Source): Source | null {
+    const card = this.#card(spaceId, cardId);
+    if (!card || card.kind === "questions") return null;
+    const kept = this.#find(spaceId, "shelves.sourceId IS NOT NULL AND s.cardId = $value", cardId);
+    if (kept[0]) return kept[0];
+    const input = { ...about, title: card.title, text: asText(card), cardId, card };
+    return older
+      ? this.update(spaceId, older, input)
+      : this.saveSource(spaceId, { ...input, url: null, kind: card.kind, image: null });
+  }
+
+  /** A card's id is its answer's id and its place in that answer. */
+  #card(spaceId: string, cardId: string): Card | null {
+    const [turnId = "", at] = cardId.split(":");
+    const row = this.#db
+      .query("SELECT cards FROM turns WHERE id = ? AND spaceId = ?")
+      .get(turnId, spaceId) as { cards: string } | null;
+    return row ? ((JSON.parse(row.cards) as Card[])[Number(at)] ?? null) : null;
+  }
+
+  /** Written at once, so a card can be kept while its answer is still being written. Returns the card's id. */
+  addCard(turn: Turn, card: Card): string {
+    turn.cards.push(card);
+    this.#db
+      .query("UPDATE turns SET cards = ? WHERE id = ?")
+      .run(JSON.stringify(turn.cards), turn.id);
+    return `${turn.id}:${turn.cards.length - 1}`;
+  }
+
+  keptCard(source: Source): KeptCard | null {
+    const { card } = this.#db.query("SELECT card FROM sources WHERE id = ?").get(source.id) as {
+      card: string | null;
+    };
+    return card === null ? null : JSON.parse(card);
   }
 
   text(source: Source): string | null {
@@ -346,10 +439,11 @@ export class Store {
       : null;
   }
 
+  /** Matches in this library first, then what only other spaces have. */
   search(spaceId: string, query: string, limit = 10): SearchHit[] {
     const rows = this.#db
-      .query(`SELECT ${SOURCE}, body FROM sources WHERE spaceId = ?`)
-      .all(spaceId) as (SourceRow & { body: string })[];
+      .query(`SELECT ${SOURCE}, s.body FROM ${SOURCES}`)
+      .all({ $space: spaceId }) as (SourceRow & { body: string })[];
     const docs = rows.map(({ body: text, ...row }) => {
       const source = toSource(row as SourceRow);
       return {
@@ -359,9 +453,17 @@ export class Store {
         body: normalize(text),
       };
     });
-    return rank(docs, query)
-      .slice(0, limit)
-      .map(({ source, text }) => ({ source, excerpt: excerpt(text, query) }));
+    const [here = [], others = []] = [true, false].map((mine) =>
+      rank(
+        docs.filter((d) => d.source.here === mine),
+        query,
+      ).slice(0, limit),
+    );
+    const known = new Set(here.map((d) => d.source.url));
+    return [
+      ...here,
+      ...others.filter(({ source }) => source.url === null || !known.has(source.url)),
+    ].map(({ source, text }) => ({ source, excerpt: excerpt(text, query) }));
   }
 
   turns(spaceId: string): Turn[] {
