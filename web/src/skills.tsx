@@ -253,17 +253,10 @@ function Installed({
         </Button>
       </section>
       <section>
-        <h3 className="text-[15px] font-medium">Marketplaces</h3>
+        <h3 className="text-[15px] font-medium">Add from a marketplace</h3>
         {list.markets.map((market) => (
           <div key={market} className={row}>
-            <Button
-              variant="ghost"
-              className="min-w-0 flex-1 justify-start!"
-              leadingIcon={<StorefrontIcon size={16} />}
-              onClick={() => go({ at: "market", places: [market] })}
-            >
-              {placeName(market)}
-            </Button>
+            <p className="min-w-0 flex-1 truncate text-[16px]">{placeName(market)}</p>
             <TwoStepConfirm
               size="sm"
               variant="ghost"
@@ -274,6 +267,12 @@ function Installed({
             >
               Remove
             </TwoStepConfirm>
+            <Button
+              aria-label={`Browse ${placeName(market)}`}
+              onClick={() => go({ at: "market", places: [market] })}
+            >
+              Browse
+            </Button>
           </div>
         ))}
         <form

@@ -29,6 +29,7 @@ const FactKey = z.object({ topic: z.string().min(1), everywhere: z.boolean() });
 const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) });
 
 const MoveInput = z.object({ folder: z.string().trim().min(1).max(30).nullable() });
+const ShelfInput = z.object({ on: z.boolean() });
 const AskInput = z.object({
   question: z.string().trim().max(20_000),
   model: z
@@ -226,9 +227,36 @@ export function serve({ store, agent, reader, skills, page, port, development = 
       "/api/spaces/:id/sources/:source/move": {
         POST: inSpace(async (space, req, params) => {
           const move = MoveInput.safeParse(await req.json().catch(() => null));
-          if (!move.success || !store.source(space.id, params.source)) return notFound();
+          if (!move.success || !store.source(space.id, params.source)?.here) return notFound();
           store.moveSources(space.id, [params.source], move.data.folder);
           return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/sources/:source/shelf": {
+        POST: inSpace(async (space, req, params) => {
+          const shelf = ShelfInput.safeParse(await req.json().catch(() => null));
+          if (!shelf.success) return notFound();
+          const id = params.source!;
+          if (shelf.data.on) {
+            if (!store.putBack(space.id, id)) return notFound();
+          } else store.remove(space.id, id);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/cards/:card/keep": {
+        POST: inSpace((space, _req, params) => {
+          // No folder yet. The agent files loose sources the next time it answers.
+          const about = { reason: "You saved this from an answer.", labels: [], folder: null };
+          return store.keepCard(space.id, params.card!, about)
+            ? new Response(null, { status: 204 })
+            : notFound();
+        }),
+      },
+      "/api/spaces/:id/sources/:source/card": {
+        GET: inSpace((space, _req, params) => {
+          const source = store.source(space.id, params.source);
+          const card = source && store.keptCard(source);
+          return card ? Response.json(card) : notFound();
         }),
       },
       "/api/spaces/:id/search": {

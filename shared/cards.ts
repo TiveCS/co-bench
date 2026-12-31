@@ -1,0 +1,163 @@
+import { z } from "zod";
+
+// What the agent can put under an answer. It fills in the content, and the page decides how it looks.
+
+const Drawing = z
+  .string()
+  .startsWith("<svg")
+  .max(8000)
+  .optional()
+  .describe(
+    'A simple drawing as SVG, with xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"',
+  );
+const SourceId = z.string().optional().describe("Shows the picture of this saved source");
+
+export const ICONS = [
+  "book",
+  "browser",
+  "code",
+  "database",
+  "flag",
+  "folder",
+  "lock",
+  "network",
+  "pencil",
+  "server",
+  "star",
+  "user",
+] as const;
+
+export const StepsInput = {
+  title: z.string().min(1).max(60),
+  steps: z
+    .array(
+      z.object({
+        title: z.string().min(1).max(60),
+        text: z.string().min(1).max(3000).describe("Markdown. One or two sentences, plus code"),
+        drawing: Drawing,
+        sourceId: SourceId,
+      }),
+    )
+    .min(2)
+    .max(8),
+};
+
+export const MapInput = {
+  title: z.string().min(1).max(60),
+  parts: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(20),
+        name: z.string().min(1).max(18),
+        hint: z.string().max(20).default("").describe("Its job or state in two or three words"),
+        about: z.string().min(1).max(200).describe("Shown when the user taps it"),
+        here: z.boolean().default(false).describe("True for where the user is now"),
+        icon: z.enum(ICONS).optional(),
+        sourceId: SourceId,
+      }),
+    )
+    .min(2)
+    .max(10),
+  links: z
+    .array(z.object({ from: z.string(), to: z.string() }))
+    .min(1)
+    .max(16)
+    .describe("Part ids, in the order things happen"),
+};
+
+export const ComparisonInput = {
+  title: z.string().min(1).max(60),
+  options: z.array(z.string().min(1).max(30)).min(2).max(3),
+  pick: z.string().optional().describe("The option you recommend, if you do"),
+  points: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(30),
+        values: z.array(z.string().min(1).max(90)).describe("One for each option, in order"),
+      }),
+    )
+    .min(2)
+    .max(7),
+  note: z.string().max(240).optional().describe("What this assumes, or a warning"),
+};
+
+export const QuestionsInput = {
+  questions: z
+    .array(
+      z.object({
+        text: z.string().min(1).max(120),
+        options: z
+          .array(
+            z.object({ name: z.string().min(1).max(40), hint: z.string().max(80).default("") }),
+          )
+          .min(2)
+          .max(5),
+      }),
+    )
+    .min(1)
+    .max(4),
+};
+
+type Filled<T extends z.ZodRawShape> = z.infer<z.ZodObject<T>>;
+export type Card =
+  | ({ kind: "steps" } & Filled<typeof StepsInput>)
+  | ({ kind: "map" } & Filled<typeof MapInput>)
+  | ({ kind: "comparison" } & Filled<typeof ComparisonInput>)
+  | ({ kind: "questions" } & Filled<typeof QuestionsInput>);
+export type CardOf<K extends Card["kind"]> = Extract<Card, { kind: K }>;
+/** Questions end with their answer, so there is nothing to keep. */
+export type KeptCard = Exclude<Card, { kind: "questions" }>;
+
+/** The card in words, for searching and for the agent to read again. */
+export function asText(card: KeptCard): string {
+  switch (card.kind) {
+    case "steps":
+      return card.steps.map((s, i) => `## ${i + 1}. ${s.title}\n\n${s.text}`).join("\n\n");
+    case "map": {
+      const name = (id: string) => card.parts.find((p) => p.id === id)?.name ?? id;
+      return [
+        ...card.parts.map(
+          (p) => `- **${p.name}**${p.hint && ` (${p.hint})`}${p.here ? " [here]" : ""}: ${p.about}`,
+        ),
+        "",
+        ...card.links.map((l) => `- ${name(l.from)} → ${name(l.to)}`),
+      ].join("\n");
+    }
+    case "comparison": {
+      const row = (cells: string[]) =>
+        `| ${cells.map((c) => c.replaceAll("|", "/")).join(" | ")} |`;
+      return [
+        row(["", ...card.options]),
+        row(["", ...card.options].map(() => "---")),
+        ...card.points.map((p) => row([p.name, ...p.values])),
+        ...(card.pick ? ["", `Pick: ${card.pick}`] : []),
+        ...(card.note ? ["", card.note] : []),
+      ].join("\n");
+    }
+  }
+}
+
+/** Says what is wrong in words the agent can fix, or returns null. */
+export function problem(card: Card, hasPicture: (sourceId: string) => boolean): string | null {
+  const shown =
+    card.kind === "steps"
+      ? card.steps.map((s) => s.sourceId)
+      : card.kind === "map"
+        ? card.parts.map((p) => p.sourceId)
+        : [];
+  const missing = shown.find((id) => id && !hasPicture(id));
+  if (missing) return `Source ${missing} is not in the library or has no picture. Leave it out.`;
+  if (card.kind === "comparison") {
+    const uneven = card.points.find((p) => p.values.length !== card.options.length);
+    if (uneven) return `"${uneven.name}" needs exactly ${card.options.length} values.`;
+    if (card.pick && !card.options.includes(card.pick))
+      return "pick must be one of the options, word for word.";
+  }
+  if (card.kind === "map") {
+    const ids = new Set(card.parts.map((p) => p.id));
+    if (ids.size !== card.parts.length) return "Each part needs its own id.";
+    const lost = card.links.flatMap((l) => [l.from, l.to]).find((id) => !ids.has(id));
+    if (lost) return `A link names "${lost}", which is not a part.`;
+  }
+  return null;
+}

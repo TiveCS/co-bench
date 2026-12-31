@@ -1,12 +1,21 @@
+import type { Card } from "./cards.ts";
+
 export type Space = { id: string; name: string };
 
+/** A source as one space sees it. It is stored once, and other spaces can put it in their library too. */
 export type Source = {
   id: string;
+  /** The space that saved it. */
   spaceId: string;
+  /** That space's name, when it is not the space looking at it. */
+  from: string | null;
+  /** Whether it is in the library of the space looking at it. */
+  here: boolean;
   /** Null for a note, which the agent wrote itself, and for the user's own files. */
   url: string | null;
   title: string;
-  kind: "page" | "video" | "note" | "image" | "file";
+  /** The last three are cards the agent made, kept so they open as they were. */
+  kind: "page" | "video" | "note" | "image" | "file" | "steps" | "map" | "comparison";
   /** Why the agent kept it, in one line. */
   reason: string;
   labels: string[];
@@ -17,11 +26,14 @@ export type Source = {
   hasImage: boolean;
   /** The attached file it was made from, when it is one of the user's own. */
   attachmentId: string | null;
+  /** The card in the conversation it was made from. */
+  cardId: string | null;
   savedAt: string;
 };
 
 export type TurnStatus = "running" | "done" | "stopped" | "failed";
-export type StepKind = "library" | "web" | "read" | "save" | "remember" | "organize" | "skill";
+export type StepKind =
+  "library" | "web" | "read" | "save" | "remember" | "organize" | "delete" | "skill";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused and costs far less. */
@@ -56,6 +68,8 @@ export type Turn = {
   status: TurnStatus;
   steps: Step[];
   answer: string;
+  /** Steps, maps, comparisons and questions, shown under the answer. */
+  cards: Card[];
   /** Sources the answer shows as cards, in order. */
   sources: Source[];
   error: string | null;
@@ -75,7 +89,16 @@ export type Fact = {
   updatedAt: string;
 };
 
-export type SpaceView = { space: Space; sources: Source[]; turns: Turn[]; facts: Fact[] };
+export const KEEP_DELETED_DAYS = 30;
+
+export type SpaceView = {
+  space: Space;
+  sources: Source[];
+  /** Deleted from this library in the last 30 days, newest first. */
+  deleted: Source[];
+  turns: Turn[];
+  facts: Fact[];
+};
 
 export type PlanLimit = { label: string; usedPercent: number; resetsAt: string | null };
 

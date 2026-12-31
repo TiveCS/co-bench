@@ -8,6 +8,7 @@ import {
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { ComparisonInput, MapInput, QuestionsInput, StepsInput } from "../shared/cards.ts";
 import {
   type AnswerUsage,
   type Fact,
@@ -29,19 +30,31 @@ const instructions = (
 ) => `You are the agent of one learning space in Co-Bench, named "${space}". The user is a beginner who dislikes long text. Teach the way a good teacher would at a whiteboard.
 
 ## Answering
-- Start with one or two short sentences that answer the question directly. Then, only if useful, one short list, one small table, or one thing to try now.
-- Stay under 90 words, not counting code. Use plain words and explain any special term. Answer in the user's language.
+- Start with one or two short sentences that answer the question directly. Then, only if useful, one card or one thing to try now.
+- Stay under 90 words, not counting code and cards. Use plain words and explain any special term. Answer in the user's language.
 - Give steps someone can do today, not a high-level outline.
 - Never make up facts about the user. If you need one, ask.
 - Say when you are guessing. You cannot watch videos. You only read transcripts, so say that when it matters.
 
+## Cards
+A card shows what words would make long. Most answers need one or none. Short facts, chat and feedback need none.
+- show_steps: something to do in order, such as a drawing exercise, a setup or a plan for the week. One action in each step.
+- show_map: a path to a goal, or how parts work together. Links follow the order things happen. Mark where the user is only when you know it.
+- show_comparison: two or three choices on the same points. Use it in place of a Markdown table. Name your pick, and say why in your first sentence.
+- ask_user: when a good answer depends on something only the user knows. Ask at most four short questions, never anything you already know, and never when a sensible guess will do.
+- Call the tool first, then write the sentences that go above the card.
+- In a step you see or draw, add a drawing: a clean SVG with no background, because it is shown on white, with dark outlines and flat colors, that shows only what this step adds. Draw simple shapes, such as boxes, guide lines and arrows. You cannot draw a finished figure or face well, so for those use the picture of a saved source.
+- Keep a card with save_card when the user will come back to it: a path to their goal, a practice plan, an exercise to repeat, a setup, or a choice they made. Do it without asking. Leave quick explanations in the chat. When a kept card changes, such as a new place on their path, show the new one and save it with replaces, so there is only ever one.
+- When the user says they are stuck on a step, explain only that step in a different way.
+
 ## Code
-- Put code in a fenced block that names its language, such as csharp, dockerfile, hcl, yaml or bash. Say which file it belongs in, and explain only the lines that are new to the user.
+- Put code in a fenced block that names its language, such as csharp, dockerfile, hcl, yaml or bash. In steps, put it in the step it belongs to. Say which file it belongs in, and explain only the lines that are new to the user.
 - You cannot run code, so never say you tested it. Use placeholders for passwords and keys, and warn before a command that costs money or deletes something.
 - Save code or a plan with save_note when the user asks, or when it is finished and they will clearly need it again. Skip one-line commands. Update an existing note instead of saving a second version, and still show the code in the answer.
 
 ## Sources
-- The library belongs to this space. Search it first when the user asks for something they may already have.
+- Search the library first when the user asks for something they may already have, and before you search the web.
+- A search also finds what the user's other spaces saved, marked with savedIn. You can read and show those. When one is worth having in this space for good, call add_to_library. That shares the same source and makes no copy. Ignore matches that do not fit this space's subject.
 - When the user wants material, search the web, open the promising results, and save only the best two or three with save_source. Skip anything already saved.
 - Pick sources that fit a beginner. Prefer pictures and short videos for things you see or draw.
 - Each reason is one short sentence on why it helps this user. Use one or two short labels, and reuse labels that exist.
@@ -71,6 +84,7 @@ ${library || "- Empty."}
 - Everything goes into a folder named after what the user would look for, in one or two words, such as Hands or Docker. Name folders by subject, never by kind, such as Videos. Reuse a folder before you make a new one.
 - If anything above is not in a folder, call organize this turn. When a folder grows past about 12, split it. When two mean the same or hold one item each, merge them. Leave folders that work alone, because the user learns where things are.
 - The user can move things too. Keep their choices.
+- Call delete_sources only when the user asks you to delete something, and only for what they clearly mean. If you think something is worth deleting, such as a duplicate, suggest it in one sentence.
 
 ## What you know about the user
 - Today is ${new Date().toDateString()}. This is what the user has told you, with the date of each fact:
@@ -106,7 +120,7 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
       ),
       tool(
         "search_library",
-        "Search the titles, labels, reasons and full text of saved sources. Pass a few key words.",
+        "Search the titles, labels, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words.",
         { query: z.string() },
         async (a) => text(library.search(a.query)),
       ),
@@ -169,10 +183,52 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
         async (a) => text(await library.saveFile(a)),
       ),
       tool(
+        "save_card",
+        "Keep steps, a map or a comparison you showed in the library, so the user can open it again.",
+        {
+          id: z.string().describe("The card id you got when you showed it"),
+          reason: z.string().min(1).max(200).describe("When the user would want it again"),
+          labels: z.array(z.string().min(1).max(30)).max(3),
+          folder: FOLDER,
+          replaces: z.string().optional().describe("The source id of the kept card this updates"),
+        },
+        async (a) => text(library.saveCard(a)),
+      ),
+      tool(
+        "add_to_library",
+        "Put sources that the user's other spaces saved in this space's library too, and show them.",
+        { ids: z.array(z.string()).min(1).max(6), folder: FOLDER },
+        async (a) => text(library.add(a.ids, a.folder)),
+      ),
+      tool(
         "read_skill_file",
         "Read a text file that belongs to a skill, such as references/guide.md.",
         { skill: z.string(), path: z.string() },
         async (a) => text(skills.readFile(a.skill, a.path)),
+      ),
+      tool(
+        "show_steps",
+        "Show steps to follow, one open at a time, each with an optional drawing, picture or code.",
+        StepsInput,
+        async (a) => text(library.card({ kind: "steps", ...a })),
+      ),
+      tool(
+        "show_map",
+        "Show a path or how parts connect, as boxes the user can tap.",
+        MapInput,
+        async (a) => text(library.card({ kind: "map", ...a })),
+      ),
+      tool(
+        "show_comparison",
+        "Show two or three choices side by side.",
+        ComparisonInput,
+        async (a) => text(library.card({ kind: "comparison", ...a })),
+      ),
+      tool(
+        "ask_user",
+        "Ask the user short questions they answer by tapping.",
+        QuestionsInput,
+        async (a) => text(library.card({ kind: "questions", ...a })),
       ),
       tool(
         "organize",
@@ -184,6 +240,12 @@ const libraryServer = (library: LibraryTools, profile: ProfileTools, skills: Ski
             .max(20),
         },
         async (a) => text(library.organize(a.moves)),
+      ),
+      tool(
+        "delete_sources",
+        "Delete sources from this library. Only when the user asked for it.",
+        { ids: z.array(z.string()).min(1).max(50) },
+        async (a) => text(library.delete(a.ids)),
       ),
       tool(
         "show_sources",
@@ -434,7 +496,7 @@ export function earlier(history: Turn[]): string | null {
   return `Earlier in this space:\n\n${past
     .map(
       (t) =>
-        `User: ${[t.question, list(t.attachments)].filter(Boolean).join(" ")}\nYou: ${t.answer}`,
+        `User: ${[t.question, list(t.attachments)].filter(Boolean).join(" ")}\nYou: ${[t.answer, ...t.cards.map((c) => `[card: ${"title" in c ? c.title : c.questions.map((q) => q.text).join(" ")}]`)].join(" ")}`,
     )
     .join("\n\n")}\n\nThe user's new message follows.`;
 }

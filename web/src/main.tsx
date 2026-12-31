@@ -24,10 +24,12 @@ import { IconButton } from "@/components/ui/icon-button";
 import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
+import { Toaster, ToastProvider, useToast } from "@/components/ui/toast";
 import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { api } from "./api.ts";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
+import { Cards } from "./cards.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
@@ -231,6 +233,7 @@ function SpaceScreen({
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
+  const toast = useToast();
   const last = useRef<HTMLElement>(null);
 
   const load = useCallback(
@@ -319,6 +322,22 @@ function SpaceScreen({
       setError(message(e));
     }
   };
+
+  /** Changes the library, then shows it as it is now. */
+  const change = (done: Promise<void>) => void done.then(load, (e) => setError(message(e)));
+  const shelve = (source: Source, on: boolean) => {
+    const move = async () => {
+      await api.shelve(space.id, source, on);
+      if (on) return;
+      toast.add({
+        title: source.from ? "Taken out of this library" : "Deleted",
+        description: source.title,
+        action: { label: "Undo", onClick: () => shelve(source, true) },
+      });
+    };
+    change(move());
+  };
+  const kept = new Set(view?.sources.map((s) => s.cardId));
 
   const suggestions = view?.sources.length
     ? []
@@ -470,7 +489,13 @@ function SpaceScreen({
                   <Reply
                     turn={turn}
                     onRead={setReading}
+                    onShelve={shelve}
+                    kept={kept}
+                    onKeep={(at) => change(api.keepCard(turn, at))}
                     onProfile={() => setProfile(true)}
+                    onAsk={
+                      i === turns.length - 1 && !busy ? (question) => void ask(question) : undefined
+                    }
                     onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
                   />
                 </section>
@@ -487,9 +512,9 @@ function SpaceScreen({
         <Library
           spaceId={space.id}
           sources={view.sources}
-          onMove={(source, folder) =>
-            void api.move(source, folder).then(load, (e) => setError(message(e)))
-          }
+          deleted={view.deleted}
+          onMove={(source, folder) => change(api.move(space.id, source, folder))}
+          onShelve={shelve}
           open={library}
           onOpenChange={setLibrary}
           onRead={setReading}
@@ -525,6 +550,7 @@ const STEP: Record<StepKind, string> = {
   save: "Saving",
   remember: "Remembering",
   organize: "Tidying your library",
+  delete: "Deleting",
   skill: "Using a skill",
 };
 
@@ -538,16 +564,39 @@ const grouped = (steps: Step[]) =>
 function Reply({
   turn,
   onRead,
+  onShelve,
+  kept,
+  onKeep,
   onProfile,
   onRetry,
+  onAsk,
 }: {
   turn: Turn;
   onRead: (source: Source) => void;
+  onShelve: (source: Source, on: boolean) => void;
+  kept: Set<string | null>;
+  onKeep: (at: number) => void;
   onProfile: () => void;
   onRetry?: () => void;
+  /** Missing while an answer is on its way, and for older answers. */
+  onAsk?: (question: string) => void;
 }) {
+  const cards = (
+    <Cards
+      turn={turn}
+      onAsk={onAsk}
+      kept={kept}
+      onKeep={turn.status === "running" ? undefined : onKeep}
+    />
+  );
   if (turn.status === "running") {
-    if (turn.answer) return <GrowingMarkdown text={turn.answer} />;
+    if (turn.answer)
+      return (
+        <>
+          <GrowingMarkdown text={turn.answer} />
+          {cards}
+        </>
+      );
     const steps = grouped(turn.steps);
     return (
       <TaskSteps aria-label="What the agent is doing">
@@ -569,11 +618,12 @@ function Reply({
   return (
     <>
       {turn.answer && <Markdown text={turn.answer} />}
+      {cards}
       {!!turn.sources.length && (
         <div className="grid gap-4 sm:grid-cols-2">
           {turn.sources.map((source) => (
             <div key={source.id} className="flex flex-col gap-2">
-              <SourceCard source={source} onRead={onRead} />
+              <SourceCard source={source} onRead={onRead} onShelve={onShelve} />
               <p className="px-3 text-[15px] leading-5">{source.reason}</p>
             </div>
           ))}
@@ -618,6 +668,9 @@ const japanese = (
 createRoot(document.getElementById("root")!).render(
   <>
     {japanese}
-    <App />
+    <ToastProvider>
+      <App />
+      <Toaster position="bottom-left" />
+    </ToastProvider>
   </>,
 );
