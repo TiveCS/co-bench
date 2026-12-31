@@ -2,11 +2,14 @@ import { useEffect, useState } from "react";
 import type {
   StorageStatus,
   Account,
+  GeminiStatus,
   AnswerUsage,
   ModelTotal,
   PlanLimit,
   Turn,
 } from "../../shared/types.ts";
+import { isGemini } from "../../shared/types.ts";
+import { Badge } from "@/components/ui/badge";
 import { Callout } from "@/components/ui/callout";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -18,10 +21,11 @@ import { cn } from "@/lib/cn";
 export const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** "claude-opus-5-6" reads as "Opus 5.6". Anything else stays as Claude wrote it. */
+/** "claude-opus-5-6" reads as "Opus 5.6", and "gemini-4-neon" as "Gemini 4 Neon". Anything else stays as the provider wrote it. */
 function modelName(id: string) {
   const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|\[|$)/.exec(id) ?? [];
-  return family ? `${capital(family)} ${minor ? `${major}.${minor}` : major}` : id;
+  if (family) return `${capital(family)} ${minor ? `${major}.${minor}` : major}`;
+  return isGemini(id) ? id.split("-").map(capital).join(" ") : id;
 }
 
 export const modelAndEffort = ({ model, effort }: Pick<AnswerUsage, "model" | "effort">) =>
@@ -97,10 +101,15 @@ export function AnswerFacts({ turn }: { turn: Turn }) {
     tokens && `${count.format(tokens.read + tokens.written)} tokens`,
     duration(turn),
   ];
-  return <p className="text-[13px] text-fg-3 tabular">{facts.filter(Boolean).join(" · ")}</p>;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {isGemini(turn.usage.model) && <Badge tone="info">Answered by Gemini</Badge>}
+      <p className="text-[13px] text-fg-3 tabular">{facts.filter(Boolean).join(" · ")}</p>
+    </div>
+  );
 }
 
-const resetTime = (iso: string) =>
+export const resetTime = (iso: string) =>
   new Date(iso).toLocaleString("en", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -133,10 +142,12 @@ function Limits({ account }: { account: Account }) {
 
 export function UsagePanel({
   account,
+  gemini,
   open,
   onOpenChange,
 }: {
   account: Account;
+  gemini: GeminiStatus | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -155,7 +166,7 @@ export function UsagePanel({
         </SheetHeader>
         <SheetBody>
           <div className="flex flex-col gap-8 pb-6">
-            <Section title="Used from your plan">
+            <Section title="Used from your Claude plan">
               <Limits account={account} />
             </Section>
             <Section title="Co-Bench, last 7 days">
@@ -192,7 +203,16 @@ export function UsagePanel({
                 </KeyValueList>
               </Section>
             )}
-            <Section title="Account">
+            <Section title="Gemini">
+              <p className="text-[14px] leading-5">
+                {!gemini
+                  ? "Looking for Gemini."
+                  : gemini.state === "ok"
+                    ? "Ready, on your Google plan. Paid credits are off. How much is left is not shown here."
+                    : gemini.reason}
+              </p>
+            </Section>
+            <Section title="Claude account">
               <KeyValueList className="text-[14px]">
                 <KeyValue label="Provider">{account.provider}</KeyValue>
                 <KeyValue label="Signed in as" emptyLabel="Not reported">

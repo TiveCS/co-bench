@@ -14,6 +14,8 @@ import { readUpload } from "./uploads.ts";
 import { findVideos } from "./youtube.ts";
 
 const PAGE = 8_000;
+/** A page is read once and not kept, so it comes in larger parts than a saved source. */
+const OPEN_PAGE = 30_000;
 const LIST_PAGE = 40;
 /** This many of the best matches come with the paragraphs that match. The rest get one line. */
 const IN_FULL = 3;
@@ -128,6 +130,16 @@ export class LibraryTools {
       text.slice(start, end) +
       (end < text.length ? `\n\n[More follows. Continue with start=${end}.]` : "")
     );
+  }
+
+  /** Reads a page to judge it. Saving is a separate decision. */
+  async openPage(url: string, start: number): Promise<string> {
+    this.#onStep({ kind: "open", detail: URL.parse(url)?.hostname ?? "" });
+    const { text, title, missing } = await this.#reader(url);
+    if (!text) return missing ?? "This page has no text that can be read.";
+    const part = text.slice(start, start + OPEN_PAGE);
+    const end = start + part.length;
+    return `${title ? `# ${title}\n\n` : ""}${part}${end < text.length ? `\n\n[There is more. Call open_page again with start ${end}.]` : ""}`;
   }
 
   async save(input: SaveInput): Promise<string> {

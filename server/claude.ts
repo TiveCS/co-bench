@@ -24,9 +24,10 @@ import {
   MAX_FACT,
   MODEL_JOBS,
   type Turn,
+  isGemini,
 } from "../shared/types.ts";
 import { SPACE_PURPOSES, type SpacePurpose } from "../shared/space-purpose.ts";
-import { type Agent, AgentError, type Ask } from "./agent.ts";
+import { type Agent, AgentError, type Ask, LimitError } from "./agent.ts";
 import { PLUGIN, type Skills } from "./skills.ts";
 import { answerTokens, modelOptions, readAccount } from "./usage.ts";
 import { type Teaching, TeachingInput } from "../shared/teaching.ts";
@@ -305,301 +306,318 @@ const workerTools = (desk: WorkerDesk) => [
   ),
 ];
 
-const libraryServer = ({ tools: library, profile, skills, desk, role }: Ask) =>
-  createSdkMcpServer({
-    name: "library",
-    tools: [
-      ...(desk ? workerTools(desk) : []),
-      tool(
-        "remember",
-        "Keep one lasting fact about the user. Replaces the fact with the same topic.",
-        {
-          topic: z.string().min(1).max(24).describe("One or two words, such as Work or Level"),
-          text: z.string().min(1).max(MAX_FACT),
-          everywhere: z.boolean().describe("True for every space, false for this space only"),
-        },
-        async (a) => text(profile.remember(a)),
-      ),
-      tool(
-        "forget",
-        "Remove a fact about the user that is no longer true.",
-        { topic: z.string(), everywhere: z.boolean() },
-        async (a) => text(profile.forget(a.topic, a.everywhere)),
-      ),
-      tool(
-        "search_library",
-        "Search the titles, labels, folders, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words. The best matches come with the passages that match, so open a source only when those are not enough. Then pass a passage's start to read_source, to read on from there.",
-        { query: z.string() },
-        async (a) => text(library.search(a.query)),
-      ),
-      tool(
-        "list_library",
-        "List saved sources, newest first, 40 at a time. Name a folder to see only that one, with the folders inside it. To find something, use search_library.",
-        { folder: z.string().optional(), start: z.number().int().min(0).optional() },
-        async (a) => text(library.list(a.folder, a.start)),
-      ),
-      tool(
-        "read_source",
-        "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture. For a web page, pass picture to look at one of the pictures inside it. For a PDF, pass page to read from that page, or picture with a page number to look at the page itself.",
-        {
-          id: z.string(),
-          start: z.number().int().min(0).optional(),
-          page: z.number().int().min(1).optional().describe("Only for a PDF"),
-          picture: z.number().int().min(1).optional(),
-        },
-        async (a) => {
-          const picture = await library.picture(a.id, a.picture);
-          const read = text(a.picture ? library.caption(a.id, a.picture) : library.read(a.id, a));
-          return picture
-            ? {
-                content: [
-                  ...read.content,
-                  { type: "image" as const, data: base64(picture.bytes), mimeType: picture.type },
-                ],
-              }
-            : read;
-        },
-      ),
-      tool(
-        "save_source",
-        "Save a web page, PDF or YouTube video with a readable copy, and show it to the user. Fails when it cannot be read. For a PDF, give the link to the file itself.",
-        {
-          url: z.url(),
-          title: z.string().min(1).max(200),
-          reason: z.string().min(1).max(200),
-          labels: z.array(z.string().min(1).max(30)).max(3),
-          folder: FOLDER,
-        },
-        async (a) => text(await library.save(a)),
-      ),
-      tool(
-        "add_to_inbox",
-        "Leave good results you did not save for the user to look at later. Keeps only the link.",
-        {
-          finds: z
-            .array(
-              z.object({
-                url: z.url({ protocol: /^https?$/ }),
-                title: z.string().min(1).max(200),
-                reason: z.string().min(1).max(200).describe("Why it could help this user"),
-              }),
-            )
-            .min(1)
-            .max(10),
-        },
-        async (a) => text(library.addToInbox(a.finds)),
-      ),
-      tool(
-        "find_videos",
-        "Search YouTube. Returns the title, channel, length, views and description of up to 12 videos. Search again in another language when good teachers use it.",
-        { query: z.string().min(1).max(200) },
-        async (a) => text(await library.findVideos(a.query)),
-      ),
-      tool("list_inbox", "List the finds that wait in the inbox, newest first.", {}, async () =>
-        text(library.inbox()),
-      ),
-      tool(
-        "save_note",
-        "Keep something you wrote in the library, such as a code snippet or a plan. Give the id of an existing note to replace it.",
-        {
-          id: z.string().optional(),
-          title: z.string().min(1).max(200),
-          reason: z.string().min(1).max(200).describe("When the user would need it again"),
-          labels: z.array(z.string().min(1).max(30)).max(3),
-          folder: FOLDER,
-          text: z.string().min(1).max(50_000).describe("Markdown, with code in fenced blocks"),
-        },
-        async (a) => text(library.saveNote(a)),
-      ),
-      tool(
-        "save_file",
-        "Keep a file or picture the user attached in the library, and show it as a card.",
-        {
-          id: z.string().describe("The id given with the attached file"),
-          title: z.string().min(1).max(200),
-          reason: z.string().min(1).max(200).describe("When the user would want it again"),
-          labels: z.array(z.string().min(1).max(30)).max(3),
-          folder: FOLDER,
-          text: z.string().min(1).max(20_000).describe("What it shows or says, so it can be found"),
-        },
-        async (a) => text(await library.saveFile(a)),
-      ),
-      tool(
-        "save_card",
-        "Keep steps, a map or a comparison you showed in the library, so the user can open it again.",
-        {
-          id: z.string().describe("The card id you got when you showed it"),
-          reason: z.string().min(1).max(200).describe("When the user would want it again"),
-          labels: z.array(z.string().min(1).max(30)).max(3),
-          folder: FOLDER,
-          replaces: z.string().optional().describe("The source id of the kept card this updates"),
-        },
-        async (a) => text(library.saveCard(a)),
-      ),
-      tool(
-        "add_to_library",
-        "Put sources that the user's other spaces saved in this space's library too, and show them.",
-        { ids: z.array(z.string()).min(1).max(6), folder: FOLDER },
-        async (a) => text(library.add(a.ids, a.folder)),
-      ),
-      tool(
-        "read_skill_file",
-        "Read a text file that belongs to a skill, such as references/guide.md.",
-        { skill: z.string(), path: z.string() },
-        async (a) => text(skills.readFile(a.skill, a.path)),
-      ),
-      tool(
-        "show_steps",
-        "Show steps to follow, one open at a time, each with an optional drawing, picture or code.",
-        StepsInput,
-        async (a) => text(library.card({ kind: "steps", ...a })),
-      ),
-      tool(
-        "show_map",
-        "Show a path or how parts connect, as boxes the user can tap.",
-        MapInput,
-        async (a) => text(library.card({ kind: "map", ...a })),
-      ),
-      tool(
-        "show_comparison",
-        "Show two or three choices side by side.",
-        ComparisonInput,
-        async (a) => text(library.card({ kind: "comparison", ...a })),
-      ),
-      tool(
-        "ask_user",
-        "Ask the user short questions they answer by tapping.",
-        QuestionsInput,
-        async (a) => text(library.card({ kind: "questions", ...a })),
-      ),
-      tool(
-        "set_roadmap",
-        "Make or change this space's roadmap, and show it. Send the whole roadmap each time.",
-        {
-          ...RoadmapInput,
-          startOver: z.boolean().optional().describe("True only when the user wants a new roadmap"),
-          withoutResearch: z
-            .boolean()
-            .optional()
-            .describe("True only when the user refused research or the web did not work"),
-        },
-        async ({ startOver, withoutResearch, ...plan }) =>
-          text(library.setRoadmap(plan, { startOver, withoutResearch })),
-      ),
-      tool("read_roadmap", "Read the whole roadmap, with every task and its id.", {}, async () =>
-        text(library.roadmap()),
-      ),
-      tool(
-        "tick_tasks",
-        "Mark roadmap tasks as done, or as not done after all.",
-        { ids: z.array(z.string()).min(1).max(20), done: z.boolean() },
-        async (a) => text(library.tickTasks(a.ids, a.done)),
-      ),
-      tool(
-        "review_work",
-        "Judge work the user made and showed you, for a roadmap task or on its own.",
-        ReviewInput,
-        async (a) => text(library.review(a)),
-      ),
-      tool(
-        "read_last_work",
-        "Look at the last review of a roadmap task, with the work it was about.",
-        { taskId: z.string() },
-        async (a) => {
-          const last = await library.lastWork(a.taskId);
-          return {
-            content: [
-              ...text(last.text).content,
-              ...last.pictures.map((bytes) => ({
-                type: "image" as const,
-                data: base64(bytes),
-                mimeType: "image/webp",
-              })),
-            ],
-          };
-        },
-      ),
-      tool(
-        "use_ready_teaching",
-        "Teach this space's subject by the rules that come with Co-Bench.",
-        { subject: z.enum(READY_SUBJECTS) },
-        async (a) => text(library.useReadyTeaching(a.subject)),
-      ),
-      tool(
-        "save_teaching",
-        "Keep the rules for how to teach this space's subject, after you researched how good teachers do it. Replaces the ones before.",
-        TeachingInput,
-        async (a) => text(library.saveTeaching(a)),
-      ),
-      tool(
-        "set_purpose",
-        "Change what this space is for. Only after the user asked for it or said yes.",
-        { purpose: z.enum(SPACE_PURPOSES) },
-        async (a) => text(library.setPurpose(a.purpose)),
-      ),
-      tool(
-        "organize",
-        "Move saved sources into folders, one by one. To move, rename or merge whole folders, use move_folders.",
-        {
-          moves: z
-            .array(z.object({ ids: z.array(z.string()).min(1).max(100), folder: FOLDER }))
-            .min(1)
-            .max(20),
-        },
-        async (a) => text(library.organize(a.moves)),
-      ),
-      tool(
-        "move_folders",
-        "Move, rename or merge whole folders, with everything in them. You do not need to list what is inside first, unless it may hold different sorts of things.",
-        {
-          moves: z
-            .array(z.object({ from: FOLDER, to: FOLDER }))
-            .min(1)
-            .max(20),
-        },
-        async (a) => text(library.moveFolders(a.moves)),
-      ),
-      tool(
-        "rename_sources",
-        "Give saved sources, files or pictures another title. Everything else about them stays.",
-        {
-          names: z
-            .array(z.object({ id: z.string(), title: z.string().trim().min(1).max(200) }))
-            .min(1)
-            .max(50),
-        },
-        async (a) => text(library.rename(a.names)),
-      ),
-      tool(
-        "set_labels",
-        "Replace the labels of saved sources.",
-        {
-          changes: z
-            .array(
-              z.object({
-                ids: z.array(z.string()).min(1).max(100),
-                labels: z.array(z.string().min(1).max(30)).max(3),
-              }),
-            )
-            .min(1)
-            .max(20),
-        },
-        async (a) => text(library.setLabels(a.changes)),
-      ),
-      tool(
-        "delete_sources",
-        "Delete sources from this library. Only when the user asked for it.",
-        { ids: z.array(z.string()).min(1).max(50) },
-        async (a) => text(library.delete(a.ids)),
-      ),
-      tool(
-        "show_sources",
-        "Show saved sources to the user as cards.",
-        { ids: z.array(z.string()).min(1).max(6) },
-        async (a) => text(library.show(a.ids)),
-      ),
-    ].filter((t) => role === "main" || FOR_WORKERS.has(t.name)),
-  });
+/** Claude Code has these built in. */
+const geminiTools = ({ tools: library, skills }: Ask) => [
+  tool(
+    "open_page",
+    "Read a web page or PDF without saving it. Long ones come in parts.",
+    { url: z.url(), start: z.number().int().min(0).default(0) },
+    async (a) => text(await library.openPage(a.url, a.start)),
+  ),
+  tool(
+    "use_skill",
+    "Get the instructions of a skill. Follow them.",
+    { name: z.string() },
+    async ({ name }) => {
+      const skill = skills.enabled().includes(name) ? skills.text(name) : null;
+      if (!skill) throw new Error(`There is no skill "${name}" that is turned on.`);
+      return text(skill.instructions);
+    },
+  ),
+];
+
+export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
+  const { tools: library, profile, skills, desk, role } = ask;
+  const tools = [
+    ...(agent === "gemini" ? geminiTools(ask) : desk ? workerTools(desk) : []),
+    tool(
+      "remember",
+      "Keep one lasting fact about the user. Replaces the fact with the same topic.",
+      {
+        topic: z.string().min(1).max(24).describe("One or two words, such as Work or Level"),
+        text: z.string().min(1).max(MAX_FACT),
+        everywhere: z.boolean().describe("True for every space, false for this space only"),
+      },
+      async (a) => text(profile.remember(a)),
+    ),
+    tool(
+      "forget",
+      "Remove a fact about the user that is no longer true.",
+      { topic: z.string(), everywhere: z.boolean() },
+      async (a) => text(profile.forget(a.topic, a.everywhere)),
+    ),
+    tool(
+      "search_library",
+      "Search the titles, labels, folders, reasons and full text of saved sources, here and in the user's other spaces. Pass a few key words. The best matches come with the passages that match, so open a source only when those are not enough. Then pass a passage's start to read_source, to read on from there.",
+      { query: z.string() },
+      async (a) => text(library.search(a.query)),
+    ),
+    tool(
+      "list_library",
+      "List saved sources, newest first, 40 at a time. Name a folder to see only that one, with the folders inside it. To find something, use search_library.",
+      { folder: z.string().optional(), start: z.number().int().min(0).optional() },
+      async (a) => text(library.list(a.folder, a.start)),
+    ),
+    tool(
+      "read_source",
+      "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture. For a web page, pass picture to look at one of the pictures inside it. For a PDF, pass page to read from that page, or picture with a page number to look at the page itself.",
+      {
+        id: z.string(),
+        start: z.number().int().min(0).optional(),
+        page: z.number().int().min(1).optional().describe("Only for a PDF"),
+        picture: z.number().int().min(1).optional(),
+      },
+      async (a) => {
+        const picture = await library.picture(a.id, a.picture);
+        const read = text(a.picture ? library.caption(a.id, a.picture) : library.read(a.id, a));
+        return picture
+          ? {
+              content: [
+                ...read.content,
+                { type: "image" as const, data: base64(picture.bytes), mimeType: picture.type },
+              ],
+            }
+          : read;
+      },
+    ),
+    tool(
+      "save_source",
+      "Save a web page, PDF or YouTube video with a readable copy, and show it to the user. Fails when it cannot be read. For a PDF, give the link to the file itself.",
+      {
+        url: z.url(),
+        title: z.string().min(1).max(200),
+        reason: z.string().min(1).max(200),
+        labels: z.array(z.string().min(1).max(30)).max(3),
+        folder: FOLDER,
+      },
+      async (a) => text(await library.save(a)),
+    ),
+    tool(
+      "add_to_inbox",
+      "Leave good results you did not save for the user to look at later. Keeps only the link.",
+      {
+        finds: z
+          .array(
+            z.object({
+              url: z.url({ protocol: /^https?$/ }),
+              title: z.string().min(1).max(200),
+              reason: z.string().min(1).max(200).describe("Why it could help this user"),
+            }),
+          )
+          .min(1)
+          .max(10),
+      },
+      async (a) => text(library.addToInbox(a.finds)),
+    ),
+    tool(
+      "find_videos",
+      "Search YouTube. Returns the title, channel, length, views and description of up to 12 videos. Search again in another language when good teachers use it.",
+      { query: z.string().min(1).max(200) },
+      async (a) => text(await library.findVideos(a.query)),
+    ),
+    tool("list_inbox", "List the finds that wait in the inbox, newest first.", {}, async () =>
+      text(library.inbox()),
+    ),
+    tool(
+      "save_note",
+      "Keep something you wrote in the library, such as a code snippet or a plan. Give the id of an existing note to replace it.",
+      {
+        id: z.string().optional(),
+        title: z.string().min(1).max(200),
+        reason: z.string().min(1).max(200).describe("When the user would need it again"),
+        labels: z.array(z.string().min(1).max(30)).max(3),
+        folder: FOLDER,
+        text: z.string().min(1).max(50_000).describe("Markdown, with code in fenced blocks"),
+      },
+      async (a) => text(library.saveNote(a)),
+    ),
+    tool(
+      "save_file",
+      "Keep a file or picture the user attached in the library, and show it as a card.",
+      {
+        id: z.string().describe("The id given with the attached file"),
+        title: z.string().min(1).max(200),
+        reason: z.string().min(1).max(200).describe("When the user would want it again"),
+        labels: z.array(z.string().min(1).max(30)).max(3),
+        folder: FOLDER,
+        text: z.string().min(1).max(20_000).describe("What it shows or says, so it can be found"),
+      },
+      async (a) => text(await library.saveFile(a)),
+    ),
+    tool(
+      "save_card",
+      "Keep steps, a map or a comparison you showed in the library, so the user can open it again.",
+      {
+        id: z.string().describe("The card id you got when you showed it"),
+        reason: z.string().min(1).max(200).describe("When the user would want it again"),
+        labels: z.array(z.string().min(1).max(30)).max(3),
+        folder: FOLDER,
+        replaces: z.string().optional().describe("The source id of the kept card this updates"),
+      },
+      async (a) => text(library.saveCard(a)),
+    ),
+    tool(
+      "add_to_library",
+      "Put sources that the user's other spaces saved in this space's library too, and show them.",
+      { ids: z.array(z.string()).min(1).max(6), folder: FOLDER },
+      async (a) => text(library.add(a.ids, a.folder)),
+    ),
+    tool(
+      "read_skill_file",
+      "Read a text file that belongs to a skill, such as references/guide.md.",
+      { skill: z.string(), path: z.string() },
+      async (a) => text(skills.readFile(a.skill, a.path)),
+    ),
+    tool(
+      "show_steps",
+      "Show steps to follow, one open at a time, each with an optional drawing, picture or code.",
+      StepsInput,
+      async (a) => text(library.card({ kind: "steps", ...a })),
+    ),
+    tool(
+      "show_map",
+      "Show a path or how parts connect, as boxes the user can tap.",
+      MapInput,
+      async (a) => text(library.card({ kind: "map", ...a })),
+    ),
+    tool("show_comparison", "Show two or three choices side by side.", ComparisonInput, async (a) =>
+      text(library.card({ kind: "comparison", ...a })),
+    ),
+    tool(
+      "ask_user",
+      "Ask the user short questions they answer by tapping.",
+      QuestionsInput,
+      async (a) => text(library.card({ kind: "questions", ...a })),
+    ),
+    tool(
+      "set_roadmap",
+      "Make or change this space's roadmap, and show it. Send the whole roadmap each time.",
+      {
+        ...RoadmapInput,
+        startOver: z.boolean().optional().describe("True only when the user wants a new roadmap"),
+        withoutResearch: z
+          .boolean()
+          .optional()
+          .describe("True only when the user refused research or the web did not work"),
+      },
+      async ({ startOver, withoutResearch, ...plan }) =>
+        text(library.setRoadmap(plan, { startOver, withoutResearch })),
+    ),
+    tool("read_roadmap", "Read the whole roadmap, with every task and its id.", {}, async () =>
+      text(library.roadmap()),
+    ),
+    tool(
+      "tick_tasks",
+      "Mark roadmap tasks as done, or as not done after all.",
+      { ids: z.array(z.string()).min(1).max(20), done: z.boolean() },
+      async (a) => text(library.tickTasks(a.ids, a.done)),
+    ),
+    tool(
+      "review_work",
+      "Judge work the user made and showed you, for a roadmap task or on its own.",
+      ReviewInput,
+      async (a) => text(library.review(a)),
+    ),
+    tool(
+      "read_last_work",
+      "Look at the last review of a roadmap task, with the work it was about.",
+      { taskId: z.string() },
+      async (a) => {
+        const last = await library.lastWork(a.taskId);
+        return {
+          content: [
+            ...text(last.text).content,
+            ...last.pictures.map((bytes) => ({
+              type: "image" as const,
+              data: base64(bytes),
+              mimeType: "image/webp",
+            })),
+          ],
+        };
+      },
+    ),
+    tool(
+      "use_ready_teaching",
+      "Teach this space's subject by the rules that come with Co-Bench.",
+      { subject: z.enum(READY_SUBJECTS) },
+      async (a) => text(library.useReadyTeaching(a.subject)),
+    ),
+    tool(
+      "save_teaching",
+      "Keep the rules for how to teach this space's subject, after you researched how good teachers do it. Replaces the ones before.",
+      TeachingInput,
+      async (a) => text(library.saveTeaching(a)),
+    ),
+    tool(
+      "set_purpose",
+      "Change what this space is for. Only after the user asked for it or said yes.",
+      { purpose: z.enum(SPACE_PURPOSES) },
+      async (a) => text(library.setPurpose(a.purpose)),
+    ),
+    tool(
+      "organize",
+      "Move saved sources into folders, one by one. To move, rename or merge whole folders, use move_folders.",
+      {
+        moves: z
+          .array(z.object({ ids: z.array(z.string()).min(1).max(100), folder: FOLDER }))
+          .min(1)
+          .max(20),
+      },
+      async (a) => text(library.organize(a.moves)),
+    ),
+    tool(
+      "move_folders",
+      "Move, rename or merge whole folders, with everything in them. You do not need to list what is inside first, unless it may hold different sorts of things.",
+      {
+        moves: z
+          .array(z.object({ from: FOLDER, to: FOLDER }))
+          .min(1)
+          .max(20),
+      },
+      async (a) => text(library.moveFolders(a.moves)),
+    ),
+    tool(
+      "rename_sources",
+      "Give saved sources, files or pictures another title. Everything else about them stays.",
+      {
+        names: z
+          .array(z.object({ id: z.string(), title: z.string().trim().min(1).max(200) }))
+          .min(1)
+          .max(50),
+      },
+      async (a) => text(library.rename(a.names)),
+    ),
+    tool(
+      "set_labels",
+      "Replace the labels of saved sources.",
+      {
+        changes: z
+          .array(
+            z.object({
+              ids: z.array(z.string()).min(1).max(100),
+              labels: z.array(z.string().min(1).max(30)).max(3),
+            }),
+          )
+          .min(1)
+          .max(20),
+      },
+      async (a) => text(library.setLabels(a.changes)),
+    ),
+    tool(
+      "delete_sources",
+      "Delete sources from this library. Only when the user asked for it.",
+      { ids: z.array(z.string()).min(1).max(50) },
+      async (a) => text(library.delete(a.ids)),
+    ),
+    tool(
+      "show_sources",
+      "Show saved sources to the user as cards.",
+      { ids: z.array(z.string()).min(1).max(6) },
+      async (a) => text(library.show(a.ids)),
+    ),
+  ].filter((t) => role === "main" || FOR_WORKERS.has(t.name));
+  return { ...createSdkMcpServer({ name: "library", tools }), names: tools.map((t) => t.name) };
+}
 
 const WEB_TOOLS = ["WebSearch", "WebFetch"];
 
@@ -639,7 +657,7 @@ function guarded(prompt: Content | null, start: Options) {
   return { run, login };
 }
 
-export function claude(cwd: string): Agent {
+export function claude(cwd: string): Omit<Agent, "gemini"> {
   return {
     async login(): Promise<LoginStatus> {
       const abort = new AbortController();
@@ -682,6 +700,32 @@ export function claude(cwd: string): Agent {
   };
 }
 
+/** Who the agent is and everything it knows about this space, for whichever model answers. */
+export const promptFor = ({ role, space, profile, tools, desk }: Ask) =>
+  role === "worker"
+    ? workerInstructions(
+        space.name,
+        space.purpose,
+        profile.facts(),
+        tools.outline(),
+        tools.roadmapNow(),
+      )
+    : instructions(
+        space.name,
+        space.purpose,
+        tools.teaching(),
+        profile.facts(),
+        tools.outline(),
+        tools.roadmapNow(),
+        desk && desk.outline(),
+      );
+
+/** What Gemini answered since Claude last did. Claude's own conversation does not hold it. */
+export function missed(history: Turn[]): Turn[] {
+  const last = history.findLastIndex((t) => t.status !== "failed" && !isGemini(t.usage?.model));
+  return history.slice(last + 1).filter((t) => isGemini(t.usage?.model));
+}
+
 async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise<string> {
   const abort = new AbortController();
   const stop = () => abort.abort();
@@ -689,39 +733,25 @@ async function runTurn(cwd: string, ask: Ask, sessionId: string | null): Promise
   if (ask.signal.aborted) stop();
   try {
     const used = watchUsage(ask);
-    const { run, login } = guarded(content(ask, sessionId ? null : earlier(ask.history)), {
-      ...options(cwd, abort, ask.skills),
-      ...(sessionId && { resume: sessionId }),
-      ...(ask.choice.model && { model: ask.choice.model }),
-      ...(ask.choice.effort && { effort: ask.choice.effort }),
-      // Without this, a continued conversation keeps the first turn's instructions and never sees new facts.
-      systemPrompt: {
-        type: "custom",
-        prompt:
-          ask.role === "worker"
-            ? workerInstructions(
-                ask.space.name,
-                ask.space.purpose,
-                ask.profile.facts(),
-                ask.tools.outline(),
-                ask.tools.roadmapNow(),
-              )
-            : instructions(
-                ask.space.name,
-                ask.space.purpose,
-                ask.tools.teaching(),
-                ask.profile.facts(),
-                ask.tools.outline(),
-                ask.tools.roadmapNow(),
-                ask.desk && ask.desk.outline(),
-              ),
-        snapshot: false,
+    const { run, login } = guarded(
+      content(ask, earlier(sessionId ? missed(ask.history) : ask.history, !!sessionId)),
+      {
+        ...options(cwd, abort, ask.skills),
+        ...(sessionId && { resume: sessionId }),
+        ...(ask.choice.model && { model: ask.choice.model }),
+        ...(ask.choice.effort && { effort: ask.choice.effort }),
+        // Without this, a continued conversation keeps the first turn's instructions and never sees new facts.
+        systemPrompt: {
+          type: "custom",
+          prompt: promptFor(ask),
+          snapshot: false,
+        },
+        mcpServers: { library: libraryServer(ask) },
+        maxTurns: 100,
+        includePartialMessages: true,
+        hooks: used.hooks,
       },
-      mcpServers: { library: libraryServer(ask) },
-      maxTurns: 100,
-      includePartialMessages: true,
-      hooks: used.hooks,
-    });
+    );
     const answer = readAnswer(run, ask, used);
     answer.catch(() => {});
     // When the program itself ends early, the answer holds the real reason.
@@ -787,7 +817,10 @@ async function readAnswer(
           "Your Claude login has ended. Run `claude` in a terminal, type /login, then try again.",
         );
       if (message.error === "rate_limit" || message.error === "billing_error")
-        throw new AgentError("Your Claude plan's limit is reached. Try again after it resets.");
+        throw new LimitError(
+          "Your Claude plan's limit is reached. Try again after it resets.",
+          null,
+        );
       // Claude Code writes its own notices as "<synthetic>" messages.
       if (message.message.model.startsWith("claude")) used.report({ model: message.message.model });
       for (const block of message.message.content) {
@@ -852,10 +885,10 @@ export function content(
   ];
 }
 
-export function earlier(history: Turn[]): string | null {
+export function earlier(history: Turn[], whileAway = false): string | null {
   const past = history.filter((t) => t.answer).slice(-12);
   if (!past.length) return null;
-  return `Earlier in this space:\n\n${past
+  return `${whileAway ? "While you were away, another model answered in this space, as you" : "Earlier in this space"}:\n\n${past
     .map(
       (t) =>
         `${t.workers.length ? `Worker reported on ${t.workers.map((w) => w.title).join(", ")}` : "User"}: ${[t.question, list(t.attachments)].filter(Boolean).join(" ")}\nYou: ${[t.answer, ...t.cards.map((c) => `[card: ${"title" in c ? c.title : c.questions.map((q) => q.text).join(" ")}]`)].join(" ")}`,

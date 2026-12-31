@@ -1,0 +1,284 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Ask, LimitError } from "../server/agent.ts";
+import { missed } from "../server/claude.ts";
+import { gemini, whyEmpty } from "../server/gemini.ts";
+import { findAntigravity, geminiEnv } from "../server/gemini-home.ts";
+import { LibraryTools } from "../server/library-tools.ts";
+import { ProfileTools } from "../server/profile-tools.ts";
+import { Skills } from "../server/skills.ts";
+import { standInFetcher, standInReader } from "../server/stand-in.ts";
+import { Store } from "../server/store.ts";
+import { readUpload } from "../server/uploads.ts";
+import type { AnswerUsage, Step, Turn } from "../shared/types.ts";
+
+type Part = {
+  text?: string;
+  inlineData?: { mimeType: string };
+  functionCall?: { name: string; args: object };
+};
+type Body = {
+  tools?: { functionDeclarations?: { name: string }[] }[];
+  systemInstruction?: { parts: Part[] };
+  contents: { parts: Part[] }[];
+};
+
+let dir: string;
+let asked: Body[];
+/** What the pretend Gemini says next. The last one repeats. */
+let says: (Part | "limit" | "wait")[];
+let server: Bun.Server<undefined>;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "co-bench-gemini-"));
+  asked = [];
+  says = [{ text: "Start with a box." }];
+  server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 60,
+    async fetch(req) {
+      if (req.method === "GET") return Response.json({ models: [] });
+      const body = (await req.json()) as Body;
+      // It also asks small things of its own, such as a title.
+      if (!body.tools?.length) return Response.json({ candidates: [] });
+      asked.push(body);
+      const next = says.length > 1 ? says.shift()! : says[0]!;
+      if (next === "wait") await Bun.sleep(20_000);
+      if (typeof next === "string")
+        return Response.json(
+          {
+            error: {
+              code: 429,
+              message: "You exceeded your current quota",
+              status: "RESOURCE_EXHAUSTED",
+            },
+          },
+          { status: 429 },
+        );
+      const answer = {
+        candidates: [{ content: { role: "model", parts: [next] }, finishReason: "STOP", index: 0 }],
+        usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 20, totalTokenCount: 1020 },
+      };
+      return new Response(`data: ${JSON.stringify(answer)}\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    },
+  });
+});
+afterEach(() => {
+  void server.stop(true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** The real Antigravity, with a pretend Gemini behind it. */
+const open = () =>
+  gemini(join(dir, "gemini"), {
+    more: { modelProvider: "gemini" },
+    env: { GEMINI_API_KEY: "pretend", GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${server.port}` },
+  });
+
+function ask(more: Partial<Ask> = {}) {
+  const store = new Store(dir);
+  const space = store.createSpace("Drawing", "learn");
+  const steps: Step[] = [];
+  const usage: AnswerUsage[] = [];
+  const onStep = (step: Step) => void steps.push(step);
+  const full: Ask = {
+    role: "main",
+    space,
+    question: "How do I draw hands?",
+    attachments: [],
+    skill: null,
+    skills: new Skills(join(dir, "skills"), standInFetcher),
+    choice: { model: "gemini-4-neon", effort: "low" },
+    history: [],
+    sessionId: null,
+    tools: new LibraryTools(store, standInReader, space.id, onStep),
+    profile: new ProfileTools(store, space.id, onStep),
+    desk: null,
+    signal: new AbortController().signal,
+    onStep,
+    onText: () => {},
+    onUsage: (u) => void usage.push(u),
+    onSession: () => {},
+    ...more,
+  };
+  return { full, steps, usage, store, space };
+}
+const turn = (question: string, model: string | null, more: Partial<Turn> = {}): Turn => ({
+  id: question,
+  spaceId: "s",
+  question,
+  attachments: [],
+  status: "done",
+  steps: [],
+  answer: `About ${question}`,
+  cards: [],
+  sources: [],
+  error: null,
+  planLimit: null,
+  usage: model ? { model, effort: null, tokens: null } : null,
+  workers: [],
+  startedAt: null,
+  finishedAt: null,
+  ...more,
+});
+const runs = () => readdirSync(join(dir, "gemini", "runs"));
+
+const withAntigravity = test.skipIf(!findAntigravity());
+
+withAntigravity(
+  "Gemini gets Co-Bench's tools and a web search, and no terminal or files",
+  async () => {
+    says = [
+      {
+        functionCall: { name: "run_command", args: { CommandLine: "touch /tmp/co-bench-escaped" } },
+      },
+      {
+        functionCall: {
+          name: "mcp_library_save_note",
+          args: {
+            title: "Palm",
+            reason: "To repeat.",
+            labels: ["Hands"],
+            folder: "Hands",
+            text: "Box.",
+            // Antigravity adds this to every tool.
+            toolSummary: "Saving",
+          },
+        },
+      },
+      { text: "Saved." },
+    ];
+    const { full, usage, store, space } = ask();
+    expect(await open().ask(full)).toBe("Saved.");
+    const offered = asked[0]!.tools!.flatMap(
+      (t) => t.functionDeclarations?.map((f) => f.name) ?? [],
+    );
+    // These only list and stop work of its own, or read from the tools it already has.
+    const harmless = ["manage_task", "list_resources", "read_resource", "search_web"];
+    expect(offered.filter((n) => !n.startsWith("mcp_library_")).toSorted()).toEqual(
+      harmless.toSorted(),
+    );
+    expect(offered).toContain("mcp_library_open_page");
+    expect(offered).not.toContain("mcp_library_start_worker");
+    expect(existsSync("/tmp/co-bench-escaped")).toBe(false);
+    expect(store.sources(space.id).map((s) => s.title)).toEqual(["Palm"]);
+    const rules = asked[0]!.systemInstruction!.parts.map((p) => p.text).join("");
+    expect(rules).toContain("## Check, do not guess");
+    expect(rules).toContain("call use_skill");
+    expect(usage.at(-1)).toMatchObject({
+      model: "gemini-4-neon",
+      effort: "low",
+      tokens: { read: 3000 },
+    });
+    expect(runs()).toEqual([]);
+  },
+  40_000,
+);
+
+withAntigravity(
+  "it gets the conversation, pictures and PDFs, and a stop ends it at once",
+  async () => {
+    const pdf = new File([Bun.file(new URL("fixtures/hands.pdf", import.meta.url))], "hands.pdf", {
+      type: "application/pdf",
+    });
+    const attachments = [{ ...(await readUpload(pdf)), id: "f1" }];
+    const history = [turn("the palm", "claude-opus-5-6")];
+    await open().ask(ask({ attachments, history, question: "/usage" }).full);
+    const sent = asked[0]!.contents.flatMap((c) => c.parts);
+    const words = sent.map((p) => p.text ?? "").join("\n");
+    expect(words).toContain("About the palm");
+    expect(words).toContain("The user wrote: /usage");
+    expect(sent.some((p) => p.inlineData?.mimeType === "application/pdf")).toBe(true);
+
+    says = ["wait"];
+    const stop = new AbortController();
+    const answer = open().ask(ask({ signal: stop.signal }).full);
+    answer.catch(() => {});
+    while (asked.length < 2) await Bun.sleep(50);
+    const from = Date.now();
+    stop.abort();
+    expect(answer).rejects.toThrow();
+    await answer.catch(() => {});
+    expect(Date.now() - from).toBeLessThan(2000);
+    expect(runs()).toEqual([]);
+  },
+  40_000,
+);
+
+withAntigravity(
+  "without a login it says how to sign in, and lists the models with one",
+  async () => {
+    const out = await gemini(join(dir, "out")).status();
+    expect(out).toMatchObject({
+      state: "signed-out",
+      reason: expect.stringContaining("bun run gemini"),
+    });
+    const status = await open().status();
+    if (status.state !== "ok") throw new Error(status.reason);
+    expect(status.models.find((m) => m.id === "gemini-4-neon")?.efforts).toContain("high");
+    expect(status.models.every((m) => m.id.startsWith("gemini-"))).toBe(true);
+    const old = ask({ choice: { model: "gemini-0", effort: null } }).full;
+    expect(open().ask(old)).rejects.toThrow("Pick another one");
+  },
+  40_000,
+);
+
+withAntigravity(
+  "a used up Google plan is told apart from other trouble",
+  async () => {
+    says = ["limit"];
+    const answer = open().ask(ask().full);
+    answer.catch(() => {});
+    expect(answer).rejects.toBeInstanceOf(LimitError);
+    await answer.catch(() => {});
+  },
+  60_000,
+);
+
+test("an empty answer tells apart a used up plan, a lost login and the rest", () => {
+  const used = whyEmpty("attempt 1 failed (Error 429, Message: You exceeded your current quota)");
+  expect(used).toBeInstanceOf(LimitError);
+  expect(whyEmpty("oauth2: invalid_grant").message).toContain("not signed in");
+  expect(whyEmpty("all fine, quotaProject=").message).toContain("gave no answer");
+});
+
+test("what a crash left behind is gone before the first answer starts", () => {
+  const base = join(dir, "crashed");
+  mkdirSync(join(base, "runs", "old"), { recursive: true });
+  gemini(base);
+  expect(existsSync(join(base, "runs"))).toBe(false);
+});
+
+test("no key or cloud project that costs money reaches Antigravity", async () => {
+  await mkdir(join(dir, "home"));
+  process.env.GEMINI_API_KEY = "paid";
+  process.env.GOOGLE_CLOUD_PROJECT = "paid";
+  try {
+    const env = geminiEnv(join(dir, "home"));
+    expect(Object.values(env)).not.toContain("paid");
+    expect(env.HOME).toBe(join(dir, "home"));
+  } finally {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_CLOUD_PROJECT;
+  }
+});
+
+test("Claude hears what Gemini answered while its plan was used up", () => {
+  const gone = turn("limit", "claude-opus-5-6", { status: "failed" });
+  const history = [
+    turn("a", "claude-opus-5-6"),
+    gone,
+    turn("b", "gemini-4-neon"),
+    gone,
+    turn("c", "gemini-4-neon"),
+    gone,
+  ];
+  expect(missed(history).map((t) => t.question)).toEqual(["b", "c"]);
+  expect(missed([...history, turn("d", "claude-opus-5-6")])).toEqual([]);
+});

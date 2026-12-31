@@ -1,0 +1,375 @@
+import { mkdirSync } from "node:fs";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { z } from "zod";
+import { EFFORTS, type Effort, type GeminiStatus, type ModelOption } from "../shared/types.ts";
+import { AgentError, type Ask, LimitError } from "./agent.ts";
+import { earlier, libraryServer, promptFor } from "./claude.ts";
+import { AGENT, clearRuns, findAntigravity, geminiEnv, openRun, type Run } from "./gemini-home.ts";
+import type { Skills } from "./skills.ts";
+
+/** Gemini on the user's Google plan. Google allows its own Antigravity CLI to run inside another app. */
+export type Gemini = {
+  status: () => Promise<GeminiStatus>;
+  ask: (ask: Ask) => Promise<string>;
+};
+
+const SIGNED_OUT = "Gemini is not signed in. Run `bun run gemini` in the Co-Bench folder.";
+const NOT_INSTALLED =
+  "Google's Antigravity CLI is not installed on the computer that runs Co-Bench.";
+const PATIENCE = 60_000;
+
+const Update = z.object({
+  sessionUpdate: z.string(),
+  messageId: z.string().optional(),
+  content: z.unknown().optional(),
+  toolCallId: z.string().optional(),
+  name: z.string().optional(),
+  args: z.object({ query: z.string().optional() }).nullish().catch(null),
+});
+const Session = z.object({
+  sessionId: z.string(),
+  models: z.object({
+    currentModelId: z.string().nullish(),
+    availableModels: z.array(z.object({ modelId: z.string(), name: z.string() })),
+  }),
+});
+type Session = z.infer<typeof Session>;
+const Answered = z.object({
+  usage: z
+    .object({ inputTokens: z.number(), outputTokens: z.number(), cachedReadTokens: z.number() })
+    .nullish(),
+});
+const Message = z.object({
+  id: z.union([z.number(), z.string()]).optional(),
+  method: z.string().optional(),
+  params: z.unknown().optional(),
+  result: z.unknown().optional(),
+  error: z.object({ code: z.number(), message: z.string() }).optional(),
+});
+
+const AUTH_REQUIRED = -32000;
+const VARIANT = new RegExp(`^(gemini-.+)-(${EFFORTS.join("|")})$`);
+const split = (id: string) => {
+  const [, model, effort] = VARIANT.exec(id) ?? [];
+  return model ? { model, effort: effort as Effort } : null;
+};
+
+/** Antigravity lists each effort as its own model, and offers other companies' models too. */
+export function geminiModels({ models }: Session): ModelOption[] {
+  const found = new Map<string, ModelOption>();
+  for (const { modelId, name } of models.availableModels) {
+    const id = split(modelId);
+    if (!id) continue;
+    const option = found.get(id.model) ?? {
+      id: id.model,
+      name: name.replace(/ \([^)]*\)$/, ""),
+      description: "",
+      efforts: [],
+    };
+    option.efforts = EFFORTS.filter((e) => e === id.effort || option.efforts.includes(e));
+    found.set(id.model, option);
+  }
+  const usual = split(models.currentModelId ?? "")?.model;
+  return [...found.values()].toSorted((a, b) => Number(b.id === usual) - Number(a.id === usual));
+}
+
+/** One running Antigravity. It speaks the Agent Client Protocol: one JSON message on each line. */
+class Connection {
+  onUpdate: (update: z.infer<typeof Update>) => void = () => {};
+  #waiting = new Map<number, PromiseWithResolvers<unknown>>();
+  #process: Bun.Subprocess<"pipe", "pipe", "ignore">;
+  #last = 0;
+
+  constructor(program: string, run: Run, env: Record<string, string>) {
+    this.#process = Bun.spawn(
+      [program, "acp", "--disable-telemetry", "--agent", AGENT, "--log-file", run.log],
+      { cwd: run.folder, env, stdin: "pipe", stdout: "pipe", stderr: "ignore" },
+    );
+    void this.#read();
+  }
+
+  async #read() {
+    let rest = "";
+    try {
+      for await (const chunk of this.#process.stdout.pipeThrough(new TextDecoderStream())) {
+        const lines = (rest + chunk).split("\n");
+        rest = lines.pop() ?? "";
+        for (const line of lines) if (line.trim()) this.#take(line);
+      }
+    } finally {
+      for (const { reject } of this.#waiting.values())
+        reject(new Error("Gemini stopped before it answered."));
+      this.#waiting.clear();
+    }
+  }
+
+  #take(line: string) {
+    let json: unknown;
+    try {
+      json = JSON.parse(line);
+    } catch {
+      return;
+    }
+    const parsed = Message.safeParse(json);
+    if (!parsed.success) return;
+    const { id, method, params, result, error } = parsed.data;
+    if (method === "session/update") {
+      const update = z.object({ update: Update }).safeParse(params);
+      if (update.success) this.onUpdate(update.data.update);
+    } else if (method && id !== undefined) {
+      // It only asks for what it was not given, so the answer is always no.
+      if (method === "session/request_permission")
+        this.#send({ id, result: { outcome: { outcome: "cancelled" } } });
+      else this.#send({ id, error: { code: -32601, message: "Not available." } });
+    } else if (typeof id === "number") {
+      const waiting = this.#waiting.get(id);
+      this.#waiting.delete(id);
+      if (error?.code === AUTH_REQUIRED) waiting?.reject(new AgentError(SIGNED_OUT));
+      else if (error) waiting?.reject(new Error(`Gemini: ${error.message}`));
+      else waiting?.resolve(result);
+    }
+  }
+
+  #send(message: object) {
+    this.#process.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    void this.#process.stdin.flush();
+  }
+
+  call(method: string, params: object): Promise<unknown> {
+    const answer = Promise.withResolvers<unknown>();
+    const id = ++this.#last;
+    this.#waiting.set(id, answer);
+    this.#send({ id, method, params });
+    return answer.promise;
+  }
+
+  async open(folder: string): Promise<Session> {
+    const late = setTimeout(() => this.#process.kill(), PATIENCE);
+    try {
+      await this.call("initialize", { protocolVersion: 1, clientCapabilities: {} });
+      return Session.parse(await this.call("session/new", { cwd: folder, mcpServers: [] }));
+    } finally {
+      clearTimeout(late);
+    }
+  }
+
+  async close() {
+    this.#process.kill();
+    await this.#process.exited;
+  }
+}
+
+/** Co-Bench's tools for one answer, for one program that knows the key. */
+function serveTools(ask: Ask) {
+  const key = crypto.randomUUID();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    // Reading a long PDF takes a while.
+    idleTimeout: 0,
+    async fetch(req) {
+      if (req.headers.get("authorization") !== `Bearer ${key}`)
+        return new Response(null, { status: 401 });
+      if (req.method !== "POST") return new Response(null, { status: 405 });
+      const { instance } = libraryServer(ask, "gemini");
+      const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+      await instance.connect(transport);
+      return transport.handleRequest(req);
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}/mcp`, key, stop: () => server.stop(true) };
+}
+
+const skillList = (skills: Skills) =>
+  skills
+    .list()
+    .filter((s) => s.enabled)
+    .map((s) => `- ${s.name}: ${s.description}`)
+    .join("\n");
+
+const instructions = (ask: Ask) => `${promptFor({ ...ask, desk: null })}
+
+## Your tools
+- To search the web, call search_web. To read a page it finds, call open_page. A search result alone is not enough to judge a page.
+- To use a skill, call use_skill with its name first, and follow what it returns. The skills:
+${skillList(ask.skills) || "- None."}
+- Every other tool named above starts with mcp_library_ here, such as mcp_library_save_source.`;
+
+const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+
+/** The question comes last. Antigravity would run one like "/usage" as its own command. */
+export function geminiContent(
+  ask: Pick<Ask, "history" | "attachments" | "question" | "skill" | "skills">,
+) {
+  const text = (value: string) => ({ type: "text", text: value });
+  const files = ask.attachments.map((file) => {
+    if (file.kind === "image")
+      return { type: "image", mimeType: "image/webp", data: base64(file.bytes) };
+    const uri = `attachment://${file.id}/${encodeURIComponent(file.name)}`;
+    return {
+      type: "resource",
+      resource:
+        file.kind === "pdf"
+          ? { uri, mimeType: "application/pdf", blob: base64(file.bytes) }
+          : { uri, mimeType: "text/plain", text: file.text },
+    };
+  });
+  const before = earlier(ask.history);
+  const names = ask.attachments.map((f) => `[attached "${f.name}", id ${f.id}]`).join(" ");
+  const skill = ask.skill && ask.skills.text(ask.skill);
+  return [
+    ...(before ? [text(before)] : []),
+    ...files,
+    ...(names ? [text(names)] : []),
+    ...(skill ? [text(`Follow the skill "${skill.name}" for this:\n\n${skill.instructions}`)] : []),
+    ...(ask.question
+      ? [text(ask.question.startsWith("/") ? `The user wrote: ${ask.question}` : ask.question)]
+      : []),
+  ];
+}
+
+const USED_UP =
+  /RESOURCE_EXHAUSTED|\b429\b|exceeded your .*quota|quota (?:exceeded|exhausted|reached)/i;
+const usedUp = () => new LimitError("Your Google plan's limit for Gemini is reached.", null);
+const readLog = (run: Run) =>
+  Bun.file(run.log)
+    .text()
+    .catch(() => "");
+
+/** When Google refuses, Antigravity ends with an empty answer. Only its log says why. */
+export function whyEmpty(log: string): Error {
+  if (USED_UP.test(log)) return usedUp();
+  if (/UNAUTHENTICATED|invalid_grant|not logged into/i.test(log)) return new AgentError(SIGNED_OUT);
+  return new AgentError("Gemini gave no answer. Ask again, or pick another model.");
+}
+
+/** Antigravity tries again for minutes when the plan is used up. One refusal can pass, a second one in a row does not. */
+function watchLimit(run: Run) {
+  const limit = Promise.withResolvers<never>();
+  limit.promise.catch(() => {});
+  const timer = setInterval(async () => {
+    const tries = (await readLog(run))
+      .split("\n")
+      .filter((line) => /attempt \d+ failed/.test(line));
+    const last = tries.at(-1) ?? "";
+    if (USED_UP.test(last) && !/attempt 1 failed/.test(last)) limit.reject(usedUp());
+  }, 1000);
+  return { reached: limit.promise, stop: () => clearInterval(timer) };
+}
+
+/** `more` and `env` let tests run it against a pretend Gemini. */
+export function gemini(
+  base: string,
+  {
+    find = findAntigravity,
+    more = {},
+    env = {},
+  }: { find?: () => string | null; more?: object; env?: Record<string, string> } = {},
+): Gemini {
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  clearRuns(base);
+
+  return {
+    async status() {
+      const program = find();
+      if (!program) return { state: "missing", reason: NOT_INSTALLED };
+      const run = await openRun(base, "Say nothing.", null, more);
+      const agy = new Connection(program, run, { ...geminiEnv(run.home), ...env });
+      try {
+        return { state: "ok", models: geminiModels(await agy.open(run.folder)) };
+      } catch (error) {
+        return error instanceof AgentError
+          ? { state: "signed-out", reason: error.message }
+          : { state: "failed", reason: "Gemini could not start. Update Antigravity, then reload." };
+      } finally {
+        await agy.close();
+        await run.end();
+      }
+    },
+
+    async ask(ask) {
+      const program = find();
+      if (!program) throw new AgentError(NOT_INSTALLED);
+      ask.signal.throwIfAborted();
+      const tools = serveTools(ask);
+      const names = libraryServer(ask, "gemini").names;
+      const run = await openRun(base, instructions(ask), { ...tools, tools: names }, more);
+      const agy = new Connection(program, run, { ...geminiEnv(run.home), ...env });
+      const watch = watchLimit(run);
+      const stop = () => void agy.close();
+      ask.signal.addEventListener("abort", stop);
+      if (ask.signal.aborted) stop();
+      try {
+        const session = await agy.open(run.folder);
+        const { model, effort } = pickVariant(session, ask.choice);
+        const usage = { model, effort };
+        await agy.call("session/set_model", {
+          sessionId: session.sessionId,
+          modelId: `${model}-${effort}`,
+        });
+        ask.onUsage({ ...usage, tokens: null });
+
+        let written = "";
+        let message: string | undefined;
+        const calls = new Set<string>();
+        agy.onUpdate = (update) => {
+          const before = written;
+          if (update.sessionUpdate === "tool_call") {
+            // Text before a tool call is only the agent thinking aloud, so the steps take its place.
+            written = "";
+            const { toolCallId = "", name, args } = update;
+            if (name === "search_web" && !calls.has(toolCallId))
+              ask.onStep({ kind: "web", detail: args?.query ?? "" });
+            calls.add(toolCallId);
+          } else if (update.sessionUpdate === "agent_message_chunk") {
+            if (update.messageId !== message) written = "";
+            message = update.messageId;
+            const chunk = z.object({ text: z.string() }).safeParse(update.content);
+            if (chunk.success) written += chunk.data.text;
+          }
+          if (written !== before) ask.onText(written);
+        };
+        const { usage: used } = Answered.parse(
+          await Promise.race([
+            watch.reached,
+            agy.call("session/prompt", {
+              sessionId: session.sessionId,
+              prompt: geminiContent(ask),
+            }),
+          ]),
+        );
+        if (used)
+          ask.onUsage({
+            ...usage,
+            tokens: {
+              read: used.inputTokens,
+              cached: used.cachedReadTokens,
+              written: used.outputTokens,
+            },
+          });
+        if (!written.trim()) throw whyEmpty(await readLog(run));
+        return written;
+      } finally {
+        watch.stop();
+        ask.signal.removeEventListener("abort", stop);
+        await agy.close();
+        void tools.stop();
+        await run.end();
+      }
+    },
+  };
+}
+
+function pickVariant(session: Session, choice: Ask["choice"]) {
+  const options = geminiModels(session);
+  const model = options.find((m) => m.id === choice.model);
+  if (!model)
+    throw new AgentError("Your Google plan does not offer this Gemini model. Pick another one.");
+  const usual = split(session.models.currentModelId ?? "");
+  const effort =
+    model.efforts.find((e) => e === choice.effort) ??
+    (usual?.model === model.id ? usual.effort : null) ??
+    model.efforts.find((e) => e === "medium") ??
+    model.efforts[0]!;
+  return { model: model.id, effort };
+}

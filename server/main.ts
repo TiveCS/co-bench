@@ -5,6 +5,8 @@ import { parseArgs } from "node:util";
 import page from "../web/index.html";
 import { serve } from "./app.ts";
 import { claude } from "./claude.ts";
+import { gemini } from "./gemini.ts";
+import { both } from "./agent.ts";
 import { type Access, AccessError, accessFrom } from "./lock.ts";
 import { readWeb } from "./reader.ts";
 import { fromGitHub, Skills } from "./skills.ts";
@@ -57,7 +59,7 @@ const server = serve({
   page,
   ...(values["stand-in"]
     ? { agent: standIn(), reader: standInReader }
-    : { agent: claude(agentFolder), reader: readWeb }),
+    : { agent: both(claude(agentFolder), gemini(join(data, "gemini"))), reader: readWeb }),
 });
 if (bucket) {
   void store.files.sync();

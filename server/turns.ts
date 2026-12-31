@@ -1,5 +1,5 @@
 import type { Space, SpaceEvent, Step, Turn, TurnStatus } from "../shared/types.ts";
-import { type Agent, AgentError, type Ask } from "./agent.ts";
+import { type Agent, AgentError, type Ask, LimitError } from "./agent.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
 import type { Reader } from "./reader.ts";
@@ -219,6 +219,7 @@ export class Turns {
           error instanceof AgentError
             ? error.message
             : `Something went wrong. ${error instanceof Error ? error.message : ""}`.trim();
+        if (error instanceof LimitError) turn.planLimit = { resetsAt: error.resetsAt };
         console.error(error);
       }
     }

@@ -1,8 +1,8 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { EFFORTS } from "../shared/types.ts";
+import { isGemini, EFFORTS } from "../shared/types.ts";
 import type { Card } from "../shared/cards.ts";
 import type { Roadmap, RoadmapPlan } from "../shared/roadmap.ts";
-import { type Agent, AgentError } from "./agent.ts";
+import { type Agent, AgentError, LimitError } from "./agent.ts";
 import type { Reader } from "./reader.ts";
 import type { Fetcher } from "./skills.ts";
 import type { Image } from "./store.ts";
@@ -391,6 +391,29 @@ export const standIn = (pause = 700): Agent => ({
       extraUsage: false,
     },
   }),
+  gemini: async () => ({
+    state: "ok",
+    models: [
+      {
+        id: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+        description: "",
+        efforts: ["low", "medium", "high", "xhigh"],
+      },
+      {
+        id: "gemini-4-hydrogen",
+        name: "Gemini 4 Hydrogen",
+        description: "",
+        efforts: ["low", "medium", "high"],
+      },
+      {
+        id: "gemini-3.8-flash",
+        name: "Gemini 3.8 Flash",
+        description: "",
+        efforts: ["medium", "high"],
+      },
+    ],
+  }),
   async ask({
     role,
     desk,
@@ -399,6 +422,7 @@ export const standIn = (pause = 700): Agent => ({
     space,
     attachments,
     choice,
+    history,
     tools,
     profile,
     signal,
@@ -428,6 +452,23 @@ export const standIn = (pause = 700): Agent => ({
         tokens: { read: 41_000, cached: 30_000, written: 900 },
       });
       return "Most teachers start with **one flat box** for the palm.";
+    }
+    if (isGemini(choice.model)) {
+      const gemini = { model: choice.model!, effort: choice.effort ?? "high" };
+      onUsage({ ...gemini, tokens: null });
+      await step();
+      if (question.includes("everything is used up"))
+        throw new LimitError("Your Google plan's limit for Gemini is reached.", null);
+      onUsage({ ...gemini, tokens: { read: 12_000, cached: 8_000, written: 300 } });
+      const before = history.filter((t) => t.answer).at(-1)?.question;
+      return write(`Gemini here. ${before ? `Before this you asked "${before}".` : "Hello."}`);
+    }
+    if (question.includes("used up")) {
+      await step();
+      throw new LimitError(
+        "Your Claude plan's limit is reached. It resets soon.",
+        question.includes("for a moment") ? new Date(Date.now() + 5_000).toISOString() : inHours(2),
+      );
     }
     if (question.startsWith("This message is from Co-Bench")) {
       await step();

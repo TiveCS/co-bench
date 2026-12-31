@@ -1,5 +1,5 @@
 import type { AccountInfo, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
-import { AgentError } from "./agent.ts";
+import { AgentError, LimitError } from "./agent.ts";
 
 /**
  * Co-Bench only ever spends the user's Claude plan. Claude Code would silently prefer an API key, another
@@ -35,12 +35,16 @@ export function requirePlan(account: AccountInfo): string {
 /** Stops the turn at the plan's limit. Paid extra usage is never an acceptable way to continue. */
 export function requireWithinPlan(limit: SDKRateLimitInfo) {
   if (limit.isUsingOverage || limit.overageInUse || limit.rateLimitType === "overage") {
-    throw new AgentError(
+    throw new LimitError(
       "Your plan's limit is reached and Claude has started on paid extra usage, so this was stopped. Turn extra usage off in your Claude settings.",
+      resetTime(limit.resetsAt),
     );
   }
-  if (limit.status === "rejected") throw new AgentError(limitMessage(limit.resetsAt));
+  if (limit.status === "rejected")
+    throw new LimitError(limitMessage(limit.resetsAt), resetTime(limit.resetsAt));
 }
+
+const resetTime = (seconds?: number) => (seconds ? new Date(seconds * 1000).toISOString() : null);
 
 const limitMessage = (resetsAt?: number) => {
   const when = resetsAt

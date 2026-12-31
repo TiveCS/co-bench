@@ -19,6 +19,7 @@ let asked: Asked[];
 
 const agent: Agent = {
   login: () => Promise.reject(new Error("not needed")),
+  gemini: () => Promise.reject(new Error("not needed")),
   ask: (ask) =>
     new Promise((resolve, reject) => {
       ask.signal.addEventListener("abort", () => reject(new Error("stopped")));

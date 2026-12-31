@@ -1,5 +1,13 @@
-import { useState } from "react";
-import { type Choice, EFFORTS, type Effort, type ModelOption } from "../../shared/types.ts";
+import { useEffect, useState } from "react";
+import {
+  type Choice,
+  EFFORTS,
+  type Effort,
+  type GeminiStatus,
+  isGemini,
+  type ModelOption,
+} from "../../shared/types.ts";
+import { ModelPicker } from "./model-picker.tsx";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
 
 const KEY = "co-bench:model";
@@ -12,45 +20,85 @@ export const EFFORT_NAMES: Record<Effort, string> = {
   max: "Max",
 };
 
-function saved(): Choice {
+/** `back` is what comes back once a used up plan resets. */
+type Picked = Choice & { back?: Choice & { at: string } };
+
+function saved(): Picked {
   try {
-    const { model = null, effort = null } = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { model, effort };
+    const { model = null, effort = null, back } = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    return { model, effort, back };
   } catch {
     return { model: null, effort: null };
   }
 }
 
 /** Remembers the last pick, and drops what the account no longer offers. */
-export function useChoice(models: ModelOption[]) {
+const CLAUDE: Choice = { model: null, effort: null };
+const withGemini = (models: ModelOption[], gemini: GeminiStatus | null) =>
+  gemini?.state === "ok" ? [...models, ...gemini.models] : models;
+
+export function useChoice(claudeModels: ModelOption[], gemini: GeminiStatus | null) {
+  const models = withGemini(claudeModels, gemini);
   const [picked, setPicked] = useState(saved);
   const model = models.find((m) => m.id === (picked.model ?? DEFAULT)) ?? models[0];
-  const choice: Choice = {
-    model: model?.id ?? null,
-    effort: EFFORTS.find((e) => e === picked.effort && model?.efforts.includes(e)) ?? null,
-  };
-  const pick = (change: Partial<Choice>) => {
-    const next = { ...choice, ...change };
+  // Until the Gemini models are known, a prompt must not go to Claude instead without a word.
+  const unknown = !gemini && isGemini(picked.model);
+  const choice: Choice = unknown
+    ? { model: picked.model, effort: picked.effort }
+    : {
+        model: model?.id ?? null,
+        effort: EFFORTS.find((e) => e === picked.effort && model?.efforts.includes(e)) ?? null,
+      };
+  const keep = (next: Picked) => {
     localStorage.setItem(KEY, JSON.stringify(next));
     setPicked(next);
   };
-  return { choice, pick };
+  const { back } = picked;
+  useEffect(() => {
+    if (!back) return;
+    const restore = () => {
+      if (Date.now() < Date.parse(back.at)) return;
+      keep({ model: back.model, effort: back.effort });
+    };
+    restore();
+    // A single long timer stops while a phone sleeps.
+    const timer = setInterval(restore, 5_000);
+    return () => clearInterval(timer);
+  }, [back]);
+
+  /** Picking a model by hand ends a switch that would have ended by itself. */
+  const pick = (change: Partial<Choice>) =>
+    keep({ ...choice, ...change, ...(!change.model && back && { back }) });
+  /** Until the plan resets. Without a known time, until the user picks another model. */
+  const standIn = (other: Choice, until: string | null) =>
+    keep({
+      ...other,
+      ...(until && {
+        back: { ...(isGemini(choice.model) ? (back ?? CLAUDE) : choice), at: until },
+      }),
+    });
+  return { choice, pick, standIn };
 }
 
 const look =
   "h-8 w-auto! min-w-0 border-transparent bg-transparent text-[13px] text-fg-2 shadow-none";
 
 export function ModelChoice({
-  models,
+  models: claudeModels,
   choice,
+  gemini,
+  onCheckGemini,
   onPick,
   children,
 }: {
   models: ModelOption[];
   choice: Choice;
+  gemini: GeminiStatus | null;
+  onCheckGemini: () => void;
   onPick: (change: Partial<Choice>) => void;
   children?: React.ReactNode;
 }) {
+  const models = withGemini(claudeModels, gemini);
   const model = models.find((m) => m.id === choice.model);
   const efforts = [
     { value: DEFAULT, label: "Default effort" },
@@ -59,21 +107,15 @@ export function ModelChoice({
   return (
     <div className="-mt-1 flex gap-1">
       {children}
-      {model && (
-        <Select
-          items={models.map((m) => ({ value: m.id, label: m.name }))}
-          value={model.id}
-          onValueChange={(id) => id && onPick({ model: id })}
-        >
-          <SelectTrigger size="sm" aria-label="Model" className={look} />
-          <SelectPopup side="top" alignItemWithTrigger={false} className="min-w-72">
-            {models.map((m) => (
-              <SelectItem key={m.id} value={m.id} description={m.description}>
-                {m.name}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+      {!!models.length && (
+        <ModelPicker
+          models={models}
+          value={choice.model}
+          gemini={gemini}
+          onPick={(id) => onPick({ model: id })}
+          onCheckGemini={onCheckGemini}
+          className={look}
+        />
       )}
       {!!model?.efforts.length && (
         <Select

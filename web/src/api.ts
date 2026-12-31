@@ -5,6 +5,7 @@ import type {
   Choice,
   Fact,
   Find,
+  GeminiStatus,
   LoginStatus,
   Market,
   ModelTotal,
@@ -67,6 +68,7 @@ export const api = {
   signIn: (password: string) => call<void>("/session", { password }),
   signOut: () => call<void>("/session/end", {}),
   login: () => call<LoginStatus>("/login"),
+  gemini: () => call<GeminiStatus>("/gemini"),
   usage: () => call<ModelTotal[]>("/usage"),
   storage: () => call<StorageStatus>("/storage"),
   spaces: () => call<Space[]>("/spaces"),
@@ -108,6 +110,8 @@ export const api = {
   hold: (id: string, prompt: string, on: boolean) =>
     call<void>(`/spaces/${id}/queue/hold`, { id: prompt, on }),
   goOn: (id: string) => call<void>(`/spaces/${id}/queue/continue`, {}),
+  /** Everything that waits in this space goes to this model too. */
+  handOver: (id: string, choice: Choice) => call<void>(`/spaces/${id}/hand-over`, choice),
   worker: (id: string, worker: string, action: "stop" | "retry" | "tell" | "dismiss") =>
     call<void>(`/spaces/${id}/workers/${worker}/${action}`, {}),
   workerReport: (id: string, worker: string) =>

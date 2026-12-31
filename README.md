@@ -90,6 +90,22 @@ the agent tells you the result when it is done. Under "Workers" you set how many
 model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the same plan
 limit as your chat. Nothing starts by itself after Co-Bench was closed.
 
+## Gemini, when Claude runs out
+
+With a Google AI plan, Gemini can go on when your Claude plan is used up. Set it up once, on the computer or server that runs
+Co-Bench:
+
+1. Install Google's Antigravity CLI. On Linux and Mac: `curl -fsSL https://antigravity.google/cli/install.sh | bash`. In
+   PowerShell on Windows: `irm https://antigravity.google/cli/install.ps1 | iex`.
+2. Run `bun run gemini` in the Co-Bench folder. Open the link it prints, sign in, and paste the code.
+
+At Claude's limit, the chat then offers "Continue with Gemini". Gemini answers in the same conversation, with the same library
+and roadmap, until your Claude limit resets. Then Claude goes on and knows what Gemini said. You can also pick a Gemini model
+yourself under the prompt box. Workers always use Claude.
+
+Gemini gets Co-Bench's own tools and web search. It gets no terminal and none of your other files. Paid Google credits stay
+off, so at Google's limit it stops too. What you ask Gemini, and what it reads for that, goes to Google.
+
 ## While it answers
 
 Keep writing. What you send while an answer runs waits in a list above the prompt box, with its files, and is sent when its
