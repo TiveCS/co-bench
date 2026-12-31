@@ -1809,7 +1809,7 @@ test.concurrent(
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "Show me how to draw a hand");
     // The text is replaced while it grows, and a card can only be saved once the answer is done.
-  await tab.getByRole("button", { name: "Save" }).waitFor();
+    await tab.getByRole("button", { name: "Save" }).waitFor();
     const bold = tab.locator("main strong").first();
     const look = await bold.evaluate((el) => {
       const [own, around] = [getComputedStyle(el), getComputedStyle(el.parentElement!)];
