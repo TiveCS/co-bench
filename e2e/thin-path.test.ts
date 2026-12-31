@@ -186,7 +186,10 @@ test.concurrent(
     await tab.getByRole("button", { name: /stop/i }).click();
     await tab.getByText("This answer was stopped.").waitFor();
     await tab.getByRole("button", { name: "Ask again" }).click();
-    await tab.getByText("A hand is one flat box").waitFor({ timeout: 15_000 });
+    // On a busy computer the first source is saved before Stop is pressed. Asking again then finds that one.
+    await tab
+      .getByText(/A hand is one flat box|This is the one you described/)
+      .waitFor({ timeout: 15_000 });
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
