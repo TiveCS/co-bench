@@ -1,3 +1,4 @@
+import { MAX_FOLDER } from "../shared/folders.ts";
 import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { SPACE_PURPOSES } from "../shared/space-purpose.ts";
@@ -47,7 +48,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const FactKey = z.object({ topic: z.string().min(1), everywhere: z.boolean() });
 const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) });
 
-const MoveInput = z.object({ folder: z.string().trim().min(1).max(30).nullable() });
+const MoveInput = z.object({ folder: z.string().trim().min(1).max(MAX_FOLDER).nullable() });
 const DismissInput = z.object({ ids: z.array(z.string()).min(1), dismissed: z.boolean() });
 const SpaceInput = z.object({
   name: z.string().trim().min(1).max(60),
@@ -306,6 +307,12 @@ export function serve({
                 { status: 400 },
               );
         }),
+      },
+      "/api/overview": { GET: local(() => Response.json(store.overview())) },
+      "/api/search": {
+        GET: local((req) =>
+          Response.json(store.search(null, new URL(req.url).searchParams.get("q") ?? "", 50)),
+        ),
       },
       "/api/spaces/deleted": { GET: local(() => Response.json(store.deletedSpaces())) },
       "/api/spaces/:id/delete": {

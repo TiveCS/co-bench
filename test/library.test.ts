@@ -881,3 +881,62 @@ test("pictures inside a page can be shown, looked at, and go when the page goes"
   expect(steps(2)()).toContain("The user will see this");
   expect(steps(3)).toThrow("picture:3");
 });
+
+test("a folder can hold folders, one level deep, without splitting names like UI/UX", () => {
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  const save = (title: string, folder: string) =>
+    store.saveSource(space, source({ title, folder, url: `https://example.com/${title}` })).folder;
+  expect(save("a", "Hands")).toBe("Hands");
+  expect(save("b", "hands / Poses")).toBe("Hands / Poses");
+  expect(save("c", "HANDS /  poses ")).toBe("Hands / Poses");
+  expect(save("d", "Hands / Poses / Fists")).toBe("Hands / Poses/Fists");
+  expect(save("e", "UI/UX")).toBe("UI/UX");
+  expect(save("f", "Eyes / ")).toBe("Eyes");
+  expect(save("g", " / ")).toBe(null as never);
+  expect(save("h", "Feet / Toes")).toBe("Feet / Toes");
+  // The folder around it is known, even when nothing is directly in it.
+  expect(save("i", "feet")).toBe("Feet");
+  const outline = tools.outline();
+  expect(outline).toContain(
+    "- Hands: 4, 1 of them not in an inner folder\n  - Hands / Poses/Fists: 1\n  - Hands / Poses: 2",
+  );
+  expect(outline).toContain("- UI/UX: 1");
+  expect(JSON.parse(tools.list("hands")).total).toBe(4);
+  expect(JSON.parse(tools.list("Hands / poses")).total).toBe(2);
+});
+
+test("the overview counts each space's library, and its search looks through all of them", () => {
+  const other = store.createSpace("Anatomy", "research").id;
+  const saved = store.saveSource(space, source({ title: "Palm", folder: "Hands / Poses" }));
+  store.saveSource(space, source({ title: "Eye", folder: "Heads", url: "https://example.com/2" }));
+  store.saveSource(
+    space,
+    source({ title: "Thumb", folder: "Hands", url: "https://example.com/3" }),
+  );
+  store.share(other, saved, null);
+  startTurn(store, other, "What is a palm?");
+  expect(store.overview()).toMatchObject([
+    { space: { name: "Anatomy" }, sources: 1, folders: [], answering: true, workers: 0 },
+    {
+      space: { name: "Drawing" },
+      sources: 3,
+      folders: [
+        { name: "Hands", sources: 2 },
+        { name: "Heads", sources: 1 },
+      ],
+      usedAt: null,
+      answering: false,
+    },
+  ]);
+  // A shared source is found once, with the space that saved it.
+  expect(store.search(null, "palm").map((h) => [h.source.title, h.source.from])).toEqual([
+    ["Palm", "Drawing"],
+  ]);
+  store.deleteSpace(space);
+  expect(store.overview().map((s) => s.space.name)).toEqual(["Anatomy"]);
+});

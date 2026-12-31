@@ -15,6 +15,7 @@ import type {
   Source,
   Space,
   SpaceEvent,
+  SpaceSummary,
   SpaceView,
   StorageStatus,
   Turn,
@@ -135,8 +136,10 @@ export const api = {
   stop: (id: string) => call<void>(`/spaces/${id}/stop`, {}),
   saveFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts`, fact),
   removeFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts/remove`, fact),
-  search: (id: string, query: string) =>
-    call<SearchHit[]>(`/spaces/${id}/search?q=${encodeURIComponent(query)}`),
+  overview: () => call<SpaceSummary[]>("/overview"),
+  /** Without a space, this looks through all of them. */
+  search: (id: string | null, query: string) =>
+    call<SearchHit[]>(`${id ? `/spaces/${id}` : ""}/search?q=${encodeURIComponent(query)}`),
   /** Reports how much has left, which fetch cannot. */
   addFile: (
     id: string,
@@ -192,7 +195,7 @@ export const api = {
   },
   file: (spaceId: string, attachment: string) => `/api/spaces/${spaceId}/attachments/${attachment}`,
   original: (s: Source) => `/api${sourcePath(s)}/original`,
-  image: (s: Source) => api.picture(s.spaceId, s.id),
+  image: (s: Pick<Source, "id" | "spaceId">) => api.picture(s.spaceId, s.id),
   picture: (spaceId: string, sourceId: string, number?: number) =>
     number
       ? `/api/spaces/${spaceId}/sources/${sourceId}/pictures/${number}`

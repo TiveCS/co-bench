@@ -6,6 +6,7 @@ import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
+import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { useReducedMotion } from "motion/react";
@@ -31,6 +32,7 @@ import {
 } from "../../shared/types.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../../shared/space-purpose.ts";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { Callout } from "@/components/ui/callout";
 import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ui/suggestions";
@@ -55,6 +57,7 @@ import { tasksOf } from "../../shared/roadmap.ts";
 import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
 import { reviewsByTask } from "./review.tsx";
 import { StuckQuestion } from "./stuck.tsx";
+import { AllSpaces } from "./all-spaces.tsx";
 import { STEP } from "./steps.ts";
 import { WorkerDock, WorkerReport, WorkersPanel } from "./workers.tsx";
 import { type Adding, useAdding } from "./adding.tsx";
@@ -96,6 +99,10 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
   /** The name so far of the space being made, or null when none is. */
   const [naming, setNaming] = useState<string | null>(null);
 
+  const [overview, setOverview] = useState(false);
+  /** Whether the next space to open shows its library at once. */
+  const [openLibrary, setOpenLibrary] = useState(false);
+
   const checkLogin = useCallback(() => {
     api.login().then(setLogin, (e) => setLogin({ ok: false, reason: message(e) }));
   }, []);
@@ -122,6 +129,13 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
     localStorage.setItem(LAST_SPACE, id);
     setCurrent(id);
   };
+  /** From the page with all spaces, which can know a space that this tab has not loaded yet. */
+  const visit = async (picked: Space, withLibrary = false) => {
+    if (!spaces?.some((s) => s.id === picked.id)) setSpaces(await api.spaces());
+    select(picked.id);
+    setOpenLibrary(withLibrary);
+    setOverview(false);
+  };
   const create = async (name: string, purpose: SpacePurpose) => {
     setError(null);
     try {
@@ -139,6 +153,7 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       setSpaces(await api.spaces());
       select(space.id);
       setNaming(null);
+      setOverview(false);
     } catch (e) {
       setError(message(e));
     }
@@ -151,6 +166,7 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       setSpaces(await api.spaces());
       select(space.id);
       setNaming(null);
+      setOverview(false);
     } catch (e) {
       setError(message(e));
     }
@@ -178,6 +194,15 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
     />
   );
   if (!spaces) return <div className="mx-auto max-w-[680px] p-4">{notices}</div>;
+  if (space && naming === null && overview)
+    return (
+      <AllSpaces
+        onOpen={(picked) => void visit(picked)}
+        onLibrary={(picked) => void visit(picked, true)}
+        onCreate={() => setNaming("")}
+        onBack={() => setOverview(false)}
+      />
+    );
   if (!space || naming !== null)
     return (
       <div className="flex h-dvh flex-col bg-page">
@@ -211,7 +236,15 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
         if (!added.already && !added.missing)
           toast.add({ title: "Saved", description: added.source.title });
       }}
-      onSelect={select}
+      onSelect={(id) => {
+        setOpenLibrary(false);
+        select(id);
+      }}
+      onOverview={() => {
+        setOpenLibrary(false);
+        setOverview(true);
+      }}
+      startInLibrary={openLibrary}
       onCreate={(name) => setNaming(name.trim())}
       onDelete={() => remove(space)}
       onSignOut={onSignOut}
@@ -377,6 +410,8 @@ function SpaceScreen({
   onLink,
   onSelect,
   onCreate,
+  onOverview,
+  startInLibrary,
   onDelete,
   onSignOut,
 }: {
@@ -395,6 +430,8 @@ function SpaceScreen({
   onLink: (link: string) => Promise<void>;
   onSelect: (id: string) => void;
   onCreate: (name: string) => void;
+  onOverview: () => void;
+  startInLibrary: boolean;
   onDelete: () => Promise<void>;
   /** Only when Co-Bench has a password. */
   onSignOut?: () => void;
@@ -406,7 +443,7 @@ function SpaceScreen({
   const [picked, setPicked] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
   const [managing, setManaging] = useState(false);
-  const [library, setLibrary] = useState<LibraryView | null>(null);
+  const [library, setLibrary] = useState<LibraryView | null>(startInLibrary ? "library" : null);
   const [planning, setPlanning] = useState(false);
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
@@ -836,7 +873,15 @@ function SpaceScreen({
   return (
     <div className="flex h-dvh flex-col bg-page text-fg">
       <header className="flex items-center justify-between gap-3 px-4 py-3">
-        <div className="min-w-0 max-w-64 flex-1">
+        <div className="flex min-w-0 max-w-72 flex-1 items-center gap-1">
+          <IconButton
+            label="All spaces"
+            tooltipSide="bottom"
+            className="max-sm:hidden"
+            onClick={onOverview}
+          >
+            <SquaresFourIcon size={18} />
+          </IconButton>
           <WorkspaceSwitcher
             compact
             shortcut={false}
@@ -903,6 +948,7 @@ function SpaceScreen({
               change(move());
             }}
             onProfile={() => setProfile(true)}
+            onOverview={onOverview}
             onDelete={onDelete}
             describe={message}
           />

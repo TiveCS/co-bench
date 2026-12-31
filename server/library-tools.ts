@@ -1,3 +1,4 @@
+import { isInFolder, tidyFolder, topFolder } from "../shared/folders.ts";
 import { type Card, type CardOf, problem } from "../shared/cards.ts";
 import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
@@ -89,7 +90,11 @@ export class LibraryTools {
   list(folder?: string, start = 0): string {
     const all = this.#store
       .sources(this.#spaceId)
-      .filter((s) => folder === undefined || s.folder?.toLowerCase() === folder.toLowerCase());
+      .filter(
+        (s) =>
+          folder === undefined ||
+          isInFolder(s.folder?.toLowerCase() ?? null, tidyFolder(folder)?.toLowerCase() ?? ""),
+      );
     const end = start + LIST_PAGE;
     return JSON.stringify({
       total: all.length,
@@ -98,7 +103,7 @@ export class LibraryTools {
         title: s.title,
         kind: s.kind,
         labels: s.labels,
-        ...(folder === undefined && { folder: s.folder }),
+        folder: s.folder,
       })),
       ...(end < all.length && { more: `Continue with start=${end}.` }),
     });
@@ -431,6 +436,10 @@ export class LibraryTools {
     const folders = Map.groupBy(sources, (s) => s.folder);
     const loose = folders.get(null) ?? [];
     folders.delete(null);
+    const tops = Map.groupBy(
+      [...folders].flatMap(([, inside]) => inside),
+      (s) => topFolder(s.folder!),
+    );
     const waiting = this.#store.inbox(this.#spaceId).length;
     const labels = [
       ...Map.groupBy(
@@ -443,7 +452,14 @@ export class LibraryTools {
         ? [`- Labels: ${labels.map(([name, all]) => `${name} ${all.length}`).join(", ")}`]
         : []),
       ...(waiting ? [`- Waiting in the inbox: ${waiting}`] : []),
-      ...[...folders].map(([name, inside]) => `- ${name}: ${inside.length}`),
+      ...[...tops].flatMap(([top, inside]) => {
+        const inner = [...folders].filter(([name]) => name !== top && isInFolder(name, top));
+        const direct = folders.get(top)?.length ?? 0;
+        return [
+          `- ${top}: ${inside.length}${inner.length ? `, ${direct} of them not in an inner folder` : ""}`,
+          ...inner.map(([name, all]) => `  - ${name}: ${all.length}`),
+        ];
+      }),
       ...loose.map((s) => `- Not in a folder: "${s.title}", id ${s.id}`),
     ].join("\n");
   }

@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/morph-dialog";
 import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { folderName, isInFolder, tidyFolder, topFolder } from "../../shared/folders.ts";
 import { splitPages } from "../../shared/pdf-pages.ts";
 import { type Adding, AddSources } from "./adding.tsx";
 import { api } from "./api.ts";
@@ -97,8 +98,8 @@ export function SourceCard({
 }: {
   source: Source;
   onRead: (source: Source) => void;
-  /** Puts it in this library, or takes it out again. */
-  onShelve: (source: Source, on: boolean) => void;
+  /** Puts it in this library, or takes it out again. Left out where no library is open. */
+  onShelve?: (source: Source, on: boolean) => void;
   /** The control that moves it to another folder, where moving makes sense. */
   mover?: React.ReactNode;
 }) {
@@ -160,7 +161,7 @@ export function SourceCard({
                   {KINDS[source.kind].read}
                 </Button>
               )}
-              {
+              {onShelve && (
                 <Button
                   variant={source.here ? "ghost" : "secondary"}
                   leadingIcon={source.here && !source.from && <TrashIcon size={16} />}
@@ -175,7 +176,7 @@ export function SourceCard({
                       ? "Take out of this library"
                       : "Delete"}
                 </Button>
-              }
+              )}
             </div>
             {source.here && mover}
           </MorphDialogFade>
@@ -304,28 +305,35 @@ export function Library({
 
   const [opened, setOpened] = useState<string | null>(null);
   const [bin, setBin] = useState(false);
-  const folders = [...Map.groupBy(sources, (s) => s.folder)].flatMap(([name, inside]) =>
-    name === null ? [] : { id: name, inside },
-  );
-  // The agent can empty the open folder at any time.
-  const folder = folders.find((f) => f.id === opened);
+  const names = [...new Set(sources.flatMap((s) => s.folder ?? []))];
+  // The agent can empty the open folder at any time. Then the one around it opens, if that is still there.
+  const folder = opened
+    ? [opened, topFolder(opened)].find((f) => names.some((name) => isInFolder(name, f)))
+    : undefined;
+  const inside = folder ? sources.filter((s) => isInFolder(s.folder, folder)) : sources;
+  /** The folders to open from here, each with everything in it. */
+  const folders = [
+    ...Map.groupBy(
+      inside.filter((s) => s.folder !== null && s.folder !== folder),
+      (s) => (folder ? s.folder! : topFolder(s.folder!)),
+    ),
+  ].map(([id, held]) => ({ id, inside: held }));
   const [picked, setPicked] = useState<string[]>([]);
   // A search always looks through every folder.
   const searching = !!wanted && !!hits;
-  const scope = searching
-    ? hits
-    : (folder?.inside ?? sources).map((source) => ({ source, excerpt: "" }));
+  const scope = searching ? hits : inside.map((source) => ({ source, excerpt: "" }));
   // A label can disappear when the agent changes it.
   const labels = picked.filter((l) =>
     [...sources, ...scope.map((hit) => hit.source)].some((s) => s.labels.includes(l)),
   );
-  // Without a search or a label, sources in folders stay in their folders.
+  // Without a search or a label, sources in other folders stay in their folders.
   const browsing = !searching && !labels.length;
   const shown = scope
     .filter(({ source }) =>
-      browsing && !folder ? source.folder === null : hasLabels(source, labels),
+      browsing ? source.folder === (folder ?? null) : hasLabels(source, labels),
     )
     .map((hit) => ({ id: hit.source.id, ...hit }));
+  const places = [...new Set(names.flatMap((name) => [topFolder(name), name]))].toSorted();
   const results = (found: typeof shown) => (
     <Masonry items={found} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
       {({ source, excerpt }) => (
@@ -335,19 +343,24 @@ export function Library({
             onRead={onRead}
             onShelve={onShelve}
             mover={
-              <Combobox
-                label="Folder"
-                noun="folders"
-                placeholder="Pick or name a folder"
-                className="w-full"
-                options={folders.map((f) => ({ value: f.id, label: f.id }))}
-                value={source.folder}
-                onValueChange={(to) => onMove(source, to)}
-                onCreate={(name) => ({
-                  value: name.slice(0, 30),
-                  label: name.slice(0, 30),
-                })}
-              />
+              <>
+                <Combobox
+                  label="Folder"
+                  noun="folders"
+                  placeholder="Pick or name a folder"
+                  className="w-full"
+                  options={places.map((name) => ({ value: name, label: name }))}
+                  value={source.folder}
+                  onValueChange={(to) => onMove(source, to)}
+                  onCreate={(written) => {
+                    const name = tidyFolder(written) ?? written;
+                    return { value: name, label: name };
+                  }}
+                />
+                <p className="-mt-2 text-[14px] text-fg-2">
+                  For a folder inside another, type “Hands / Poses”.
+                </p>
+              </>
             }
           />
           {excerpt && (
@@ -413,16 +426,27 @@ export function Library({
               )}
               {!searching && folder && (
                 <div className="flex items-center gap-1">
-                  <IconButton label="All folders" onClick={() => setOpened(null)}>
+                  <IconButton
+                    label={
+                      folder === topFolder(folder) ? "All folders" : `Back to ${topFolder(folder)}`
+                    }
+                    onClick={() =>
+                      setOpened(folder === topFolder(folder) ? null : topFolder(folder))
+                    }
+                  >
                     <ArrowLeftIcon size={18} />
                   </IconButton>
-                  <h3 className="text-[17px] font-medium">{folder.id}</h3>
+                  <h3 className="text-[17px] font-medium">{folder}</h3>
                 </div>
               )}
-              {browsing && !folder && !!folders.length && (
+              {browsing && !!folders.length && (
                 <Masonry items={folders} height={(f) => (f.inside.some((s) => s.hasImage) ? 3 : 1)}>
                   {(f) => (
-                    <FolderCard name={f.id} sources={f.inside} onOpen={() => setOpened(f.id)} />
+                    <FolderCard
+                      name={folderName(f.id)}
+                      sources={f.inside}
+                      onOpen={() => setOpened(f.id)}
+                    />
                   )}
                 </Masonry>
               )}

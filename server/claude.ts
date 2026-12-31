@@ -1,3 +1,4 @@
+import { MAX_FOLDER } from "../shared/folders.ts";
 import {
   createSdkMcpServer,
   type HookCallback,
@@ -229,7 +230,7 @@ ${workers === null ? "" : workerRules(workers)}## Skills
 This is your job, so do it without being asked and without mentioning it. The library now:
 ${library || "- Empty."}
 - Everything goes into a folder named after what the user would look for, in one or two words, such as Hands or Docker. Name folders by subject, never by kind, such as Videos. Reuse a folder before you make a new one.
-- If anything above is not in a folder, call organize this turn. When a folder grows past about 12, split it. When two mean the same or hold one item each, merge them. Leave folders that work alone, because the user learns where things are.
+- If anything above is not in a folder, call organize this turn. When a folder grows past about 12, sort it into two to five folders inside it, written "Hands / Poses", with at least three sources each. That is as deep as folders go. Do not make inner folders in a smaller one. When two mean the same or hold one item each, merge them. Leave folders that work alone, because the user learns where things are.
 - The user filters the library by label, so a label says what a folder cannot, such as the level, the language or the type of lesson. Reuse the labels above, and only make one that will fit several sources. Fix labels that mean the same or fit one item with set_labels.
 - Give everything a title the user recognizes in a list. For a file they made, say that it is their own work and what it shows, such as "My work: hand sketch 1". Change titles with rename_sources, never by deleting and saving again.
 - The user can add files and links on their own. Those have no folder, no labels and a rough title. Open each with read_source before you file it, then give it a folder, labels and a clear title. They want to keep it, so never question it.
@@ -246,7 +247,14 @@ ${facts.map((f) => `- ${f.topic} (${f.everywhere ? "every space" : "this space"}
 
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 
-const FOLDER = z.string().trim().min(1).max(30).describe("One or two words. Reuse one that exists");
+const FOLDER = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_FOLDER)
+  .describe(
+    'One or two words, such as "Hands". For a folder inside it, "Hands / Poses". Reuse one that exists',
+  );
 
 /** Everything else changes what the user sees or decided, and that is up to the main agent. */
 const FOR_WORKERS = new Set([
@@ -316,7 +324,7 @@ const libraryServer = ({ tools: library, profile, skills, desk, role }: Ask) =>
       ),
       tool(
         "list_library",
-        "List saved sources, newest first, 40 at a time. Name a folder to see only that one. To find something, use search_library.",
+        "List saved sources, newest first, 40 at a time. Name a folder to see only that one, with the folders inside it. To find something, use search_library.",
         { folder: z.string().optional(), start: z.number().int().min(0).optional() },
         async (a) => text(library.list(a.folder, a.start)),
       ),

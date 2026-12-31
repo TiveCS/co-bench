@@ -2075,3 +2075,79 @@ test.concurrent.each([320, 360])(
   },
   60_000,
 );
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "all spaces show what they hold, and folders can hold folders (%i wide)",
+  async (width, height) => {
+    const server = start(`overview-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    const openAll = () =>
+      width > 640
+        ? tab.getByRole("button", { name: "All spaces" }).click()
+        : fromMenu(tab, "All spaces");
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "I can't draw hands");
+    await tab.getByRole("button", { name: "Library, 2" }).click();
+    await tab.getByRole("button", { name: /^Hands\s*2$/ }).click();
+    await tab.getByRole("button", { name: /^Hands built from boxes/ }).click();
+    await tab.getByRole("combobox", { name: "Folder" }).fill("hands / Boxes");
+    await tab.getByRole("option", { name: /Create/ }).click();
+    await shot("all-1-move");
+    // The open folder now shows the inner one, and going back leads up one level at a time.
+    await tab.getByRole("button", { name: /^Boxes\s*1$/ }).click();
+    await tab.getByRole("heading", { name: "Hands / Boxes" }).waitFor();
+    await tab.getByRole("button", { name: /^Hands built from boxes/ }).waitFor();
+    await tab.getByRole("button", { name: "Back to Hands" }).click();
+    await tab.getByRole("button", { name: /^漫画の手の描き方/ }).waitFor();
+    await shot("all-2-inner");
+    await tab.getByRole("button", { name: "All folders" }).click();
+    await tab.getByRole("button", { name: /^Hands\s*2$/ }).waitFor();
+    await tab.keyboard.press("Escape");
+
+    await openAll();
+    await tab.getByText("1 space, 2 sources").waitFor();
+    await tab.getByRole("button", { name: "New space" }).click();
+    await tab.getByRole("button", { name: "Cancel" }).click();
+    await tab.getByText("1 space, 2 sources").waitFor();
+    await tab.getByRole("button", { name: "New space" }).click();
+    await create(tab, "The bones and muscles of the whole human body", "Research");
+    await tab.getByRole("heading", { name: "What do you want to find out?" }).waitFor();
+
+    await openAll();
+    await tab.getByText("2 spaces, 2 sources").waitFor();
+    await tab.getByText("Not used yet").waitFor();
+    await shot("all-3-spaces");
+    await tab.getByLabel("Search every library").fill("thumb starts low");
+    await tab.getByRole("button", { name: /^Hands built from boxes/ }).click();
+    await tab.getByRole("button", { name: "Read transcript" }).waitFor();
+    expect(await tab.getByRole("button", { name: "Add to this library" }).count()).toBe(0);
+    await tab.getByRole("button", { name: "Read transcript" }).click();
+    await tab.getByRole("dialog").getByText("The thumb starts low").waitFor();
+    await tab.keyboard.press("Escape");
+    await shot("all-4-search");
+    await tab.getByLabel("Search every library").fill("zebra");
+    await tab.getByText("Nothing saved about “zebra”").waitFor();
+    await tab.getByLabel("Search every library").fill("");
+
+    // The button opens that space with its library, once.
+    await tab.getByRole("button", { name: "Library of Drawing, 2" }).click();
+    await tab.getByRole("dialog", { name: "Library" }).waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.getByRole("dialog", { name: "Library" }).waitFor({ state: "detached" });
+    await openAll();
+    await tab.getByRole("button", { name: "Back", exact: true }).click();
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+    expect(await tab.getByRole("dialog").count()).toBe(0);
+    await openAll();
+    await tab.getByRole("button", { name: /^The bones/ }).click();
+    await tab.getByRole("button", { name: "Library, 0" }).waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    void server.stop(true);
+  },
+  60_000,
+);

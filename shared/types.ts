@@ -22,7 +22,7 @@ export type Source = {
   /** Why the agent kept it, in one line. */
   reason: string;
   labels: string[];
-  /** Where it sits in the library. A folder exists as long as something is in it. */
+  /** Where it sits in the library. A folder exists as long as something is in it. See folders.ts for one inside another. */
   folder: string | null;
   /** Whether the text (or transcript) was saved, not only the link. */
   hasCopy: boolean;
@@ -204,6 +204,22 @@ export type SpaceView = {
   workers: Worker[];
   workerSettings: WorkerSettings;
   facts: Fact[];
+};
+
+/** What the page with all spaces shows of each. */
+export type SpaceSummary = {
+  space: Space;
+  sources: number;
+  /** The largest first. */
+  folders: { name: string; sources: number }[];
+  /** A few sources with a picture, newest first. */
+  covers: Pick<Source, "id" | "spaceId">[];
+  inbox: number;
+  roadmap: Roadmap | null;
+  usedAt: string | null;
+  answering: boolean;
+  /** How many workers are running. */
+  workers: number;
 };
 
 /** Where the files are. `waiting` counts the ones still on this computer that belong in the bucket. */
