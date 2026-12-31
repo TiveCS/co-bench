@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { BriefcaseIcon } from "@phosphor-icons/react/dist/csr/Briefcase";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { TargetIcon } from "@phosphor-icons/react/dist/csr/Target";
@@ -34,6 +35,7 @@ export function SpaceMenu({
   purpose,
   onPurpose,
   onProfile,
+  onJobs,
   onOverview,
   onDelete,
   describe,
@@ -42,6 +44,7 @@ export function SpaceMenu({
   purpose: SpacePurpose;
   onPurpose: (purpose: SpacePurpose) => void;
   onProfile: () => void;
+  onJobs: () => void;
   onOverview: () => void;
   onDelete: () => Promise<void>;
   describe: (error: unknown) => string;
@@ -56,6 +59,9 @@ export function SpaceMenu({
         <DropdownMenuContent align="end">
           <DropdownMenuItem icon={<SquaresFourIcon />} onClick={onOverview}>
             All spaces
+          </DropdownMenuItem>
+          <DropdownMenuItem icon={<BriefcaseIcon />} onClick={onJobs}>
+            Jobs
           </DropdownMenuItem>
           <DropdownMenuItem icon={<UserCircleIcon />} onClick={onProfile}>
             About you

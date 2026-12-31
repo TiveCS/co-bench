@@ -8,9 +8,9 @@ import { claude } from "./claude.ts";
 import { gemini } from "./gemini.ts";
 import { both } from "./agent.ts";
 import { type Access, AccessError, accessFrom } from "./lock.ts";
-import { readWeb } from "./reader.ts";
+import { lookAtWeb, readWeb } from "./reader.ts";
 import { fromGitHub, Skills } from "./skills.ts";
-import { standIn, standInFetcher, standInReader } from "./stand-in.ts";
+import { standIn, standInFetcher, standInLook, standInReader } from "./stand-in.ts";
 import { keepBackups, restore } from "./backup.ts";
 import { type Bucket, bucketFrom, StorageError } from "./bucket.ts";
 import { Store } from "./store.ts";
@@ -58,8 +58,12 @@ const server = serve({
   access,
   page,
   ...(values["stand-in"]
-    ? { agent: standIn(), reader: standInReader }
-    : { agent: both(claude(agentFolder), gemini(join(data, "gemini"))), reader: readWeb }),
+    ? { agent: standIn(), reader: standInReader, look: standInLook }
+    : {
+        agent: both(claude(agentFolder), gemini(join(data, "gemini"))),
+        reader: readWeb,
+        look: lookAtWeb,
+      }),
 });
 if (bucket) {
   void store.files.sync();

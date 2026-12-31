@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, AgentError, type Ask } from "../server/agent.ts";
 import { Skills } from "../server/skills.ts";
-import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
+import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 import { Turns } from "../server/turns.ts";
 import type { Card } from "../shared/cards.ts";
@@ -29,7 +29,13 @@ const agent: Agent = {
 function open() {
   asked = [];
   store = new Store(dir);
-  turns = new Turns(store, agent, standInReader, new Skills(join(dir, "skills"), standInFetcher));
+  turns = new Turns(
+    store,
+    agent,
+    standInReader,
+    standInLook,
+    new Skills(join(dir, "skills"), standInFetcher),
+  );
 }
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "co-bench-workers-"));

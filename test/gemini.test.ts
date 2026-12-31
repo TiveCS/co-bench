@@ -8,10 +8,11 @@ import type { WorkerDesk } from "../server/workers.ts";
 import { missed } from "../server/claude.ts";
 import { gemini, whyEmpty } from "../server/gemini.ts";
 import { findAntigravity, geminiEnv } from "../server/gemini-home.ts";
+import { JobTools } from "../server/job-tools.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { ProfileTools } from "../server/profile-tools.ts";
 import { Skills } from "../server/skills.ts";
-import { standInFetcher, standInReader } from "../server/stand-in.ts";
+import { standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 import { readUpload } from "../server/uploads.ts";
 import type { AnswerUsage, Step, Turn } from "../shared/types.ts";
@@ -108,6 +109,7 @@ function ask(more: Partial<Ask> = {}) {
     told: {},
     tools: new LibraryTools(store, standInReader, space.id, onStep),
     profile: new ProfileTools(store, space.id, onStep),
+    jobs: new JobTools(store, standInLook, space.id, onStep, () => {}, null),
     desk: null,
     signal: new AbortController().signal,
     onStep,

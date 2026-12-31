@@ -1,4 +1,6 @@
 import type { Card } from "./cards.ts";
+import type { Vacancy } from "./jobs.ts";
+import type { Schedule } from "./schedule.ts";
 import type { Roadmap, Stuck } from "./roadmap.ts";
 import type { Teaching } from "./teaching.ts";
 import type { SpacePurpose } from "./space-purpose.ts";
@@ -69,6 +71,8 @@ export type StepKind =
   | "teaching"
   | "skill"
   | "worker"
+  | "jobs"
+  | "schedule"
   | "shorten";
 export type Step = { kind: StepKind; detail: string };
 
@@ -90,7 +94,7 @@ export type Attachment = {
 
 /** Something the user points at to ask about it, so no screenshot is needed. */
 export type Subject = {
-  kind: "source" | "picture" | "step" | "text";
+  kind: "source" | "picture" | "step" | "text" | "job";
   /** What its tag says. */
   title: string;
   /** Null for a step or a passage that comes from the conversation. */
@@ -172,6 +176,8 @@ export type Worker = {
   spaceId: string;
   title: string;
   status: "waiting" | "running" | "done" | "stopped" | "failed";
+  /** The schedule that started it. */
+  schedule: string | null;
   /** The model it was given. */
   model: string | null;
   steps: Step[];
@@ -200,7 +206,11 @@ export type Queue = { waiting: Waiting[]; paused: Pause | null };
 export const MAX_WAITING = 20;
 
 /** What the page hears while it is open. */
-export type SpaceEvent = { turn: Turn } | { queue: Queue } | { workers: Worker[] };
+export type SpaceEvent =
+  | { turn: Turn }
+  | { queue: Queue }
+  | { workers: Worker[] }
+  | { jobs: Vacancy[]; schedules: Schedule[] };
 
 export const MAX_FACT = 200;
 
@@ -235,6 +245,9 @@ export type SpaceView = {
   /** Newest first. */
   workers: Worker[];
   workerSettings: WorkerSettings;
+  /** Newest first. */
+  jobs: Vacancy[];
+  schedules: Schedule[];
   facts: Fact[];
 };
 

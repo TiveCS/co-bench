@@ -289,6 +289,8 @@ export class LibraryTools {
     const place = source?.pages && number ? `page ${number} of ` : "";
     const shows = image ? " It follows as a picture." : "";
     const gone = sourceId !== null && !source ? " Its source is no longer in the library." : "";
+    if (kind === "job")
+      return { title, image, text: `A job on the Jobs page, "${title}":\n${text}` };
     if (kind === "step") return { title, image, text: `${title}\n${text}${gone}${shows}` };
     if (kind === "text")
       return {

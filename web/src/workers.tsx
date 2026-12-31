@@ -158,6 +158,7 @@ export function WorkersPanel({
   workers,
   settings,
   onSettings,
+  repeats,
   ...rest
 }: Actions & {
   open: boolean;
@@ -166,6 +167,7 @@ export function WorkersPanel({
   models: ModelOption[];
   settings: WorkerSettings;
   onSettings: (settings: WorkerSettings) => void;
+  repeats: React.ReactNode;
 }) {
   const { models } = rest;
   const counts = Array.from({ length: MAX_WORKERS + 1 }, (_, n) => ({
@@ -244,6 +246,12 @@ export function WorkersPanel({
                 </Callout>
               )}
             </div>
+            {repeats && (
+              <section className="flex flex-col gap-3">
+                <h3 className="text-[17px] font-medium">Repeats</h3>
+                {repeats}
+              </section>
+            )}
             {!!workers.length && (
               <section className="flex flex-col gap-3">
                 <h3 className="text-[17px] font-medium">In this space</h3>

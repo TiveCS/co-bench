@@ -7,7 +7,7 @@ import { type Browser, chromium, type Locator, type Page } from "playwright";
 import { serve } from "../server/app.ts";
 import { StorageError } from "../server/bucket.ts";
 import { Skills } from "../server/skills.ts";
-import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
+import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 import page from "../web/index.html";
 
@@ -34,6 +34,7 @@ const start = (name: string, pause = 60, interview = false, password: string | n
     skills,
     agent: standIn(pause),
     reader: standInReader,
+    look: standInLook,
     page,
     port: 0,
     access: { address: null, password },
@@ -1458,6 +1459,7 @@ test.concurrent(
       skills,
       agent: standIn(60),
       reader: standInReader,
+      look: standInLook,
       page,
       port: 0,
     });
@@ -2767,3 +2769,119 @@ test.concurrent(
   },
   60_000,
 );
+
+const withJobs = async (name: string, width: number, height: number) => {
+  const server = start(name);
+  const opened = await open(server.url, width, height);
+  const { tab } = opened;
+  await create(tab, "Work");
+  await fromMenu(tab, "Jobs");
+  await tab.getByRole("button", { name: "Find jobs for me" }).click();
+  const box = tab.getByRole("textbox");
+  await tab.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+  expect(await box.inputValue()).toStartWith("Find jobs that fit me");
+  await tab.keyboard.press("Enter");
+  await tab.getByRole("button", { name: "See the jobs" }).click();
+  const jobs = tab.getByRole("dialog", { name: "Jobs" });
+  await jobs.getByText("Every Monday at 07:00").waitFor();
+  await jobs.getByRole("button", { name: "Run now" }).click();
+  await jobs.getByText("Runs now").waitFor();
+  expect(await jobs.getByRole("button", { name: "Run now" }).isDisabled()).toBeTrue();
+  await jobs.getByRole("region", { name: "Recommended" }).getByText("Hoshi Pay").waitFor();
+  return { ...opened, server, jobs };
+};
+
+test("jobs come by themselves, with the best ones, the gaps and the pay on top", async () => {
+  const { tab, shot, errors, server, jobs } = await withJobs("jobs", 1280, 900);
+  const best = jobs.getByRole("region", { name: "Recommended" });
+  expect(await best.getByRole("button").count()).toBe(3);
+  // The one Co-Bench could not find on its page comes last, and says so.
+  expect(await best.getByRole("button").last().textContent()).toContain("Not checked");
+  await jobs.getByRole("region", { name: "Pay" }).getByText("from 4 ads").waitFor();
+  await jobs.getByText("These are too few ads to rely on.").waitFor();
+  // No course gives ten years of work.
+  expect(await jobs.getByRole("button", { name: "Learn 10 years of work" }).count()).toBe(0);
+  await shot("jobs");
+  const table = jobs.getByRole("table");
+  expect(await table.getByRole("row").count()).toBe(1 + 5);
+
+  await jobs.getByRole("button", { name: "Jobs that ask for AWS" }).click();
+  expect(await table.getByRole("row").count()).toBe(1 + 3);
+  await tab.waitForTimeout(500);
+  await shot("jobs-table");
+  await jobs.getByRole("button", { name: /Show all again/ }).click();
+
+  await table.getByRole("button", { name: /Go developer/ }).click();
+  const one = tab.getByRole("dialog", { name: "Go developer" });
+  await one.getByText("Go, required").waitFor();
+  await one.getByRole("button", { name: "Not for me" }).click();
+  await one.getByRole("textbox", { name: "Why not?" }).fill("Too little pay");
+  await one.getByRole("button", { name: "Save" }).click();
+  await one.getByRole("button", { name: "Saved" }).waitFor();
+  await shot("job");
+  await one.getByRole("button", { name: "Close" }).click();
+  await jobs.getByRole("button", { name: /^Not for me/ }).click();
+  await table.getByRole("button", { name: /Go developer/ }).waitFor();
+
+  // The user's decision is still there after a new run and a reload.
+  await jobs.getByRole("button", { name: "Run now" }).click();
+  await jobs.getByText("Runs now").waitFor();
+  await jobs.getByText("Next: ").waitFor();
+  await tab.reload();
+  await tab.getByRole("button", { name: "Jobs, 4" }).click();
+  await jobs.getByRole("button", { name: /^Not for me/ }).click();
+  await table.getByRole("button", { name: /Go developer/ }).click();
+  expect(await one.getByRole("textbox", { name: "Why not?" }).inputValue()).toBe("Too little pay");
+  await one.getByRole("button", { name: "Ask about this" }).click();
+  await tab.getByText("Go developer, Sora Games").waitFor();
+  await ask(tab, "Is it worth it?");
+  await tab.getByText("You asked about 1").waitFor();
+
+  await tab.getByRole("button", { name: "Jobs, 4" }).click();
+  await jobs.getByRole("button", { name: "Learn AWS" }).click();
+  await tab.waitForFunction(() =>
+    document.querySelector("textarea")?.value.startsWith("Make me a roadmap to learn AWS"),
+  );
+  expect(errors).toEqual([]);
+  await server.stop(true);
+}, 60_000);
+
+test("a phone can change, pause and delete what repeats", async () => {
+  const { tab, shot, errors, server, jobs } = await withJobs("jobs-phone", 360, 740);
+  await jobs.getByText("Next: ").waitFor();
+  await shot("jobs-phone");
+  expect(await jobs.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTrue();
+  await jobs.getByRole("region", { name: "Your gaps" }).evaluate((el) => el.scrollIntoView());
+  await shot("jobs-phone-gaps");
+  await jobs.getByRole("region", { name: "All jobs" }).evaluate((el) => el.scrollIntoView());
+  await shot("jobs-phone-list");
+  const more = (item: string) =>
+    jobs
+      .getByRole("button", { name: "More for Backend jobs in Japan" })
+      .click()
+      .then(() => tab.getByRole("menuitem", { name: item }).click());
+  await more("Change");
+  await jobs.getByRole("button", { name: "Thu" }).click();
+  await jobs.getByLabel("Time").fill("21:30");
+  await shot("jobs-phone-change");
+  await jobs.getByRole("button", { name: "Save" }).click();
+  await jobs.getByText("Every Mon, Thu at 21:30").waitFor();
+  await more("Pause");
+  await jobs.getByText("Paused").waitFor();
+  await jobs
+    .getByRole("button", { name: /Backend developer/ })
+    .first()
+    .click();
+  const one = tab.getByRole("dialog", { name: "Backend developer" });
+  await one.getByRole("button", { name: "Applied" }).click();
+  await one.getByRole("button", { name: "Applied", pressed: true }).waitFor();
+  await shot("job-phone");
+  await one.getByRole("button", { name: "Close" }).click();
+  await more("Turn on again");
+  await more("Delete");
+  await jobs.getByRole("button", { name: "Look again every week" }).waitFor();
+  // What was found stays.
+  await jobs.getByRole("button", { name: /^Applied/ }).waitFor();
+  expect(errors).toEqual([]);
+  await server.stop(true);
+}, 60_000);

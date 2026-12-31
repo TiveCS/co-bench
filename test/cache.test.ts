@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ask } from "../server/agent.ts";
 import { claude } from "../server/claude.ts";
+import { JobTools } from "../server/job-tools.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { ProfileTools } from "../server/profile-tools.ts";
 import { Skills } from "../server/skills.ts";
-import { standInFetcher, standInReader } from "../server/stand-in.ts";
+import { standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 
 type Block = { type: string; text?: string; id?: string; name?: string; input?: object };
@@ -141,6 +142,7 @@ const ask = (question: string, more: Partial<Ask> = {}) => {
     told,
     tools: new LibraryTools(store, standInReader, spaceId, nothing),
     profile: new ProfileTools(store, spaceId, nothing),
+    jobs: new JobTools(store, standInLook, spaceId, nothing, () => {}, null),
     desk: null,
     signal: new AbortController().signal,
     onStep: nothing,
