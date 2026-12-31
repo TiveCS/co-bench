@@ -28,6 +28,7 @@ import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { api } from "./api.ts";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
+import { Cards } from "./cards.tsx";
 import { ModelChoice, useChoice } from "./choice.tsx";
 import { ProfilePanel } from "./profile.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
@@ -471,6 +472,9 @@ function SpaceScreen({
                     turn={turn}
                     onRead={setReading}
                     onProfile={() => setProfile(true)}
+                    onAsk={
+                      i === turns.length - 1 && !busy ? (question) => void ask(question) : undefined
+                    }
                     onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
                   />
                 </section>
@@ -540,14 +544,24 @@ function Reply({
   onRead,
   onProfile,
   onRetry,
+  onAsk,
 }: {
   turn: Turn;
   onRead: (source: Source) => void;
   onProfile: () => void;
   onRetry?: () => void;
+  /** Missing while an answer is on its way, and for older answers. */
+  onAsk?: (question: string) => void;
 }) {
+  const cards = <Cards turn={turn} onAsk={onAsk} />;
   if (turn.status === "running") {
-    if (turn.answer) return <GrowingMarkdown text={turn.answer} />;
+    if (turn.answer)
+      return (
+        <>
+          <GrowingMarkdown text={turn.answer} />
+          {cards}
+        </>
+      );
     const steps = grouped(turn.steps);
     return (
       <TaskSteps aria-label="What the agent is doing">
@@ -569,6 +583,7 @@ function Reply({
   return (
     <>
       {turn.answer && <Markdown text={turn.answer} />}
+      {cards}
       {!!turn.sources.length && (
         <div className="grid gap-4 sm:grid-cols-2">
           {turn.sources.map((source) => (

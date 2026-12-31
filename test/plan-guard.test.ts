@@ -44,6 +44,7 @@ test("a lost conversation is replaced by the recent answers", () => {
     spaceId: "s",
     status: "done" as const,
     steps: [],
+    cards: [],
     sources: [],
     error: null,
     usage: null,

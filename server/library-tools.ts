@@ -1,3 +1,4 @@
+import { type Card, problem } from "../shared/cards.ts";
 import type { Source, Step } from "../shared/types.ts";
 import type { Reader } from "./reader.ts";
 import type { Image, Store } from "./store.ts";
@@ -34,12 +35,20 @@ export class LibraryTools {
   #reader: Reader;
   #spaceId: string;
   #onStep: (step: Step) => void;
+  #onCard: (card: Card) => void;
 
-  constructor(store: Store, reader: Reader, spaceId: string, onStep: (step: Step) => void) {
+  constructor(
+    store: Store,
+    reader: Reader,
+    spaceId: string,
+    onStep: (step: Step) => void,
+    onCard: (card: Card) => void = () => {},
+  ) {
     this.#store = store;
     this.#reader = reader;
     this.#spaceId = spaceId;
     this.#onStep = onStep;
+    this.#onCard = onCard;
   }
 
   search(query: string): string {
@@ -149,6 +158,16 @@ export class LibraryTools {
     const sources = ids.map((id) => this.#require(id));
     for (const source of sources) this.shown.set(source.id, source);
     return "The user will see these as cards under your answer.";
+  }
+
+  /** Puts a card under the answer. */
+  card(card: Card): string {
+    const wrong = problem(card, (id) => this.#store.source(this.#spaceId, id)?.hasImage ?? false);
+    if (wrong) throw new Error(wrong);
+    this.#onCard(card);
+    return card.kind === "questions"
+      ? "The user sees the questions under your answer and replies in the next message. Write one short sentence and stop."
+      : "The user will see this under your answer. Do not repeat what is in it.";
   }
 
   #require(id: string): Source {

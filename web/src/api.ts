@@ -92,7 +92,9 @@ export const api = {
     return res.text();
   },
   file: (s: Source) => `/api/spaces/${s.spaceId}/attachments/${s.attachmentId}`,
-  image: (s: Source) => `/api${sourcePath(s)}/image`,
+  image: (s: Source) => api.picture(s.spaceId, s.id),
+  picture: (spaceId: string, sourceId: string) =>
+    `/api/spaces/${spaceId}/sources/${sourceId}/image`,
   /** Calls back with every change to the space's running turn. Returns the way to stop. */
   watch: (id: string, onTurn: (turn: Turn) => void, onConnect: () => void) => {
     const events = new EventSource(`/api/spaces/${id}/events`);

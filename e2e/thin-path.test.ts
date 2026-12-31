@@ -377,7 +377,7 @@ test.concurrent.each([
     await panel.getByText("Use a GitHub link").waitFor();
     await panel.getByRole("textbox").fill("https://github.com/sample/drawing");
     await panel.getByRole("button", { name: "Add", exact: true }).click();
-    await panel.getByRole("button", { name: "sample/drawing", exact: true }).click();
+    await panel.getByRole("button", { name: "Browse sample/drawing" }).click();
     const shop = tab.getByRole("dialog", { name: "sample/drawing" });
     await shop.getByText("Partly works").waitFor();
     await shot("23-marketplace");
@@ -427,6 +427,66 @@ test.concurrent.each([
     await tab.getByRole("button", { name: "Open picture" }).waitFor();
     await shot("26-kept-picture");
     expect(errors.filter((e) => !e.includes("400"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "answers come as steps, maps, comparisons and questions (%i wide)",
+  async (width, height) => {
+    const server = start(`cards-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await ask(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+
+    await ask(tab, "Show me how to draw a hand");
+    const steps = tab.getByRole("region", { name: "Hand from boxes" });
+    const showing = (name: string) => steps.getByRole("button", { name }).filter({ visible: true });
+    const open2 = steps.locator("div:not([inert]) > div button", { hasText: "Done, next" });
+    await tab.getByText("Draw each step before you open the next.").waitFor();
+    await tab.getByRole("button", { name: "I'm stuck here" }).first().waitFor();
+    await open2.first().click();
+    await shot("30-steps");
+    // Where you were is still there after closing the page.
+    await tab.reload();
+    await steps.getByText("The middle one is the longest.").waitFor();
+    const at = await steps.locator('[aria-current="step"]').innerText();
+    expect(at).toContain("Add four short boxes");
+    await showing("I'm stuck here").nth(1).click();
+    await tab.getByText('You said: I\'m stuck on step 2, "Add four short boxes".').waitFor();
+    expect(await tab.getByRole("button", { name: "I'm stuck here" }).count()).toBe(0);
+
+    await ask(tab, "What is my path?");
+    const map = tab.getByRole("region", { name: "Path to your goal" });
+    await map.getByText("A box shows depth.").waitFor();
+    await map.getByRole("button", { name: /^Heads/ }).click();
+    await map.getByText("Your goal is a face.").waitFor();
+    await shot("31-map");
+    await map.getByRole("button", { name: "Tell me more" }).click();
+    await tab.getByText("You said: Tell me more about Heads.").waitFor();
+
+    await ask(tab, "Paper or a tablet?");
+    await tab.getByText("My pick").waitFor();
+    await shot("32-comparison");
+
+    await ask(tab, "Plan my week");
+    await tab.getByRole("radio", { name: /1 hour/ }).click();
+    await tab.getByRole("button", { name: "Next" }).last().click();
+    await tab.getByRole("radio", { name: "A character" }).click();
+    await shot("33-questions");
+    await tab.getByRole("button", { name: "Send", exact: true }).click();
+    await tab
+      .getByText(
+        "You said: How much time do you have? 1 hour / What do you want first? A character",
+      )
+      .waitFor();
+    expect(await tab.getByRole("radiogroup").count()).toBe(0);
+    expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
   },

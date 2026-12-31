@@ -15,6 +15,7 @@ import type {
   Turn,
   TurnStatus,
 } from "../shared/types.ts";
+import type { Card } from "../shared/cards.ts";
 import type { Upload } from "./uploads.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 
@@ -31,8 +32,9 @@ type SourceRow = Omit<Source, "labels" | "hasCopy" | "hasImage"> & {
   imageType: string | null;
 };
 type AttachmentRow = Omit<Attachment, "image"> & { width: number | null; height: number | null };
-type TurnRow = Omit<Turn, "steps" | "sources" | "usage" | "attachments"> & {
+type TurnRow = Omit<Turn, "steps" | "cards" | "sources" | "usage" | "attachments"> & {
   steps: string;
+  cards: string;
   sourceIds: string;
   usage: string | null;
 };
@@ -40,7 +42,7 @@ type TurnRow = Omit<Turn, "steps" | "sources" | "usage" | "attachments"> & {
 const SOURCE =
   "id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId, savedAt";
 const TURN =
-  "id, spaceId, question, status, steps, answer, sourceIds, error, usage, startedAt, finishedAt";
+  "id, spaceId, question, status, steps, answer, cards, sourceIds, error, usage, startedAt, finishedAt";
 
 const toSource = ({ labels, hasCopy, imageType, ...row }: SourceRow): Source => ({
   ...row,
@@ -140,6 +142,14 @@ export class Store {
         BEGIN;
         ALTER TABLE sources ADD COLUMN attachmentId TEXT;
         PRAGMA user_version = 4;
+        COMMIT;
+      `);
+    }
+    if (version < 5) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE turns ADD COLUMN cards TEXT NOT NULL DEFAULT '[]';
+        PRAGMA user_version = 5;
         COMMIT;
       `);
     }
@@ -358,10 +368,11 @@ export class Store {
     const rows = this.#db
       .query(`SELECT ${TURN} FROM turns WHERE spaceId = ? ORDER BY rowid`)
       .all(spaceId) as TurnRow[];
-    return rows.map(({ steps, sourceIds, usage, ...row }) => ({
+    return rows.map(({ steps, cards, sourceIds, usage, ...row }) => ({
       ...row,
       attachments: this.#attachments(row.id),
       steps: JSON.parse(steps) as Step[],
+      cards: JSON.parse(cards) as Card[],
       usage: usage === null ? null : (JSON.parse(usage) as AnswerUsage),
       sources: (JSON.parse(sourceIds) as string[]).flatMap((id) => this.source(spaceId, id) ?? []),
     }));
@@ -414,6 +425,7 @@ export class Store {
       status: "running",
       steps: [],
       answer: "",
+      cards: [],
       sources: [],
       error: null,
       usage: null,
@@ -432,12 +444,13 @@ export class Store {
   finishTurn(turn: Turn & { status: Exclude<TurnStatus, "running"> }) {
     this.#db
       .query(
-        "UPDATE turns SET status = ?, steps = ?, answer = ?, sourceIds = ?, error = ?, usage = ?, finishedAt = ? WHERE id = ?",
+        "UPDATE turns SET status = ?, steps = ?, answer = ?, cards = ?, sourceIds = ?, error = ?, usage = ?, finishedAt = ? WHERE id = ?",
       )
       .run(
         turn.status,
         JSON.stringify(turn.steps),
         turn.answer,
+        JSON.stringify(turn.cards),
         JSON.stringify(turn.sources.map((s) => s.id)),
         turn.error,
         turn.usage && JSON.stringify(turn.usage),

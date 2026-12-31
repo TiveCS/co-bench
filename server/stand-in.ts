@@ -1,5 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { EFFORTS } from "../shared/types.ts";
+import type { Card } from "../shared/cards.ts";
 import type { Agent } from "./agent.ts";
 import type { Reader } from "./reader.ts";
 import type { Fetcher } from "./skills.ts";
@@ -86,6 +87,118 @@ WORKDIR /app
 COPY --from=build /app .
 ENTRYPOINT ["dotnet", "CloudApi.dll"]`;
 
+const box = (fingers: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"><g fill="#fff3d6" stroke="#16181d" stroke-width="3" stroke-linejoin="round"><path d="M110 90h90v90h-90z"/>${fingers}</g></svg>`;
+
+const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
+  {
+    when: /^show me/i,
+    say: "A hand is **one flat box with small boxes on top**. Draw each step before you open the next.",
+    card: {
+      kind: "steps",
+      title: "Hand from boxes",
+      steps: [
+        { title: "Draw one flat box", text: "This is the palm.", drawing: box("") },
+        {
+          title: "Add four short boxes",
+          text: "The middle one is the longest.",
+          drawing: box('<path d="M112 46h18v44h-18zM134 34h18v56h-18zM156 40h18v50h-18z"/>'),
+        },
+        { title: "Send a photo", text: "Run this first:\n\n```bash\necho ready\n```" },
+      ],
+    },
+  },
+  {
+    when: /path/i,
+    say: "You are at boxes. Tap a stop to see why it matters.",
+    card: {
+      kind: "map",
+      title: "Path to your goal",
+      parts: [
+        {
+          id: "a",
+          name: "Lines",
+          hint: "Done",
+          about: "Steady lines help everything.",
+          here: false,
+          icon: "pencil",
+        },
+        {
+          id: "b",
+          name: "Boxes",
+          hint: "You are here",
+          about: "A box shows depth.",
+          here: true,
+          icon: "folder",
+        },
+        {
+          id: "c",
+          name: "Heads",
+          hint: "Next",
+          about: "Your goal is a face.",
+          here: false,
+          icon: "user",
+        },
+        {
+          id: "d",
+          name: "Poses",
+          hint: "Next",
+          about: "One curved line.",
+          here: false,
+          icon: "star",
+        },
+        {
+          id: "e",
+          name: "Your goal",
+          hint: "Finish",
+          about: "A full character.",
+          here: false,
+          icon: "flag",
+        },
+      ],
+      links: ["ab", "bc", "bd", "ce", "de"].map((l) => ({ from: l[0]!, to: l[1]! })),
+    },
+  },
+  {
+    when: /tablet/i,
+    say: "**Start on paper.** You can begin today.",
+    card: {
+      kind: "comparison",
+      title: "Paper or tablet",
+      options: ["Paper", "Tablet"],
+      pick: "Paper",
+      points: [
+        { name: "Cost", values: ["Almost nothing", "A tablet and an app"] },
+        { name: "Undo", values: ["No, so you learn to plan lines", "Yes, easy to overuse"] },
+      ],
+      note: "Most beginner tablets have no screen.",
+    },
+  },
+  {
+    when: /^plan my week/i,
+    say: "Two quick questions first.",
+    card: {
+      kind: "questions",
+      questions: [
+        {
+          text: "How much time do you have?",
+          options: [
+            { name: "15 minutes", hint: "One small exercise" },
+            { name: "1 hour", hint: "Exercise, then fun" },
+          ],
+        },
+        {
+          text: "What do you want first?",
+          options: [
+            { name: "Clean lines", hint: "" },
+            { name: "A character", hint: "" },
+          ],
+        },
+      ],
+    },
+  },
+];
+
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 export const standIn = (pause = 700): Agent => ({
@@ -139,6 +252,10 @@ export const standIn = (pause = 700): Agent => ({
       }
       return answer;
     };
+    if (/^(I'm stuck|Tell me more|How much time)/.test(question)) {
+      await step();
+      return write(`You said: ${question.replaceAll("\n", " / ")}`);
+    }
     if (skill) {
       onStep({ kind: "web", detail: question });
       await step();
@@ -150,6 +267,12 @@ export const standIn = (pause = 700): Agent => ({
         text: `# ${question}\n\nStart with boxes.`,
       });
       return write(`I used ${skill}. Start with boxes. I am fairly sure.`);
+    }
+    const card = SAMPLE_CARDS.find((c) => c.when.test(question));
+    if (card) {
+      await step();
+      tools.card(card.card);
+      return write(card.say);
     }
     if (/dockerfile/i.test(question)) {
       await step();

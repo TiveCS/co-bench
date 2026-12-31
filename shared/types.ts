@@ -1,3 +1,5 @@
+import type { Card } from "./cards.ts";
+
 export type Space = { id: string; name: string };
 
 export type Source = {
@@ -56,6 +58,8 @@ export type Turn = {
   status: TurnStatus;
   steps: Step[];
   answer: string;
+  /** Steps, maps, comparisons and questions, shown under the answer. */
+  cards: Card[];
   /** Sources the answer shows as cards, in order. */
   sources: Source[];
   error: string | null;

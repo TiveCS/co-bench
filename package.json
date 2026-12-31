@@ -21,6 +21,7 @@
     "@mozilla/readability": "^0.6.0",
     "@number-flow/react": "^0.6.2",
     "@phosphor-icons/react": "^2.1.10",
+    "@xyflow/react": "^13.1.0",
     "bun-plugin-tailwind": "^0.1.2",
     "dompurify": "^3.5.2",
     "linkedom": "^0.18.15",
