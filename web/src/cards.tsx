@@ -407,8 +407,8 @@ function Questions({
   const total = card.questions.length;
   const question = card.questions[answers.length];
   if (!question) return null;
-  const next = () => {
-    const all = [...answers, value];
+  const next = (answer: string) => {
+    const all = [...answers, answer];
     setAnswers(all);
     setValue("");
     if (all.length === total) onAsk(card.questions.map((q, i) => `${q.text} ${all[i]}`).join("\n"));
@@ -443,9 +443,12 @@ function Questions({
           variant="primary"
           disabled={!value}
           trailingIcon={<ArrowRightIcon size={16} />}
-          onClick={next}
+          onClick={() => next(value)}
         >
           {answers.length + 1 === total ? "Send" : "Next"}
+        </Button>
+        <Button variant="ghost" onClick={() => next("(skipped)")}>
+          Skip
         </Button>
         <span className="text-[14px] text-fg-2">Or type your own answer below</span>
       </div>

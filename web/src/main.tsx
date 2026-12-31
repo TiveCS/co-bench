@@ -1,4 +1,5 @@
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
+import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
@@ -8,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
   Account,
+  Choice,
   LoginStatus,
   ModelOption,
   SkillList,
@@ -38,6 +40,10 @@ import { AnswerFacts, UsagePanel } from "./usage.tsx";
 
 const NO_MODELS: ModelOption[] = [];
 const LAST_SPACE = "co-bench:space";
+/** The built-in skill that gets to know the user when a space starts. */
+const INTERVIEW = "interview";
+const canInterview = ({ skills }: SkillList) =>
+  skills.some((s) => s.enabled && s.name === INTERVIEW);
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong.";
 
@@ -47,6 +53,8 @@ function App() {
   const [current, setCurrent] = useState<string | null>(() => localStorage.getItem(LAST_SPACE));
   const [skills, setSkills] = useState<SkillList>({ skills: [], markets: [] });
   const [error, setError] = useState<string | null>(null);
+  const models = login?.ok ? login.models : NO_MODELS;
+  const { choice, pick } = useChoice(models);
 
   const checkLogin = useCallback(() => {
     api.login().then(setLogin, (e) => setLogin({ ok: false, reason: message(e) }));
@@ -62,8 +70,14 @@ function App() {
     setCurrent(id);
   };
   const create = async (name: string) => {
+    setError(null);
     try {
       const space = await api.createSpace(name);
+      const isNew = !spaces?.some((s) => s.id === space.id);
+      // Asked before the space opens, so it never looks empty first.
+      // The login may still be loading. The server checks it before anything is sent.
+      if (isNew && login?.ok !== false && canInterview(await api.skills()))
+        await api.ask(space.id, "", [], choice, INTERVIEW).catch((e) => setError(message(e)));
       setSpaces(await api.spaces());
       select(space.id);
     } catch (e) {
@@ -99,7 +113,9 @@ function App() {
       spaces={spaces}
       notices={notices}
       account={login?.ok ? login.account : null}
-      models={login?.ok ? login.models : NO_MODELS}
+      models={models}
+      choice={choice}
+      onPick={pick}
       skills={skills}
       onSkillsChange={setSkills}
       onUsageChange={checkLogin}
@@ -204,6 +220,8 @@ function SpaceScreen({
   notices,
   account,
   models,
+  choice,
+  onPick,
   skills,
   onSkillsChange,
   onUsageChange,
@@ -215,6 +233,8 @@ function SpaceScreen({
   notices: React.ReactNode;
   account: Account | null;
   models: ModelOption[];
+  choice: Choice;
+  onPick: (change: Partial<Choice>) => void;
   skills: SkillList;
   onSkillsChange: (skills: SkillList) => void;
   onUsageChange: () => void;
@@ -225,7 +245,6 @@ function SpaceScreen({
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [attached, setAttached] = useState<PromptAttachment[]>([]);
-  const { choice, pick } = useChoice(models);
   const [picked, setPicked] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
   const [managing, setManaging] = useState(false);
@@ -286,7 +305,7 @@ function SpaceScreen({
     use: string | null = null,
   ) => {
     const files = attachments.flatMap((a) => a.file ?? []);
-    if ((!question.trim() && !files.length) || busy) return;
+    if ((!question.trim() && !files.length && !use) || busy) return;
     setDraft("");
     setPicked(null);
     setError(null);
@@ -339,12 +358,17 @@ function SpaceScreen({
   };
   const kept = new Set(view?.sources.map((s) => s.cardId));
 
-  const suggestions = view?.sources.length
-    ? []
-    : [
-        { text: "Find good beginner sources", Icon: MagnifyingGlassIcon },
-        { text: "What should I learn first?", Icon: CompassIcon },
-      ];
+  const suggestions = [
+    ...(canInterview(skills)
+      ? [{ text: "Interview me first", Icon: ChatsCircleIcon, use: INTERVIEW }]
+      : []),
+    ...(view?.sources.length
+      ? []
+      : [
+          { text: "Find good beginner sources", Icon: MagnifyingGlassIcon, use: null },
+          { text: "What should I learn first?", Icon: CompassIcon, use: null },
+        ]),
+  ];
   const prompt = (
     <div className="flex w-full flex-col gap-3">
       {error && <Callout tone="danger">{error}</Callout>}
@@ -379,7 +403,7 @@ function SpaceScreen({
         minRows={turns.length ? 1 : 2}
         className="text-[16px] [&_textarea]:text-[16px]"
       />
-      <ModelChoice models={models} choice={choice} onPick={pick}>
+      <ModelChoice models={models} choice={choice} onPick={onPick}>
         <Button
           variant="ghost"
           size="sm"
@@ -398,11 +422,11 @@ function SpaceScreen({
         onManage={() => setManaging(true)}
       />
       {!turns.length && !!suggestions.length && (
-        <Suggestions onPick={(text) => void ask(text)}>
-          {suggestions.map(({ text, Icon }) => (
+        <Suggestions>
+          {suggestions.map(({ text, Icon, use }) => (
             <Suggestion
               key={text}
-              prompt={text}
+              onClick={() => void ask(use ? "" : text, [], use)}
               icon={<Icon size={16} />}
               className="h-10 text-[15px]"
             >

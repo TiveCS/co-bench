@@ -109,7 +109,7 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
     },
   },
   {
-    when: /path/i,
+    when: /path|^What do you want to be able to do/i,
     say: "You are at boxes. Tap a stop to see why it matters.",
     card: {
       kind: "map",
@@ -197,6 +197,29 @@ const SAMPLE_CARDS: { when: RegExp; say: string; card: Card }[] = [
       ],
     },
   },
+  {
+    when: /^interview$/,
+    say: "Tell me a little, so I can fit this space to you. Skip what you like.",
+    card: {
+      kind: "questions",
+      questions: [
+        {
+          text: "What do you want to be able to do?",
+          options: [
+            { name: "Draw my own anime character", hint: "" },
+            { name: "Copy a picture I like", hint: "" },
+          ],
+        },
+        {
+          text: "What can you do today?",
+          options: [
+            { name: "I have never tried", hint: "" },
+            { name: "I can copy a picture", hint: "" },
+          ],
+        },
+      ],
+    },
+  },
 ];
 
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -256,7 +279,7 @@ export const standIn = (pause = 700): Agent => ({
       await step();
       return write(`You said: ${question.replaceAll("\n", " / ")}`);
     }
-    if (skill) {
+    if (skill && skill !== "interview") {
       onStep({ kind: "web", detail: question });
       await step();
       tools.saveNote({
@@ -273,9 +296,11 @@ export const standIn = (pause = 700): Agent => ({
       tools.delete([hit.id]);
       return write("Deleted. You can restore it from the library.");
     }
-    const card = SAMPLE_CARDS.find((c) => c.when.test(question));
+    const card = SAMPLE_CARDS.find((c) => c.when.test(skill ?? question));
     if (card) {
       await step();
+      const goal = question.match(/^What do you want to be able to do\? (?!\(skipped\))(.+)/)?.[1];
+      if (goal) profile.remember({ topic: "Goal", text: goal, everywhere: false });
       const id = tools.card(card.card).match(/Card id: (\S+)/)?.[1];
       if (id && card.card.kind === "map")
         tools.saveCard({ id, reason: "See what comes next.", labels: ["Path"], folder: "My goal" });

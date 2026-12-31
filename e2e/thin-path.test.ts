@@ -23,15 +23,19 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const start = (name: string, pause = 60) =>
-  serve({
+/** A new space stays quiet here unless the test is about the interview. */
+const start = (name: string, pause = 60, interview = false) => {
+  const skills = new Skills(join(dir, name, "skills"), standInFetcher);
+  skills.enable("interview", interview);
+  return serve({
     store: new Store(join(dir, name)),
-    skills: new Skills(join(dir, name, "skills"), standInFetcher),
+    skills,
     agent: standIn(pause),
     reader: standInReader,
     page,
     port: 0,
   });
+};
 
 async function open(url: URL, width: number, height: number) {
   const tab = await browser.newPage({ viewport: { width, height } });
@@ -39,7 +43,8 @@ async function open(url: URL, width: number, height: number) {
   const errors: string[] = [];
   tab.on("pageerror", (e) => errors.push(e.message));
   tab.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await tab.goto(url.href);
+  // Every test starts its own server, and each builds the page on its first visit.
+  await tab.goto(url.href, { timeout: 30_000 });
   const shot = async (name: string) => {
     await tab.waitForTimeout(500);
     expect(
@@ -536,6 +541,84 @@ test.concurrent.each([
     await ask(tab, "Delete path");
     await tab.getByText("You can restore it from the library.").waitFor();
     await tab.getByRole("button", { name: "Library, 1" }).waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "a new space interviews the user, and every question can be skipped (%i wide)",
+  async (width, height) => {
+    const server = start(`interview-${width}`, 60, true);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    const goal = tab.getByRole("heading", { name: "What do you want to be able to do?" });
+    const level = tab.getByRole("heading", { name: "What can you do today?" });
+    const skip = tab.getByRole("button", { name: "Skip", exact: true });
+    const home = tab.getByRole("heading", { name: "What are you stuck on?" });
+    const map = tab.getByRole("region", { name: "Path to your goal" });
+    await ask(tab, "Drawing");
+    await goal.waitFor();
+    await tab.getByText("Or type your own answer below").waitFor();
+    await shot("40-interview");
+    await tab.getByRole("radio", { name: "Draw my own anime character" }).click();
+    await tab.getByRole("button", { name: "Next", exact: true }).click();
+    await level.waitFor();
+    await skip.click();
+    await tab
+      .getByText(
+        "What do you want to be able to do? Draw my own anime character What can you do today? (skipped)",
+      )
+      .waitFor();
+    await map.getByText("In library").waitFor();
+    await shot("41-interview-done");
+    await tab.getByRole("button", { name: "Library, 1" }).click();
+    const library = tab.getByRole("dialog", { name: "Library" });
+    await library.getByRole("button", { name: /^My goal/ }).click();
+    await library.getByRole("button", { name: /^Path to your goal/ }).waitFor();
+    await tab.keyboard.press("Escape");
+    await library.waitFor({ state: "hidden" });
+    await tab.getByRole("button", { name: "About you", exact: true }).click();
+    const about = tab.getByRole("dialog", { name: "About you" });
+    await about.getByText("Only Drawing knows").waitFor();
+    await about.getByText("Draw my own anime character").waitFor();
+    await tab.keyboard.press("Escape");
+    await about.waitFor({ state: "hidden" });
+
+    // Turned off, a new space is left alone.
+    const turn = async () => {
+      await tab.getByRole("button", { name: "Skills", exact: true }).click();
+      await tab.getByRole("option", { name: /Add or turn off/ }).click();
+      const panel = tab.getByRole("dialog", { name: "Skills" });
+      await panel.getByRole("switch", { name: "Interview" }).click();
+      await tab.waitForTimeout(300);
+      await tab.keyboard.press("Escape");
+      await panel.waitFor({ state: "hidden" });
+    };
+    await turn();
+    await tab.getByRole("combobox", { name: "Space" }).click();
+    await tab.getByLabel("Find a space").fill("Cloud");
+    await tab.keyboard.press("Enter");
+    await home.waitFor();
+    await tab.waitForTimeout(500);
+    expect(await home.isVisible()).toBe(true);
+    const offer = tab.getByRole("button", { name: "Interview me first" });
+    expect(await offer.count()).toBe(0);
+
+    // Turned on again, the empty space offers it. Skipping everything still gets an answer.
+    await turn();
+    await offer.click();
+    await goal.waitFor();
+    await skip.click();
+    await level.waitFor();
+    await skip.click();
+    await map.getByText("In library").waitFor();
+    await tab.getByRole("button", { name: "About you", exact: true }).click();
+    await about.getByText("Nothing here yet").waitFor();
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
