@@ -48,7 +48,8 @@ function WorkerRow({
   onTell,
   onDismiss,
   onReport,
-}: Actions & { worker: Worker; models: ModelOption[] }) {
+  waitsForOthers,
+}: Actions & { worker: Worker; models: ModelOption[]; waitsForOthers: boolean }) {
   const { title, status, steps, error, tell, usage, dismissed } = worker;
   const last = steps.at(-1);
   const over = status === "failed" || status === "stopped";
@@ -68,7 +69,9 @@ function WorkerRow({
               ? "You have the result"
               : tell === "tap"
                 ? "You did not get the result yet"
-                : "You get the result in the next answer"));
+                : waitsForOthers
+                  ? "You get the result when the other parts are done"
+                  : "You get the result in the next answer"));
   const pill = status !== "waiting" && (
     <AgentStatus
       className="shrink-0"
@@ -128,6 +131,10 @@ function WorkerRow({
   );
 }
 
+/** Whether others still work on the same thing. */
+const isPartOfMore = ({ team }: Worker, all: Worker[]) =>
+  !!team && all.some((w) => w.team === team && (w.status === "waiting" || w.status === "running"));
+
 const needsYou = (w: Worker) =>
   w.status === "waiting" ||
   w.status === "running" ||
@@ -143,7 +150,7 @@ export function WorkerDock({
   return (
     <section aria-label="Workers" className="flex max-h-[30dvh] flex-col gap-1.5 overflow-y-auto">
       {shown.map((w) => (
-        <WorkerRow key={w.id} worker={w} {...rest} />
+        <WorkerRow key={w.id} worker={w} waitsForOthers={isPartOfMore(w, workers)} {...rest} />
       ))}
     </section>
   );
@@ -250,7 +257,7 @@ export function WorkersPanel({
                 <ul className="flex flex-col gap-1.5">
                   {workers.map((w) => (
                     <li key={w.id}>
-                      <WorkerRow worker={w} {...rest} />
+                      <WorkerRow worker={w} waitsForOthers={isPartOfMore(w, workers)} {...rest} />
                     </li>
                   ))}
                 </ul>

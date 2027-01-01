@@ -80,7 +80,8 @@ export type StepKind =
   | "shorten"
   | "summary"
   | "listen"
-  | "practice";
+  | "practice"
+  | "check";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused because each step reads the conversation again. */
@@ -189,6 +190,8 @@ export type Worker = {
   status: "waiting" | "running" | "done" | "stopped" | "failed";
   /** The schedule that started it. */
   schedule: string | null;
+  /** What it shares with the workers that do the other parts. Their results are told together. */
+  team: string | null;
   /** The model it was given. */
   model: string | null;
   steps: Step[];

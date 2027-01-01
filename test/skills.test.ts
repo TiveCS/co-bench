@@ -47,9 +47,15 @@ const open = (files: Record<string, string> = REPO) =>
 
 test("built-in skills are there from the start and stay off once turned off", () => {
   const skills = open();
-  expect(skills.enabled()).toEqual(["deep-research", "interview", "job-research", "roadmap"]);
+  expect(skills.enabled()).toEqual([
+    "deep-research",
+    "interview",
+    "job-research",
+    "roadmap",
+    "wide-research",
+  ]);
   skills.enable("deep-research", false);
-  expect(open().enabled()).toEqual(["interview", "job-research", "roadmap"]);
+  expect(open().enabled()).toEqual(["interview", "job-research", "roadmap", "wide-research"]);
   expect(() => skills.remove("deep-research")).toThrow("Turn it off");
 });
 
@@ -75,6 +81,7 @@ test("adding a skill brings its own files but no hooks, tools or commands", asyn
     "job-research",
     "quiz",
     "roadmap",
+    "wide-research",
   ]);
   const saved = readFileSync(join(dir, "skills/quiz/SKILL.md"), "utf8");
   expect(saved).toContain("Quiz me on $ARGUMENTS");

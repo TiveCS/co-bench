@@ -9,6 +9,7 @@ import {
   type WorkerSettings,
 } from "../shared/types.ts";
 import { type Agent, AgentError } from "./agent.ts";
+import { ClaimTools } from "./claims.ts";
 import { JobTools } from "./job-tools.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
@@ -22,6 +23,8 @@ export type Job = {
   skill: string | null;
   /** The schedule that starts it. */
   schedule?: string | null;
+  /** The same for every worker whose results belong in one answer. */
+  team?: string | null;
 };
 export type WorkerModel = keyof typeof MODEL_JOBS;
 
@@ -99,6 +102,8 @@ export class Workers {
     else if (worker?.status === "waiting") {
       this.#store.finishWorker({ ...worker, status: "stopped" }, null);
       this.#onChange(spaceId);
+      // The other parts may have waited only for this one.
+      this.#onDone(spaceId);
     } else return false;
     return true;
   }
@@ -134,6 +139,12 @@ export class Workers {
       () => this.#onJobs(spaceId),
       null,
     );
+    const claims = new ClaimTools(
+      { store: this.#store, look: this.#look, reader: this.#reader, judge: this.#agent.judge },
+      { spaceId, main: choice, signal: abort.signal },
+      onStep,
+      (all) => this.#store.setWorkerClaims(worker.id, all),
+    );
     let report: string | null = null;
     try {
       report = await this.#agent.ask({
@@ -156,6 +167,7 @@ export class Workers {
         tools,
         profile: new ProfileTools(this.#store, spaceId, onStep),
         jobs,
+        claims,
         desk: null,
         signal: abort.signal,
         onStep,
@@ -190,7 +202,7 @@ export class Workers {
     this.#running.delete(worker.id);
     this.#onChange(spaceId);
     this.next();
-    if (worker.status === "done") this.#onDone(spaceId);
+    this.#onDone(spaceId);
   }
 }
 
@@ -230,6 +242,10 @@ export class WorkerDesk {
       throw new Error("The user turned workers off. Do the job yourself, in this answer.");
     if (job.skill && !this.#skills.enabled().includes(job.skill))
       throw new Error(`There is no skill "${job.skill}" that is turned on.`);
+    if (job.skill === WIDE)
+      throw new Error(
+        `"${WIDE}" is for you. Split the topic, and start one worker for each part with the skill "deep-research" and the same team.`,
+      );
     const twin = this.#store
       .workers(this.#spaceId)
       .find((w) => isLive(w) && w.title.toLowerCase().trim() === job.title.toLowerCase().trim());
@@ -238,7 +254,7 @@ export class WorkerDesk {
     this.#onStep({ kind: "worker", detail: job.title });
     const { id } = this.#workers.add(this.#spaceId, job, choice, this.#main);
     const waits = this.#store.worker(this.#spaceId, id)?.status === "waiting";
-    return `${waits ? "It waits in line and starts by itself" : "Started"}, with id ${id}. The user sees it above the prompt box. You get its report in a new message when it is done, so do not wait for it and do not guess what comes out.`;
+    return `${waits ? "It waits in line and starts by itself" : "Started"}, with id ${id}. The user sees it above the prompt box. You get its report in a new message when ${job.team ? `everyone in the team "${job.team}"` : "it"} is done, so do not wait for it and do not guess what comes out.`;
   }
 
   stop(id: string): string {
@@ -263,7 +279,10 @@ export class WorkerDesk {
   }
 }
 
-const isLive = (w: Worker) => w.status === "waiting" || w.status === "running";
+/** The skill that splits one topic over several workers. */
+const WIDE = "wide-research";
+
+export const isLive = (w: Worker) => w.status === "waiting" || w.status === "running";
 
 const NOTHING_NEW = "Nothing new.";
 
@@ -282,7 +301,8 @@ export const scheduledText = (title: string, brief: string) =>
   `This message is from Co-Bench, not from the user. It is time for "${title}", which the user set to run by itself:\n\n${brief}\n\nDo it now, as if they had just asked. They may read it only later, so finish what you can without them, and do not ask whether to begin. Build on how the last time went, and do not repeat it. Nothing can be deleted while they are away. When something should be, suggest it.`;
 
 /** What the agent reads when workers are done. Only the program writes this, so it never looks like the user's words. */
-export const reportText = (jobs: (Job & { report: string })[]) =>
+/** `unfinished` names the parts of the same work that failed or were stopped. */
+export const reportText = (jobs: (Job & { report: string })[], unfinished: string[] = []) =>
   [
     "This message is from Co-Bench, not from the user. A job you handed to a worker is done:",
     ...jobs.map((j) => `## ${j.title}\n\nYou asked for: ${j.brief}\n\nIts report:\n\n${j.report}`),
@@ -291,6 +311,16 @@ export const reportText = (jobs: (Job & { report: string })[]) =>
           "The user set this to run by itself, and did not ask for it just now. Tell them in at most four short sentences what came out: what is new since the last time, and for finds the best one to three with the reason each fits them. Vacancies are on the Jobs page already, so do not list them. Do not open pages again unless something looks wrong. Do not talk about workers or reports.",
         ]
       : [
-          "Check the report before you pass it on. For research, open the sources that carry the main points, and look for gaps, weak sources and claims without one. For something it made or changed, look at the result itself. Then tell the user the result, as the answer to what they wanted: the conclusion first, what it means for them, and how sure you are. Show the best sources with show_sources, also a note it wrote for them. If it falls short, say what is missing. If this was one part of something bigger, such as a roadmap, go on with that now. Do not talk about workers or reports, only about the result.",
+          ...(jobs.some((j) => j.team)
+            ? [
+                "These are parts of one piece of work, so give one result and not one for each part. Say where parts disagree and why, drop what is there twice, and close a gap between them with a search of your own. For research, write all of it up as one note with save_note, in the order the user needs it and with a link after each claim, and keep only what answers their question.",
+              ]
+            : []),
+          ...(unfinished.length
+            ? [
+                `These parts were not finished, so say what the result leaves open: ${unfinished.join(", ")}.`,
+              ]
+            : []),
+          "Check the report before you pass it on. For research, open the sources that carry the main points, and look for gaps, weak sources and claims without one. What the worker held against its page is under your answer already, for the user to open. Any other claim you add needs check_claims too. For something it made or changed, look at the result itself. Then tell the user the result, as the answer to what they wanted: the conclusion first, what it means for them, and how sure you are. Show the best sources with show_sources, also a note it wrote for them. If it falls short, say what is missing. If this was one part of something bigger, such as a roadmap, go on with that now. Do not talk about workers or reports, only about the result.",
         ]),
   ].join("\n\n");

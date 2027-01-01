@@ -8,6 +8,7 @@ import type {
   TurnStatus,
 } from "../shared/types.ts";
 import { type Agent, AgentError, type Ask, LimitError } from "./agent.ts";
+import { ClaimTools } from "./claims.ts";
 import { JobTools } from "./job-tools.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
@@ -16,7 +17,7 @@ import { Schedules } from "./schedules.ts";
 import type { Skills } from "./skills.ts";
 import type { NewPrompt, Store } from "./store.ts";
 import type { Upload } from "./uploads.ts";
-import { reportText, scheduledText, workerChoice, WorkerDesk, Workers } from "./workers.ts";
+import { isLive, reportText, scheduledText, workerChoice, WorkerDesk, Workers } from "./workers.ts";
 
 type Running = { turn: Turn; abort: AbortController };
 /** Words arrive faster than anyone can see, so the page hears about them in small batches. */
@@ -148,9 +149,12 @@ export class Turns {
 
   /** Workers that are done go before the waiting prompts, because those may build on what was found. */
   #report(spaceId: string, asked: boolean): boolean {
-    const done = this.#store
-      .workers(spaceId)
+    const workers = this.#store.workers(spaceId);
+    const busy = new Set(workers.filter(isLive).map((w) => w.team));
+    const done = workers
       .filter((w) => w.status === "done" && w.tell === "auto")
+      // Parts of one piece of work are told together, unless the user wants to hear now.
+      .filter((w) => asked || !w.team || !busy.has(w.team))
       .toReversed();
     if (!done.length) return false;
     // A new answer would close questions the user has not answered yet.
@@ -216,6 +220,15 @@ export class Turns {
       },
       (earlier) => this.publish(earlier),
     );
+    const claims = new ClaimTools(
+      { store: this.#store, look: this.#look, reader: this.#reader, judge: this.#agent.judge },
+      { spaceId: space.id, main: asked.choice, signal: abort.signal },
+      onStep,
+      (all) => {
+        this.#store.showClaims(turn, all);
+        this.publish(turn);
+      },
+    );
     let waiting: Timer | null = null;
     const onText = (text: string) => {
       turn.answer = text;
@@ -228,6 +241,7 @@ export class Turns {
     try {
       if (asked.skill && !this.#skills.enabled().includes(asked.skill))
         throw new AgentError(`The skill "${asked.skill}" was turned off. Turn it on to use it.`);
+      claims.add(turn.workers.flatMap(({ id }) => this.#store.workerClaims(id)));
       const attachments = await this.#store.uploads(turn);
       abort.signal.throwIfAborted();
       turn.answer = await this.#agent.ask({
@@ -242,6 +256,7 @@ export class Turns {
                 const { report, ...job } = this.#store.workerJob(id);
                 return { ...job, report: report ?? "" };
               }),
+              this.#unfinished(turn),
             )
           : turn.repeat
             ? scheduledText(turn.repeat.title, turn.question)
@@ -262,6 +277,7 @@ export class Turns {
           () => this.publishJobs(space.id),
           { schedules: this.schedules, main: asked.choice },
         ),
+        claims,
         signal: abort.signal,
         onStep,
         onText,
@@ -309,6 +325,17 @@ export class Turns {
     this.publish(turn);
     this.#publishQueue(space.id);
     this.#next(space.id);
+  }
+
+  /** The parts that will not come, of the work this answer tells about. */
+  #unfinished({ spaceId, workers: told }: Turn): string[] {
+    const all = this.#store.workers(spaceId);
+    const teams = new Set(
+      all.filter((w) => w.team && told.some((t) => t.id === w.id)).map((w) => w.team),
+    );
+    return all
+      .filter((w) => teams.has(w.team) && (w.status === "failed" || w.status === "stopped"))
+      .map((w) => w.title);
   }
 
   publish(turn: Turn) {

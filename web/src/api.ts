@@ -1,4 +1,5 @@
 import type { Reply } from "../../shared/exercises.ts";
+import type { Claim } from "../../shared/claims.ts";
 import type { KeptCard } from "../../shared/cards.ts";
 import type { JobStatus, Vacancy } from "../../shared/jobs.ts";
 import type { Schedule, ScheduleInput } from "../../shared/schedule.ts";
@@ -245,6 +246,7 @@ export const api = {
   keepCard: (turn: Turn, at: number) =>
     call<void>(`/spaces/${turn.spaceId}/cards/${turn.id}:${at}/keep`, {}),
   card: (s: Source) => call<KeptCard>(`${sourcePath(s)}/card`),
+  claims: (s: Source) => call<Claim[]>(`${sourcePath(s)}/claims`),
   text: async (s: Source) => {
     const res = await send(`/api${sourcePath(s)}/text`);
     if (!res.ok) throw new Error("The saved copy could not be opened.");

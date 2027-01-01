@@ -57,6 +57,7 @@ import { drawPage } from "./pdf.ts";
 import type { Read } from "./conversation.ts";
 import { readUpload, type Upload } from "./uploads.ts";
 import type { NewPicture } from "./reader.ts";
+import type { Claim } from "../shared/claims.ts";
 import type { Job } from "./workers.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 import { tidyFolder, topFolder } from "../shared/folders.ts";
@@ -98,7 +99,7 @@ type WorkerRow = Omit<Worker, "steps" | "usage" | "dismissed" | "model"> & {
   dismissed: number;
 };
 const WORKER =
-  "id, spaceId, title, status, schedule, choice, steps, error, usage, tell, dismissed, startedAt, finishedAt";
+  "id, spaceId, title, status, schedule, team, choice, steps, error, usage, tell, dismissed, startedAt, finishedAt";
 const toWorker = ({ choice, steps, usage, dismissed, ...row }: WorkerRow): Worker => ({
   ...row,
   model: (JSON.parse(choice) as Choice).model,
@@ -502,6 +503,15 @@ export class Store {
           PRIMARY KEY (spaceId, skill)
         );
         PRAGMA user_version = 28;
+        COMMIT;
+      `);
+    if (version < 29)
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE workers ADD COLUMN team TEXT;
+        ALTER TABLE workers ADD COLUMN claims TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE sources ADD COLUMN claims TEXT NOT NULL DEFAULT '[]';
+        PRAGMA user_version = 29;
         COMMIT;
       `);
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
@@ -1235,7 +1245,8 @@ export class Store {
       card.kind === "questions" ||
       card.kind === "roadmap" ||
       card.kind === "review" ||
-      card.kind === "exercises"
+      card.kind === "exercises" ||
+      card.kind === "claims"
     )
       return null;
     const kept = this.#find(spaceId, "shelves.sourceId IS NOT NULL AND s.cardId = $value", cardId);
@@ -1262,6 +1273,26 @@ export class Store {
       .query("UPDATE turns SET cards = ? WHERE id = ?")
       .run(JSON.stringify(turn.cards), turn.id);
     return `${turn.id}:${turn.cards.length - 1}`;
+  }
+
+  /** Puts the claims under the answer, or updates them there. */
+  showClaims(turn: Turn, claims: Claim[]) {
+    const old = turn.cards.find((c) => c.kind === "claims");
+    if (!old) return void this.addCard(turn, { kind: "claims", title: "Checked claims", claims });
+    old.claims = claims;
+    this.#db
+      .query("UPDATE turns SET cards = ? WHERE id = ?")
+      .run(JSON.stringify(turn.cards), turn.id);
+  }
+
+  /** What a note says that was held against its page. */
+  claims({ id }: Pick<Source, "id">): Claim[] {
+    const row = this.#db.query("SELECT claims FROM sources WHERE id = ?").get(id);
+    return JSON.parse((row as { claims: string }).claims);
+  }
+
+  setClaims({ id }: Pick<Source, "id">, claims: Claim[]) {
+    this.#db.query("UPDATE sources SET claims = ? WHERE id = ?").run(JSON.stringify(claims), id);
   }
 
   /** Null when there are no exercises with this id. */
@@ -1726,7 +1757,7 @@ export class Store {
     const id = randomUUID();
     this.#db
       .query(
-        "INSERT INTO workers (id, spaceId, title, brief, skill, schedule, choice, main, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
+        "INSERT INTO workers (id, spaceId, title, brief, skill, schedule, team, choice, main, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
       )
       .run(
         id,
@@ -1735,6 +1766,7 @@ export class Store {
         job.brief,
         job.skill,
         job.schedule ?? null,
+        job.team ?? null,
         JSON.stringify(choice),
         JSON.stringify(main),
       );
@@ -1754,7 +1786,9 @@ export class Store {
 
   workerJob(id: string): Job & { choice: Choice; main: Choice; report: string | null } {
     const { choice, main, ...job } = this.#db
-      .query("SELECT title, brief, skill, schedule, choice, main, report FROM workers WHERE id = ?")
+      .query(
+        "SELECT title, brief, skill, schedule, team, choice, main, report FROM workers WHERE id = ?",
+      )
       .get(id) as Job & { choice: string; main: string; report: string | null };
     return { ...job, choice: JSON.parse(choice), main: JSON.parse(main) };
   }
@@ -1769,6 +1803,16 @@ export class Store {
 
   saveWorkerSteps({ id, steps }: Worker) {
     this.#db.query("UPDATE workers SET steps = ? WHERE id = ?").run(JSON.stringify(steps), id);
+  }
+
+  /** What it held against its pages. The answer that tells its result shows them. */
+  setWorkerClaims(id: string, claims: Claim[]) {
+    this.#db.query("UPDATE workers SET claims = ? WHERE id = ?").run(JSON.stringify(claims), id);
+  }
+
+  workerClaims(id: string): Claim[] {
+    const row = this.#db.query("SELECT claims FROM workers WHERE id = ?").get(id);
+    return JSON.parse((row as { claims: string }).claims);
   }
 
   finishWorker({ id, status, steps, error, usage, finishedAt }: Worker, report: string | null) {
@@ -1792,7 +1836,7 @@ export class Store {
     return (
       this.#db
         .query(
-          `UPDATE workers SET status = 'waiting', steps = '[]', error = NULL, usage = NULL, startedAt = NULL,
+          `UPDATE workers SET status = 'waiting', steps = '[]', claims = '[]', error = NULL, usage = NULL, startedAt = NULL,
              finishedAt = NULL, dismissed = 0, tell = 'auto'
            WHERE id = ? AND spaceId = ? AND status IN ('failed', 'stopped')`,
         )

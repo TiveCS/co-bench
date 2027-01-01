@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ask } from "../server/agent.ts";
 import { claude } from "../server/claude.ts";
+import { ClaimTools } from "../server/claims.ts";
 import { JobTools } from "../server/job-tools.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { ProfileTools } from "../server/profile-tools.ts";
@@ -27,6 +28,8 @@ let store: Store;
 let spaceId: string;
 let server: Bun.Server<undefined>;
 let asked: Body[];
+/** What came without tools. */
+let small: Body[];
 /** Tool calls the pretend Claude makes next, one list for each message. */
 let calls: { name: string; input: object }[][];
 /** How long it says the conversation is. */
@@ -37,6 +40,7 @@ beforeEach(() => {
   store = new Store(dir);
   spaceId = store.createSpace("Drawing", "learn").id;
   asked = [];
+  small = [];
   calls = [];
   tokens = 10;
   server = Bun.serve({
@@ -47,7 +51,7 @@ beforeEach(() => {
       if (!body?.messages || !new URL(req.url).pathname.endsWith("/messages"))
         return Response.json({ input_tokens: 1 });
       const main = isMain(body);
-      if (main) asked.push(body);
+      (main ? asked : small).push(body);
       const use = (main && calls.shift()) || [];
       const blocks: Block[] = use.length
         ? use.map((c, i) => ({ type: "tool_use", id: `toolu_${asked.length}_${i}`, ...c }))
@@ -147,6 +151,12 @@ const ask = (question: string, more: Partial<Ask> = {}) => {
     tools: new LibraryTools(store, standInReader, spaceId, nothing),
     profile: new ProfileTools(store, spaceId, nothing),
     jobs: new JobTools(store, standInLook, spaceId, nothing, () => {}, null),
+    claims: new ClaimTools(
+      { store, look: standInLook, reader: standInReader, judge: claude(dir, pretend).judge },
+      { spaceId, main: { model: "sonnet", effort: null }, signal: new AbortController().signal },
+      nothing,
+      nothing,
+    ),
     desk: null,
     signal: new AbortController().signal,
     onStep: nothing,
@@ -188,6 +198,18 @@ const parts = (b: Body) => {
   const text = typeof content === "string" ? content : content.map((c) => c.text ?? "").join("\n");
   return [...text.matchAll(/^## (today|user|roadmap|library|workers)$/gm)].map((m) => m[1]!);
 };
+
+test("whoever checks a claim gets the rules and the page, and nothing else", async () => {
+  const { signal } = new AbortController();
+  const choice = { model: "sonnet", effort: "low" as const };
+  const answer = await claude(dir, pretend).judge("You check.", "A page.", choice, signal);
+  expect(answer).toBe("Start with a box.");
+  expect(asked).toEqual([]);
+  const sent = small.find((b) => JSON.stringify(b.messages).includes("A page."))!;
+  expect(sent.tools ?? []).toEqual([]);
+  expect(JSON.stringify(sent.system)).toContain("You check.");
+  expect(JSON.stringify(sent.messages)).not.toContain("Drawing");
+});
 
 test("a change in the space is told in the next message and leaves what was sent before as it was", async () => {
   await ask("How do I draw hands?");

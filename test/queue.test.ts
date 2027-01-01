@@ -19,6 +19,7 @@ let asked: (Ask & { finish: (answer?: string) => void; fail: (error: Error) => v
 const agent: Agent = {
   login: () => Promise.reject(new Error("not needed")),
   gemini: standIn().gemini,
+  judge: standIn().judge,
   ask: (ask) =>
     new Promise((resolve, reject) => {
       ask.signal.addEventListener("abort", () => reject(new Error("stopped")));

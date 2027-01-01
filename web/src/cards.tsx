@@ -30,6 +30,7 @@ import { PictureViewer } from "./pictures.tsx";
 import { depths } from "./depths.ts";
 import { Markdown } from "./markdown.tsx";
 import { ExerciseCard, type ExercisesPlace } from "./exercises.tsx";
+import { ClaimList, ClaimsBadge } from "./claims.tsx";
 import { ResultBadge, ReviewPoints } from "./review.tsx";
 
 type Ask = ((question: string, about?: Subject[]) => void) | undefined;
@@ -82,6 +83,14 @@ export function Cards({
             onAsk={onAsk}
             {...exercises}
           />
+        </Arrive>
+      );
+    if (card.kind === "claims")
+      return (
+        <Arrive key={id} fresh={fresh}>
+          <Panel title={card.title} action={<ClaimsBadge claims={card.claims} />}>
+            <ClaimList claims={card.claims} openSource={openSource} />
+          </Panel>
         </Arrive>
       );
     if (card.kind === "review")

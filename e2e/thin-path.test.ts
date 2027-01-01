@@ -2299,6 +2299,64 @@ test.concurrent.each([
   [1280, 800],
   [390, 844],
 ])(
+  "claims are held against their pages, and a team tells one result (%i wide)",
+  async (width, height) => {
+    const server = start(`claims-${width}`, 300);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await ask(tab, "Is it true that the middle finger is the longest? Keep a note");
+    const card = tab.getByRole("region", { name: "Checked claims" });
+    await card.getByText("1 of 4 found").waitFor();
+    await tab.getByText("The rest is not that sure.").waitFor();
+    await card.getByText("It does not say always.").waitFor();
+    await card.getByText("Could not be checked").waitFor();
+    expect(await card.getByText("The middle one is the longest.").count()).toBe(0);
+    await card.scrollIntoViewIfNeeded();
+    await shot("claims-1-card");
+    await card.getByRole("button", { name: "Show the proof for 1" }).click();
+    await card.getByText("The middle one is the longest.").waitFor();
+    expect(
+      await card.getByRole("link", { name: "example.com/box-hands" }).last().getAttribute("href"),
+    ).toBe("https://example.com/box-hands#:~:text=The%20middle%20one%20is%20the%20longest.");
+    await shot("claims-2-proof");
+    await card.getByRole("button", { name: "Hide the proof" }).click();
+    expect(await tooWide(tab)).toEqual([]);
+
+    await tab
+      .getByRole("button", { name: /What is true about hands/ })
+      .first()
+      .click();
+    await tab.getByRole("button", { name: "Open note" }).click();
+    const note = tab.getByRole("dialog");
+    await note.getByText("1 of 2 found").waitFor();
+    await shot("claims-3-note");
+    while (await note.count()) {
+      await tab.keyboard.press("Escape");
+      await tab.waitForTimeout(400);
+    }
+
+    await ask(tab, "Look widely into palms and thumbs");
+    const dock = tab.getByRole("region", { name: "Workers" });
+    await dock.getByRole("button", { name: /^palms: Running/ }).waitFor();
+    await dock.getByRole("button", { name: /^thumbs: Running/ }).waitFor();
+    await tab.getByText("I would do the same.").waitFor({ timeout: 15_000 });
+    await tab.getByRole("button", { name: "Done: palms" }).waitFor();
+    await tab.getByRole("button", { name: "Done: thumbs" }).waitFor();
+    // Both parts tell one result, with the checks of both.
+    expect(await tab.getByText("I would do the same.").count()).toBe(1);
+    await card.last().getByText("1 of 3 found").waitFor();
+    await shot("claims-4-team");
+    await tab.reload();
+    await card.last().getByText("1 of 3 found").waitFor();
+    expect(errors).toEqual([]);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
   "research goes to workers while the user keeps talking (%i wide)",
   async (width, height) => {
     const server = start(`workers-${width}`, 1200);
@@ -2975,6 +3033,20 @@ test.each([320, 360])(
         next: link,
       },
       {
+        kind: "claims",
+        title: "Checked claims",
+        claims: (["yes", "partly", "no", "unread"] as const).map((found, i) => ({
+          n: i + 1,
+          text: link,
+          url: i ? link : null,
+          sourceId: null,
+          page: word.repeat(4),
+          found,
+          words: link,
+          why: link,
+        })),
+      },
+      {
         kind: "questions",
         questions: [
           {
@@ -3104,6 +3176,7 @@ test.each([320, 360])(
     await tab.goto(server.url.href, { timeout: 30_000 });
     await tab.locator("[data-conversation]").waitFor();
     await tab.getByRole("button", { name: "Save" }).first().waitFor();
+    await tab.getByRole("button", { name: "Show the proof for 1" }).click();
     // The browser only moves a chat sideways when something in it sticks out.
     expect(await tooWide(tab)).toEqual([]);
     if (shots) await tab.screenshot({ path: join(shots, `long-${width}.png`) });

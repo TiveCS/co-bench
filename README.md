@@ -130,6 +130,17 @@ the agent tells you the result when it is done. Under "Workers" you set how many
 model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the plan
 that answers your chat. One that was still working when Co-Bench closed starts again only when you press "Try again".
 
+A big topic can be split over several workers, about fifty pages in all. Ask for wide research, or pick it with `/`. You
+get one result when all parts are done.
+
+## Checked claims
+
+When an answer rests on web pages and being wrong would cost you something, a fresh reader opens each page and looks whether
+it really says that. Research always does this, and you can ask for it: "is that true?" Under the answer you see how many
+claims were found on their page. Open the proof to read the exact words, and press the link to jump to them. Words that are
+not on the page never count as proof. A note keeps the checks for the links in it. It shows that the page says so, not that
+the page is right.
+
 ## What runs by itself
 
 Anything you can type in the chat can also run at a set time: once, on some days of the week, or once a month. Ask for it,

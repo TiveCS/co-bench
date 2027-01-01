@@ -845,6 +845,12 @@ export function serve({
           Response.json(store.search(space.id, new URL(req.url).searchParams.get("q") ?? "", 50)),
         ),
       },
+      "/api/spaces/:id/sources/:source/claims": {
+        GET: inSpace((space, _req, params) => {
+          const source = store.source(space.id, params.source);
+          return source ? Response.json(store.claims(source)) : notFound();
+        }),
+      },
       "/api/spaces/:id/sources/:source/text": {
         GET: inSpace((space, _req, params) => {
           const source = store.source(space.id, params.source);

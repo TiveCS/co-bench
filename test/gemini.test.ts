@@ -8,11 +8,12 @@ import type { WorkerDesk } from "../server/workers.ts";
 import { missed } from "../server/conversation.ts";
 import { gemini, whyEmpty } from "../server/gemini.ts";
 import { findAntigravity, geminiEnv } from "../server/gemini-home.ts";
+import { ClaimTools } from "../server/claims.ts";
 import { JobTools } from "../server/job-tools.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { ProfileTools } from "../server/profile-tools.ts";
 import { Skills } from "../server/skills.ts";
-import { standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
+import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 import { readUpload } from "../server/uploads.ts";
 import type { AnswerUsage, Step, Turn } from "../shared/types.ts";
@@ -112,6 +113,16 @@ function ask(more: Partial<Ask> = {}) {
     tools: new LibraryTools(store, standInReader, space.id, onStep),
     profile: new ProfileTools(store, space.id, onStep),
     jobs: new JobTools(store, standInLook, space.id, onStep, () => {}, null),
+    claims: new ClaimTools(
+      { store, look: standInLook, reader: standInReader, judge: standIn().judge },
+      {
+        spaceId: space.id,
+        main: { model: null, effort: null },
+        signal: new AbortController().signal,
+      },
+      onStep,
+      () => {},
+    ),
     desk: null,
     signal: new AbortController().signal,
     onStep,
@@ -293,6 +304,11 @@ withAntigravity(
     expect(types(sent)).toEqual(["audio/mpeg"]);
     expect(JSON.stringify(sent.contents)).toContain("What do you hear?");
     expect(JSON.stringify(sent.tools)).not.toContain("mcp_library_");
+
+    says = [{ text: "[]" }];
+    const choice = { model: "gemini-4-neon", effort: "low" as const };
+    expect(await open().judge("You check.", "A page.", choice, signal)).toBe("[]");
+    expect(JSON.stringify(asked.at(-1))).toContain("You check.");
     expect(runs()).toEqual([]);
   },
   40_000,

@@ -6,7 +6,7 @@ import type { JobInput } from "../shared/jobs.ts";
 import type { Roadmap, RoadmapPlan } from "../shared/roadmap.ts";
 import { type Agent, AgentError, type GeminiAccount, LimitError } from "./agent.ts";
 import { ExercisesInput, type ItemInput } from "../shared/exercises.ts";
-import { Gone, type Look, type Reader } from "./reader.ts";
+import { Gone, type Look, type Reader, Unreadable } from "./reader.ts";
 import type { Fetcher } from "./skills.ts";
 import type { Image } from "./store.ts";
 
@@ -283,6 +283,8 @@ const JOBS = [
 /** The page of the last job names nobody, and "closed" pages are gone. */
 export const standInLook: Look = async (url) => {
   if (url.includes("closed")) throw new Gone("There is no page at this address.");
+  if (url.includes("members-only")) throw new Unreadable("The page answered with error 403.");
+  if (PAGES.some((p) => p.url === url)) return null;
   return url.endsWith("api-midori") ? "Our careers" : JOBS.map((j) => j.company).join(" ");
 };
 
@@ -659,11 +661,39 @@ export const standIn = (pause = 700): Agent => ({
     },
   }),
   gemini: pretendGoogle(),
+  judge: async (_rules, text) => {
+    const page = (claim: string, word: string) =>
+      text
+        .slice(0, text.indexOf(claim))
+        .split("\n")
+        .flatMap((line) => line.split(/(?<=\.) /))
+        .findLast((line) => line.toLowerCase().includes(word)) ?? "";
+    return JSON.stringify(
+      [...text.matchAll(/^(\d+)\. ([A-Z].*)$/gm)].map(([line, n, claim = ""]) =>
+        claim.includes("cures")
+          ? { n: Number(n), found: "no", words: "", why: "It is about hands, not about lines." }
+          : claim.includes("always")
+            ? {
+                n: Number(n),
+                found: "partly",
+                words: page(line, "thumb"),
+                why: "It does not say always.",
+              }
+            : {
+                n: Number(n),
+                found: "yes",
+                words: page(line, claim.includes("longest") ? "longest" : "flat box"),
+                why: "",
+              },
+      ),
+    );
+  },
   async ask({
     role,
     alone,
     desk,
     jobs,
+    claims,
     listen,
     question,
     skill,
@@ -702,6 +732,11 @@ export const standIn = (pause = 700): Agent => ({
       }
       const { url, title, reason, labels, folder } = PAGES[0]!;
       await tools.save({ url, title, reason, labels, folder });
+      if (question.includes("widely"))
+        await claims.check([
+          { text: "Start with one flat box for the palm.", source: url },
+          { text: `The thumb always starts low when you look at ${question}`, source: url },
+        ]);
       for (let i = 0; i < 6; i++) await step();
       onUsage({
         ...runsOn,
@@ -767,6 +802,36 @@ export const standIn = (pause = 700): Agent => ({
         paused: false,
       });
       return write("I look every Monday at 07:00. Press **Run now** to start today.");
+    }
+    if (question.startsWith("Look widely into ")) {
+      if (!desk) return write("I looked into it here, because workers are off.");
+      const parts = question.replace("Look widely into ", "").split(" and ");
+      for (const part of parts)
+        desk.start({ title: part, brief: `widely: ${part}`, skill: null, team: "Hands" });
+      return write(`I am having ${parts.length} parts looked up.`);
+    }
+    if (question.startsWith("Is it true")) {
+      await step();
+      const [video, page] = PAGES;
+      tools.show([]);
+      await claims.check([
+        { text: "The middle finger is the longest.", source: video!.url },
+        { text: "The thumb always starts low on the palm.", source: video!.url },
+        { text: "Box drawing cures shaky lines.", source: page!.url },
+        { text: "Boxes are taught in most schools.", source: "https://example.com/members-only" },
+      ]);
+      if (question.includes("note"))
+        tools.saveNote(
+          {
+            title: "What is true about hands",
+            reason: "Look here when you are not sure.",
+            labels: [],
+            folder: "Hands",
+            text: `The middle finger is the longest ([video](${video!.url})).`,
+          },
+          claims.all,
+        );
+      return write("Yes, the middle finger is the longest. The rest is not that sure.");
     }
     if (question.startsWith("Look into ")) {
       const title = question.replace("Look into ", "");

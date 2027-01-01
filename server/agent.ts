@@ -10,6 +10,7 @@ import type {
   Turn,
 } from "../shared/types.ts";
 import type { Read } from "./conversation.ts";
+import type { ClaimTools } from "./claims.ts";
 import type { JobTools } from "./job-tools.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
@@ -43,6 +44,7 @@ export type Ask = {
   tools: LibraryTools;
   profile: ProfileTools;
   jobs: JobTools;
+  claims: ClaimTools;
   /** Lets Gemini hear or watch a file and answer one question about it. Null for a worker. */
   listen: GeminiAccount["listen"] | null;
   /** Hands work to workers. Null for a worker itself, and when the user turned them off. */
@@ -88,16 +90,20 @@ export type Agent = {
   gemini: GeminiAccount;
   /** Resolves with the answer in Markdown. An AgentError carries a message the user can act on. */
   ask: (ask: Ask) => Promise<string>;
+  /** One short answer to one text, by rules, without tools or any knowledge of the conversation. */
+  judge: (rules: string, text: string, choice: Choice, signal: AbortSignal) => Promise<string>;
 };
 
 /** The picked model decides who answers. */
 export const both = (
   claude: Omit<Agent, "gemini">,
-  gemini: GeminiAccount & Pick<Agent, "ask">,
+  gemini: GeminiAccount & Pick<Agent, "ask" | "judge">,
 ): Agent => ({
   login: claude.login,
   gemini,
   ask: (ask) => (isGemini(ask.choice.model) ? gemini.ask(ask) : claude.ask(ask)),
+  judge: (rules, text, choice, signal) =>
+    (isGemini(choice.model) ? gemini : claude).judge(rules, text, choice, signal),
 });
 
 export class AgentError extends Error {}
