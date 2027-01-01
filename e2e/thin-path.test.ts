@@ -4608,6 +4608,7 @@ test.each([360, 1280])(
     const library = tab.getByRole("dialog", { name: "Library" });
     await library.getByText(/Waiting for its transcript/).waitFor();
     await library.getByText("Your PC is not connected").waitFor();
+    await library.getByRole("button", { name: "How to set up your PC" }).waitFor();
     expect(await tooWide(tab)).toEqual([]);
     await shot(`${name}-1`);
     on = true;
