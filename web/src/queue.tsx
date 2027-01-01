@@ -39,8 +39,11 @@ export function Queue({
   const [editing, setEditing] = useState<string | null>(null);
   if (!waiting.length) return null;
   return (
-    <section aria-label="Waiting prompts" className="flex flex-col gap-2">
-      <div className="flex min-h-8 items-center justify-between gap-3">
+    <section
+      aria-label="Waiting prompts"
+      className="flex flex-col gap-2 rounded-2xl border border-line-2 bg-page p-2"
+    >
+      <div className="flex min-h-8 items-center justify-between gap-3 ps-1">
         <output className="text-[14px] text-fg-2">
           {paused && !busy ? WHY[paused] : `${waiting.length} waiting`}
         </output>

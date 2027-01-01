@@ -134,7 +134,7 @@ export function useChoice(
 }
 
 const look =
-  "h-8 w-auto! min-w-0 border-transparent bg-transparent text-[13px] text-fg-2 shadow-none";
+  "h-8 w-auto! min-w-0 max-sm:gap-1 max-sm:px-1.5 border-transparent bg-transparent text-[13px] text-fg-2 shadow-none";
 
 export function ModelChoice({
   models: claudeModels,
@@ -160,7 +160,7 @@ export function ModelChoice({
     ...(model?.efforts ?? []).map((e) => ({ value: e, label: `${EFFORT_NAMES[e]} effort` })),
   ];
   return (
-    <div className="-mt-1 flex gap-1">
+    <div className="flex min-w-0 gap-1 max-sm:gap-0">
       {children}
       {!!models.length && (
         <ModelPicker
@@ -175,7 +175,8 @@ export function ModelChoice({
       )}
       {!!model?.efforts.length && (
         <Select
-          items={efforts}
+          // The button sits next to the model, so the word "effort" only takes room there.
+          items={efforts.map((e) => ({ ...e, label: e.label.replace(" effort", "") }))}
           value={choice.effort ?? DEFAULT}
           onValueChange={(value) =>
             onPick({ effort: model.efforts.find((e) => e === value) ?? null })

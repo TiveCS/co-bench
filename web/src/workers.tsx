@@ -19,7 +19,8 @@ import { api } from "./api.ts";
 import { EFFORT_NAMES } from "./choice.tsx";
 import { Markdown } from "./markdown.tsx";
 import { STEP } from "./steps.ts";
-import { modelAndEffort, modelName, tokenText } from "./usage.tsx";
+import { StepsTaken } from "./steps-taken.tsx";
+import { duration, modelAndEffort, modelName, tokenText } from "./usage.tsx";
 
 const nameOf = (id: string | null, models: ModelOption[]) =>
   models.find((m) => m.id === id)?.name ??
@@ -113,6 +114,12 @@ function WorkerRow({
             ...(usage?.tokens ? [tokenText(usage.tokens)] : []),
           ].join(" · ")}
         </p>
+        <StepsTaken
+          steps={worker.steps}
+          took={duration(worker)}
+          running={status === "running"}
+          counted
+        />
       </div>
     </AgentStatus>
   );
@@ -302,10 +309,13 @@ function Setting({
 export function WorkerReport({
   spaceId,
   worker,
+  done,
   onClose,
 }: {
   spaceId: string;
   worker: Pick<Worker, "id" | "title"> | null;
+  /** What it did, when the space still knows it. */
+  done?: Worker;
   onClose: () => void;
 }) {
   return (
@@ -315,6 +325,11 @@ export function WorkerReport({
           <SheetTitle>{worker?.title}</SheetTitle>
         </SheetHeader>
         <SheetBody>
+          {done && (
+            <div className="pb-4">
+              <StepsTaken steps={done.steps} took={duration(done)} />
+            </div>
+          )}
           {worker && <Report key={worker.id} spaceId={spaceId} id={worker.id} />}
         </SheetBody>
       </SheetContent>

@@ -36,7 +36,7 @@ export function modelName(id: string) {
 export const modelAndEffort = ({ model, effort }: Pick<AnswerUsage, "model" | "effort">) =>
   [modelName(model), effort && `${effort} effort`].filter(Boolean).join(", ");
 
-function duration({ startedAt, finishedAt }: Turn) {
+export function duration({ startedAt, finishedAt }: Pick<Turn, "startedAt" | "finishedAt">) {
   if (!startedAt || !finishedAt) return null;
   const seconds = Math.max(1, Math.round((Date.parse(finishedAt) - Date.parse(startedAt)) / 1000));
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
