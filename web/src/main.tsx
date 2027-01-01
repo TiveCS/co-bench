@@ -7,6 +7,7 @@ import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
 import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
 import { RepeatIcon } from "@phosphor-icons/react/dist/csr/Repeat";
@@ -44,6 +45,12 @@ import { PURPOSE_TEXT, type SpacePurpose } from "../../shared/space-purpose.ts";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Callout } from "@/components/ui/callout";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { type PromptAttachment, PromptInput } from "@/components/ui/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ui/suggestions";
 import { TaskStep, TaskSteps } from "@/components/ui/task-steps";
@@ -64,6 +71,7 @@ import { Attachments } from "./attachments.tsx";
 import { Cards, type OpenSource } from "./cards.tsx";
 import { SpaceMenu } from "./space-menu.tsx";
 import { PurposeList } from "./space-purpose.tsx";
+import { chapterOf, Chapters, DayStart } from "./chapters.tsx";
 import { ModelChoice, useChoice, withGemini } from "./choice.tsx";
 import { GeminiSignIn, useSigningIn } from "./gemini-sign-in.tsx";
 import { useDraft } from "./draft.ts";
@@ -89,11 +97,12 @@ import { timeText, timeTitle } from "./time.ts";
 import { StuckQuestion } from "./stuck.tsx";
 import { AllSpaces } from "./all-spaces.tsx";
 import { STEP } from "./steps.ts";
+import { StepsTaken } from "./steps-taken.tsx";
 import { WorkerDock, WorkerReport, WorkersPanel } from "./workers.tsx";
 import { type Adding, useAdding } from "./adding.tsx";
 import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
 import { Gate } from "./gate.tsx";
-import { AnswerFacts, fullUntil, LimitsNow, UsagePanel } from "./usage.tsx";
+import { AnswerFacts, duration, fullUntil, LimitsNow, UsagePanel } from "./usage.tsx";
 
 /** About as much of the conversation as the prompt box covers. */
 const UNDER_PROMPT = "35%";
@@ -551,6 +560,7 @@ function SpaceScreen({
   const [practicing, setPracticing] = useState(false);
   const toast = useToast();
   const last = useRef<HTMLElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   /** Prompts that waited here. They start by themselves, maybe while the user still reads. */
   const queued = useRef(new Set<string>());
   const savedByWorkers = useRef(0);
@@ -1172,8 +1182,7 @@ function SpaceScreen({
   };
 
   const prompt = (
-    <div className="flex w-full flex-col gap-3">
-      {problem}
+    <div className="flex w-full flex-col gap-2 *:pointer-events-auto">
       {unseen && (
         <Button
           className="self-center"
@@ -1183,33 +1192,47 @@ function SpaceScreen({
           See the next answer
         </Button>
       )}
-      {reviewed && !answering && (
-        <JudgeYourself task={reviewed} given={ownView?.self} onGive={giveOwnView} />
-      )}
-      {stuck && (
-        <StuckQuestion
-          stuck={stuck}
-          onAsk={(question) => {
-            change(api.stopAsking(space.id, stuck.task.id));
-            void ask(question);
-          }}
-          onDone={() => change(api.tick(space.id, stuck.task.id, true))}
-          onClose={() => change(api.stopAsking(space.id, stuck.task.id))}
-        />
-      )}
-      {view && !stuck && !busy && !questions && !hasOpenExercises && !view.queue.waiting.length && (
-        <PracticeNotice spaceId={space.id} due={due} today={view.today} onPractice={practiceDue} />
-      )}
-      {view && <WorkerDock workers={view.workers} {...workerActions} />}
-      {view && (
-        <Queue
-          spaceId={space.id}
-          queue={view.queue}
-          busy={busy}
-          onCancel={cancel}
-          onError={complain}
-        />
-      )}
+      {/* The chat scrolls behind these, so together they are one solid surface. */}
+      <div className="flex flex-col gap-2 rounded-2xl bg-page empty:hidden">
+        {problem}
+        {reviewed && !answering && (
+          <JudgeYourself task={reviewed} given={ownView?.self} onGive={giveOwnView} />
+        )}
+        {stuck && (
+          <StuckQuestion
+            stuck={stuck}
+            onAsk={(question) => {
+              change(api.stopAsking(space.id, stuck.task.id));
+              void ask(question);
+            }}
+            onDone={() => change(api.tick(space.id, stuck.task.id, true))}
+            onClose={() => change(api.stopAsking(space.id, stuck.task.id))}
+          />
+        )}
+        {view &&
+          !stuck &&
+          !busy &&
+          !questions &&
+          !hasOpenExercises &&
+          !view.queue.waiting.length && (
+            <PracticeNotice
+              spaceId={space.id}
+              due={due}
+              today={view.today}
+              onPractice={practiceDue}
+            />
+          )}
+        {view && <WorkerDock workers={view.workers} {...workerActions} />}
+        {view && (
+          <Queue
+            spaceId={space.id}
+            queue={view.queue}
+            busy={busy}
+            onCancel={cancel}
+            onError={complain}
+          />
+        )}
+      </div>
       <PromptInput
         value={draft}
         onValueChange={(text) => {
@@ -1261,46 +1284,69 @@ function SpaceScreen({
                 ? "Type what comes next"
                 : "Ask, or type / for skills and @ for sources"
         }
-        minRows={turns.length ? 2 : 3}
-      />
-      <ModelChoice
-        models={models}
-        choice={choice}
-        gemini={gemini}
-        onCheckGemini={() => void onCheckGemini()}
-        onSetUpGemini={() => setSettingUpGemini(true)}
-        onPick={onPick}
-      >
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-8 text-[13px] text-fg-2"
-          leadingIcon={<LightningIcon size={16} />}
-          onClick={() => setPalette(true)}
-        >
-          <span className="max-sm:sr-only">Skills</span>
-        </Button>
-        {!!view?.sources.length && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 text-[13px] text-fg-2"
-            leadingIcon={<AtIcon size={16} />}
-            onClick={() => setPointing(true)}
+        minRows={turns.length ? 1 : 3}
+        controls={
+          <ModelChoice
+            models={models}
+            choice={choice}
+            gemini={gemini}
+            onCheckGemini={() => void onCheckGemini()}
+            onSetUpGemini={() => setSettingUpGemini(true)}
+            onPick={onPick}
           >
-            <span className="max-sm:sr-only">Sources</span>
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-8 text-[13px] text-fg-2"
-          leadingIcon={<UsersThreeIcon size={16} />}
-          onClick={() => setManagingWorkers(true)}
-        >
-          <span className="max-sm:sr-only">Workers</span>
-        </Button>
-      </ModelChoice>
+            <DropdownMenu>
+              <DropdownMenuTrigger variant="ghost" iconOnly aria-label="Add" className="sm:hidden">
+                <PlusIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top">
+                <DropdownMenuItem icon={<LightningIcon />} onClick={() => setPalette(true)}>
+                  Skills
+                </DropdownMenuItem>
+                {!!view?.sources.length && (
+                  <DropdownMenuItem icon={<AtIcon />} onClick={() => setPointing(true)}>
+                    Sources
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  icon={<UsersThreeIcon />}
+                  onClick={() => setManagingWorkers(true)}
+                >
+                  Workers
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 text-[13px] text-fg-2 max-sm:hidden"
+              leadingIcon={<LightningIcon size={16} />}
+              onClick={() => setPalette(true)}
+            >
+              Skills
+            </Button>
+            {!!view?.sources.length && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 text-[13px] text-fg-2 max-sm:hidden"
+                leadingIcon={<AtIcon size={16} />}
+                onClick={() => setPointing(true)}
+              >
+                Sources
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 text-[13px] text-fg-2 max-sm:hidden"
+              leadingIcon={<UsersThreeIcon size={16} />}
+              onClick={() => setManagingWorkers(true)}
+            >
+              Workers
+            </Button>
+          </ModelChoice>
+        }
+      />
       <SkillPalette
         skills={skills.skills}
         open={palette}
@@ -1465,161 +1511,170 @@ function SpaceScreen({
           </Home>
         )}
         {!!turns.length && (
-          // The conversation and the prompt share one scroller, so its scrollbar runs to the bottom of the window.
-          // "relative" keeps hidden screen reader text in here. Without it, that text makes the whole page scroll.
-          <div
-            data-conversation
-            style={{ "--dock": `${dock}px` } as React.CSSProperties}
-            className="relative [container-type:size] min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-          >
-            {/* Moving with the Tab key never lands behind the prompt. On the scroller itself, this would move the page while you type. */}
-            <main className="px-4 [&_:focus-visible]:scroll-mb-(--dock)">
-              <AskSelection className="mx-auto flex max-w-[680px] flex-col gap-8 pt-4">
-                {turns.map((turn, i) => (
-                  <section
-                    key={turn.id}
-                    ref={i === turns.length - 1 ? last : undefined}
-                    // The newest question fills the screen, so it stays at the top while its answer grows.
-                    className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
-                  >
-                    {/* A drawn answer is on its exercise already. */}
-                    {!turn.about.some((s) => s.kind === "answers") && <Attachments turn={turn} />}
-                    <SentSubjects
-                      spaceId={space.id}
-                      about={turn.about}
-                      open={({ kind, sourceId, text }) =>
-                        kind === "answers" && exerciseCards.has(text)
-                          ? () => document.getElementById(cardElement(text))?.scrollIntoView()
-                          : sourceId === null
-                            ? undefined
-                            : openSource(sourceId)
-                      }
-                    />
-                    {turn.steps[0]?.kind === "skill" && (
-                      <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
-                        <SkillIcon name={turn.steps[0].detail} />
-                        {skillTitle(turn.steps[0].detail)}
-                      </p>
-                    )}
-                    {turn.workers.map((w) => (
-                      <Button
-                        key={w.id}
-                        size="sm"
-                        className="max-w-full self-start"
-                        leadingIcon={<UsersThreeIcon size={16} />}
-                        onClick={() => setReport(w)}
-                      >
-                        <span className="truncate">{`Done: ${w.title}`}</span>
-                      </Button>
-                    ))}
-                    {turn.repeat && (
-                      <Button
-                        size="sm"
-                        className="max-w-full self-start"
-                        leadingIcon={<RepeatIcon size={16} />}
-                        onClick={() => setRepeatsOpen(true)}
-                      >
-                        <span className="truncate">{turn.repeat.title}</span>
-                      </Button>
-                    )}
-                    {turn.question && !turn.repeat && (
-                      <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
-                        <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
-                          {turn.question}
-                        </p>
-                        {turn.startedAt && (
-                          <p className="mt-1 text-end text-[13px] text-fg-2 tabular">
-                            {timeTitle(turn.startedAt)}
-                          </p>
-                        )}
-                      </Arrive>
-                    )}
-                    {turn.about.map(({ kind, text }) => {
-                      const card = kind === "answers" && exerciseCards.get(text);
-                      return (
-                        card && (
-                          <Results
-                            key={text}
-                            id={text}
-                            card={card}
-                            judging={turn.status === "running"}
-                            withReasons
-                          />
-                        )
-                      );
-                    })}
-                    <Reply
-                      exercises={exercises}
-                      turn={turn}
-                      fresh={!before?.has(turn.id)}
-                      onRead={setReading}
-                      onShelve={(s, on) => shelve([s], on)}
-                      kept={kept}
-                      onKeep={(at) => change(api.keepCard(turn, at))}
-                      onProfile={() => setProfile(true)}
-                      onPlan={(goal) =>
-                        setPlanShown(view?.plans.find((p) => p.goal === goal)?.id ?? "all")
-                      }
-                      planOf={planOf}
-                      onInbox={() => setLibrary("inbox")}
-                      onJobs={
-                        hasJobs &&
-                        (turn.steps.some((s) => s.kind === "jobs") ||
-                          jobSearches.some(
-                            ({ id, title }) => setsUp(turn, title) || tellsOf(turn, id),
-                          ))
-                          ? () => setJobsOpen(true)
-                          : undefined
-                      }
-                      onRepeats={
-                        view?.schedules.some(
-                          (s) => s.skill !== JOB_RESEARCH && setsUp(turn, s.title),
-                        )
-                          ? () => setRepeatsOpen(true)
-                          : undefined
-                      }
-                      onRules={() => setRulesOpen(true)}
-                      tick={tickReviewed}
-                      onAsk={(question, about = []) =>
-                        void ask(
-                          question,
-                          about.map((s) => tagOf(space.id, s)),
-                        )
-                      }
-                      tables={{
-                        all: view?.tables ?? [],
-                        onOpen: setTableShown,
-                        onUndo: undoTable,
-                      }}
-                      openSource={openSource}
-                      onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
-                      wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
-                    />
-                    {i === turns.length - 1 && questions && (
-                      <Arrive fresh={!before?.has(turn.id)}>
-                        <Questions
-                          {...questions}
-                          typed={!!draft.trim()}
-                          onType={() => setTimeout(() => box.current?.focus())}
-                          onNext={() => void answer(draft.trim(), attached, questions.picked)}
-                          onSkip={() => void answer("", attached, [])}
-                          onBack={() => setDraft(questions.onBack())}
-                        />
-                      </Arrive>
-                    )}
-                  </section>
-                ))}
-              </AskSelection>
-            </main>
-            <footer
-              ref={measureDock}
-              className="sticky bottom-0 z-10 border-t border-line bg-page px-4 pb-4"
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            {/* The conversation and the prompt share one scroller, so its scrollbar runs to the bottom of the window.
+          "relative" keeps hidden screen reader text in here. Without it, that text makes the whole page scroll. */}
+            <div
+              ref={scroller}
+              data-conversation
+              style={{ "--dock": `${dock}px` } as React.CSSProperties}
+              className="relative [container-type:size] min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
             >
-              <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3 pt-3">
-                {notices}
-                {prompt}
-              </div>
-            </footer>
+              {/* Moving with the Tab key never lands behind the prompt. On the scroller itself, this would move the page while you type. */}
+              <main className="px-4 [&_:focus-visible]:scroll-mb-(--dock)">
+                <AskSelection className="mx-auto flex max-w-[680px] flex-col gap-8 pt-4">
+                  {turns.map((turn, i) => (
+                    <section
+                      key={turn.id}
+                      {...chapterOf(turn)}
+                      ref={i === turns.length - 1 ? last : undefined}
+                      // The newest question fills the screen, so it stays at the top while its answer grows.
+                      className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
+                    >
+                      <DayStart turn={turn} before={turns[i - 1]} />
+                      {/* A drawn answer is on its exercise already. */}
+                      {!turn.about.some((s) => s.kind === "answers") && <Attachments turn={turn} />}
+                      <SentSubjects
+                        spaceId={space.id}
+                        about={turn.about}
+                        open={({ kind, sourceId, text }) =>
+                          kind === "answers" && exerciseCards.has(text)
+                            ? () => document.getElementById(cardElement(text))?.scrollIntoView()
+                            : sourceId === null
+                              ? undefined
+                              : openSource(sourceId)
+                        }
+                      />
+                      {turn.steps[0]?.kind === "skill" && (
+                        <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
+                          <SkillIcon name={turn.steps[0].detail} />
+                          {skillTitle(turn.steps[0].detail)}
+                        </p>
+                      )}
+                      {turn.workers.map((w) => (
+                        <Button
+                          key={w.id}
+                          size="sm"
+                          className="max-w-full self-start"
+                          leadingIcon={<UsersThreeIcon size={16} />}
+                          onClick={() => setReport(w)}
+                        >
+                          <span className="truncate">{`Done: ${w.title}`}</span>
+                        </Button>
+                      ))}
+                      {turn.repeat && (
+                        <Button
+                          size="sm"
+                          className="max-w-full self-start"
+                          leadingIcon={<RepeatIcon size={16} />}
+                          onClick={() => setRepeatsOpen(true)}
+                        >
+                          <span className="truncate">{turn.repeat.title}</span>
+                        </Button>
+                      )}
+                      {turn.question && !turn.repeat && (
+                        <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
+                          <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
+                            {turn.question}
+                          </p>
+                          {turn.startedAt && (
+                            <p className="mt-1 text-end text-[13px] text-fg-2 tabular">
+                              {timeTitle(turn.startedAt)}
+                            </p>
+                          )}
+                        </Arrive>
+                      )}
+                      {turn.about.map(({ kind, text }) => {
+                        const card = kind === "answers" && exerciseCards.get(text);
+                        return (
+                          card && (
+                            <Results
+                              key={text}
+                              id={text}
+                              card={card}
+                              judging={turn.status === "running"}
+                              withReasons
+                            />
+                          )
+                        );
+                      })}
+                      <Reply
+                        exercises={exercises}
+                        turn={turn}
+                        fresh={!before?.has(turn.id)}
+                        onRead={setReading}
+                        onShelve={(s, on) => shelve([s], on)}
+                        kept={kept}
+                        onKeep={(at) => change(api.keepCard(turn, at))}
+                        onProfile={() => setProfile(true)}
+                        onPlan={(goal) =>
+                          setPlanShown(view?.plans.find((p) => p.goal === goal)?.id ?? "all")
+                        }
+                        planOf={planOf}
+                        onInbox={() => setLibrary("inbox")}
+                        onJobs={
+                          hasJobs &&
+                          (turn.steps.some((s) => s.kind === "jobs") ||
+                            jobSearches.some(
+                              ({ id, title }) => setsUp(turn, title) || tellsOf(turn, id),
+                            ))
+                            ? () => setJobsOpen(true)
+                            : undefined
+                        }
+                        onRepeats={
+                          view?.schedules.some(
+                            (s) => s.skill !== JOB_RESEARCH && setsUp(turn, s.title),
+                          )
+                            ? () => setRepeatsOpen(true)
+                            : undefined
+                        }
+                        onRules={() => setRulesOpen(true)}
+                        tick={tickReviewed}
+                        onAsk={(question, about = []) =>
+                          void ask(
+                            question,
+                            about.map((s) => tagOf(space.id, s)),
+                          )
+                        }
+                        tables={{
+                          all: view?.tables ?? [],
+                          onOpen: setTableShown,
+                          onUndo: undoTable,
+                        }}
+                        openSource={openSource}
+                        onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
+                        wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
+                      />
+                      {i === turns.length - 1 && questions && (
+                        <Arrive fresh={!before?.has(turn.id)}>
+                          <Questions
+                            {...questions}
+                            typed={!!draft.trim()}
+                            onType={() => setTimeout(() => box.current?.focus())}
+                            onNext={() => void answer(draft.trim(), attached, questions.picked)}
+                            onSkip={() => void answer("", attached, [])}
+                            onBack={() => setDraft(questions.onBack())}
+                          />
+                        </Arrive>
+                      )}
+                    </section>
+                  ))}
+                </AskSelection>
+              </main>
+              <footer
+                ref={measureDock}
+                // Only what is in it takes presses, so the text beside it can be read and selected.
+                className="pointer-events-none sticky bottom-0 z-10 px-4 pb-4"
+              >
+                <div className="relative mx-auto flex w-full max-w-[712px] flex-col gap-2">
+                  <div className="pointer-events-auto rounded-2xl bg-page empty:hidden">
+                    {notices}
+                  </div>
+                  {prompt}
+                </div>
+              </footer>
+            </div>
+            <Chapters scroller={scroller} above={dock} />
           </div>
         )}
         {view && (
@@ -1700,7 +1755,12 @@ function SpaceScreen({
             {...scheduleActions}
           />
         )}
-        <WorkerReport spaceId={space.id} worker={report} onClose={() => setReport(null)} />
+        <WorkerReport
+          spaceId={space.id}
+          worker={report}
+          done={view?.workers.find((w) => w.id === report?.id)}
+          onClose={() => setReport(null)}
+        />
         {view && (
           <Library
             spaceId={space.id}
@@ -1891,6 +1951,7 @@ function Reply({
     if (turn.answer)
       return (
         <>
+          <StepsTaken steps={turn.steps} running />
           <GrowingMarkdown text={turn.answer} />
           {cards}
         </>
@@ -1921,6 +1982,7 @@ function Reply({
   const more = turn.steps.filter((s) => s.kind === "inbox").length;
   return (
     <>
+      <StepsTaken steps={turn.steps} took={duration(turn)} />
       {turn.answer && <Markdown text={turn.answer} />}
       {cards}
       {!!turn.sources.length && (

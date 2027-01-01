@@ -177,6 +177,8 @@ export type PromptInputProps = Omit<React.ComponentProps<"form">, "onSubmit" | "
   onActiveToolsChange?: (tools: string[]) => void;
   /** Keep an unsent draft in local storage under this key. */
   persistKey?: string;
+  /** Buttons of ours beside the paperclip. */
+  controls?: React.ReactNode;
   /** The textarea, for focusing it from outside (after filling in a suggestion). */
   textareaRef?: React.Ref<HTMLTextAreaElement>;
 };
@@ -219,6 +221,7 @@ export function PromptInput({
   onActiveToolsChange,
   persistKey,
   textareaRef,
+  controls,
   className,
   ...rest
 }: PromptInputProps) {
@@ -545,6 +548,8 @@ export function PromptInput({
             </>
           )}
 
+          {controls}
+
           {tools?.map((tool) => (
             <ToolToggle
               key={tool.id}
@@ -556,7 +561,7 @@ export function PromptInput({
             />
           ))}
 
-          <div className="ms-auto flex min-w-0 items-center gap-1">
+          <div className="ms-auto flex shrink-0 items-center gap-1">
             {nearLimit && maxLength != null && (
               <span className={cn("me-1 shrink-0 font-mono text-2xs tabular", over ? "text-danger" : "text-fg-3")} aria-live="polite">
                 {length.toLocaleString("en-US")}/{maxLength.toLocaleString("en-US")}

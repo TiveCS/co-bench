@@ -24,7 +24,7 @@ import { WaveformIcon } from "@phosphor-icons/react/dist/csr/Waveform";
 import { FolderSimplePlusIcon } from "@phosphor-icons/react/dist/csr/FolderSimplePlus";
 import { TagIcon } from "@phosphor-icons/react/dist/csr/Tag";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import type { KeptCard } from "../../shared/cards.ts";
 import {
   type Find,
@@ -57,6 +57,7 @@ import { splitPages } from "../../shared/pdf-pages.ts";
 import { type Adding, AddSources } from "./adding.tsx";
 import { api } from "./api.ts";
 import { CardView } from "./cards.tsx";
+import { PageChapters } from "./chapters.tsx";
 import { FolderPicker } from "./folder-picker.tsx";
 import { Inbox } from "./inbox.tsx";
 import { hasLabels, LabelEditor, LabelFilter } from "./label-filter.tsx";
@@ -749,16 +750,20 @@ function Tickable({
 }
 
 export function SavedCopy({ source, onClose }: { source: Source | null; onClose: () => void }) {
+  const text = useRef<HTMLDivElement>(null);
   return (
     <Sheet open={!!source} onOpenChange={(open) => !open && onClose()}>
       <SheetContent defaultWidth={640} maxWidth={900} resizable>
         <SheetHeader>
           <SheetTitle>{source?.title}</SheetTitle>
+          <PageChapters key={source?.id} text={text} />
         </SheetHeader>
-        <SheetBody>
+        <SheetBody data-scroller>
           {source && (
             <AskAboutFrom onLeave={onClose}>
-              <SavedText key={source.id} source={source} />
+              <div ref={text}>
+                <SavedText key={source.id} source={source} />
+              </div>
             </AskAboutFrom>
           )}
         </SheetBody>

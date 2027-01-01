@@ -72,6 +72,14 @@ has no text to search, but the agent can still look at its pages. A PDF with a p
 Folders can hold folders, one level deep. Type "Lessons/Hands" as the folder of a source to make one. "All spaces", in the
 three dots menu, shows what every space holds and searches all their libraries at once.
 
+## Finding your way in a long chat
+
+Every question is a chapter. On a PC, the small lines at the left are your questions, and the list opens when you point at
+them. On a phone, "Chapters" shows while you are not at the end. Days are folded, and from twelve questions on you can search.
+A saved page with headings has "Chapters" too.
+
+The line above an answer, such as "7 steps, 42 s", opens to everything the agent did for it. Workers have the same.
+
 ## Asking about what you see
 
 You need no screenshot. "Ask about this" puts a tag in the prompt box, and then you write your question. It is on:
@@ -211,7 +219,7 @@ It never applies for you. It does not read LinkedIn, which forbids programs, and
 
 ## Making your Claude limit last
 
-Each space keeps its own model, picked under the prompt box. A new one starts on Sonnet with medium effort. Pick Opus with low
+Each space keeps its own model, picked in the prompt box. A new one starts on Sonnet with medium effort. Pick Opus with low
 effort for harder questions, and medium for a plan.
 
 Claude reads the conversation again at every step. What it still has ready from before costs much less to read. "Usage"
@@ -233,7 +241,7 @@ Co-Bench:
 
 At Claude's limit, the chat then offers "Continue with Gemini". Gemini answers in the same conversation, with the same library
 and plans, until your Claude limit resets. Then Claude goes on and knows what Gemini said. You can also pick a Gemini model
-yourself under the prompt box. If Gemini runs out first, the chat offers "Continue with Claude". The rings at the top show the
+yourself in the prompt box. If Gemini runs out first, the chat offers "Continue with Claude". The rings at the top show the
 limits of the one that answers, and "Usage" shows both. Workers that Gemini starts run on Gemini.
 
 Gemini gets Co-Bench's own tools and web search. It gets no terminal and none of your other files. Paid Google credits stay

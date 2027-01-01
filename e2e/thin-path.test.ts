@@ -66,6 +66,14 @@ async function open(url: URL, width: number, height: number) {
   return { tab, errors, shot };
 }
 
+/** The buttons beside the paperclip. On a phone they are behind the plus. */
+async function tool(tab: Page, name: "Skills" | "Sources" | "Workers") {
+  if (tab.viewportSize()!.width >= 640)
+    return tab.getByRole("button", { name, exact: true }).click();
+  await tab.getByRole("button", { name: "Add", exact: true }).click();
+  await tab.getByRole("menuitem", { name, exact: true }).click();
+}
+
 /** Pictures without white paper behind them. Dark text in a see-through one cannot be read on a dark page. */
 const withoutPaper = (tab: Page) =>
   tab.evaluate(() =>
@@ -188,7 +196,9 @@ test.concurrent.each([
     await ask(tab, "where is the one where the thumb starts low?");
     await tab.getByText("This is the one you described.").waitFor();
     const answer = tab.locator("section").last();
-    expect(await answer.getByRole("button").count()).toBe(1);
+    // Only the source, and the steps behind the answer.
+    expect(await answer.getByRole("button", { name: /step/ }).count()).toBe(1);
+    expect(await answer.getByRole("button").count()).toBe(2);
     await answer.getByRole("button", { name: /Hands built from boxes/ }).click();
     await tab.getByRole("button", { name: "Read transcript" }).waitFor();
     await shot("4-card");
@@ -492,7 +502,7 @@ test.concurrent.each([
     expect(await tab.getByRole("button", { name: "Deep research" }).count()).toBe(0);
     await shot("22-researched");
 
-    await tab.getByRole("button", { name: "Skills", exact: true }).click();
+    await tool(tab, "Skills");
     await tab.getByRole("option", { name: /Add or turn off/ }).click();
     const panel = tab.getByRole("dialog", { name: "Skills" });
     await panel.getByRole("textbox").fill("not a place");
@@ -720,7 +730,7 @@ test.concurrent.each([
 
     // Turned off, a new space is left alone.
     const turn = async () => {
-      await tab.getByRole("button", { name: "Skills", exact: true }).click();
+      await tool(tab, "Skills");
       await tab.getByRole("option", { name: /Add or turn off/ }).click();
       const panel = tab.getByRole("dialog", { name: "Skills" });
       await panel.getByRole("switch", { name: "Interview" }).click();
@@ -2242,7 +2252,7 @@ test.concurrent(
     const tags = tab.getByRole("list", { name: "Attachments" }).getByRole("listitem");
     const list = tab.getByRole("region", { name: "Waiting prompts" });
     const pick = async (nth: number, tagged: number) => {
-      await tab.getByRole("button", { name: "Sources" }).click();
+      await tool(tab, "Sources");
       await tab.getByRole("dialog", { name: "Sources" }).getByRole("option").nth(nth).click();
       await tags.nth(tagged - 1).waitFor();
     };
@@ -2286,7 +2296,7 @@ test.concurrent(
     });
     await tab.reload();
     await tags.nth(9).waitFor();
-    await tab.getByRole("button", { name: "Sources" }).click();
+    await tool(tab, "Sources");
     await tab.getByRole("dialog", { name: "Sources" }).getByRole("option").first().click();
     await tab.getByText("You can ask about 10 things at once").waitFor();
     expect(await tags.count()).toBe(10);
@@ -2644,7 +2654,7 @@ test.concurrent.each([
     await tab.getByRole("button", { name: "Dismiss", exact: true }).click();
     await broken.waitFor({ state: "detached" });
 
-    await tab.getByRole("button", { name: "Workers", exact: true }).click();
+    await tool(tab, "Workers");
     const panel = tab.getByRole("dialog", { name: "Workers" });
     await panel.getByRole("combobox", { name: "Worker model" }).click();
     await tab.getByRole("option", { name: /^Opus/ }).click();
@@ -2683,7 +2693,7 @@ test.concurrent.each([320, 360])(
     await tab.getByText(/Opus 5\.6, xhigh effort/).waitFor();
     await shot("narrow-1-chat");
     // Every control is still inside the screen.
-    for (const name of ["More", "Skills", "Workers"]) {
+    for (const name of ["More", "Add", "Attach files", "Send message"]) {
       const box = (await tab.getByRole("button", { name, exact: true }).boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
@@ -3048,25 +3058,25 @@ test.concurrent(
       await tab.getByRole("combobox", { name: "Space" }).getByText(name).first().waitFor();
     };
     await create(tab, "Drawing");
-    await shows("Sonnet", "Medium effort");
+    await shows("Sonnet", "Medium");
 
     // The one pick for all spaces, from before each had its own, stays with the spaces of then.
     await tab.evaluate(() =>
       localStorage.setItem("co-bench:model", JSON.stringify({ model: "opus", effort: "low" })),
     );
     await tab.reload();
-    await shows("Opus", "Low effort");
+    await shows("Opus", "Low");
     await add("Japanese");
-    await shows("Sonnet", "Medium effort");
+    await shows("Sonnet", "Medium");
 
     await effort.click();
     await tab.getByRole("option", { name: "High effort", exact: true }).click();
     await go("Drawing");
-    await shows("Opus", "Low effort");
+    await shows("Opus", "Low");
     await tab.reload();
-    await shows("Opus", "Low effort");
+    await shows("Opus", "Low");
     await go("Japanese");
-    await shows("Sonnet", "High effort");
+    await shows("Sonnet", "High");
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -3610,7 +3620,7 @@ test.each([320, 360])(
           await tab.getByRole("menuitem", { name: "Change" }).click();
         },
       ],
-      ["workers", () => tab.getByRole("button", { name: "Workers" }).click()],
+      ["workers", () => tool(tab, "Workers")],
       ["usage", () => tab.getByRole("button", { name: /^Usage/ }).click()],
       ["all spaces", () => fromMenu(tab, "All spaces")],
     ];
@@ -4163,6 +4173,120 @@ test.each([
     await panel.getByRole("button", { name: "Restore Trip to Kyoto" }).click();
     await panel.getByRole("button", { name: /^Trip to Kyoto/ }).waitFor();
     expect(titles("Trip to Kyoto")).toEqual(["Book the train", ""]);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.each([
+  [1280, 800],
+  [360, 740],
+])(
+  "chapters of a long chat, and the steps behind an answer (%i wide)",
+  async (width, height) => {
+    const name = `chapters-${width}`;
+    const store = new Store(join(dir, name));
+    const { id } = store.createSpace("Drawing", "general");
+    const db = new Database(join(dir, name, "library.db"));
+    const fill = "Draw the boxes first and the details last. ".repeat(12);
+    const answer = `${fill}\n\n## Light\n${fill}\n\n## Shadow\n${fill}`;
+    const steps = [
+      { kind: "web", detail: "how to start" },
+      { kind: "open", detail: `https://example.com/${"a-very-long-address-".repeat(8)}` },
+      { kind: "open", detail: "example.com" },
+    ];
+    const DAY = 86_400_000;
+    for (let i = 0; i < 20; i++) {
+      const turn = startTurn(store, id, `Question ${i + 1}`);
+      const at = Date.now() - Math.floor((19 - i) / 5) * DAY;
+      db.query(
+        "UPDATE turns SET status = 'done', answer = ?, steps = ?, startedAt = ?, finishedAt = ? WHERE id = ?",
+      ).run(
+        answer,
+        JSON.stringify(i ? [] : steps),
+        new Date(at).toISOString(),
+        new Date(at + 42_000).toISOString(),
+        turn.id,
+      );
+    }
+    db.close();
+    store.saveSource(id, {
+      url: "https://example.com/boxes",
+      title: "All about boxes",
+      kind: "page",
+      reason: "Long",
+      labels: [],
+      folder: null,
+      image: null,
+      text: ["First", "Second", "Third"]
+        .map((h) => `## ${h} part\n\n${fill.repeat(4)}`)
+        .join("\n\n"),
+    });
+    const server = start(name);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    const chat = tab.locator("[data-conversation]");
+    await chat.waitFor();
+    await chat.evaluate((el) => el.scrollTo(0, 0));
+    await tab.getByRole("button", { name: "3 steps, 42 s" }).click();
+    await tab.getByText("how to start").waitFor();
+    expect(await tooWide(tab)).toEqual([]);
+    await shot("chapters-1-steps");
+
+    const isPhone = width < 640;
+    const button = tab.getByRole("button", { name: "Chapters" });
+    const show = () => (isPhone ? button.click() : button.hover());
+    const row = (text: string) => tab.getByRole("link", { name: text, exact: true });
+    await show();
+    await row("Question 1").waitFor();
+    // Other days are one row each, and unfold when you go there.
+    expect(await row("Question 20").count()).toBe(0);
+    expect(await tooWide(tab)).toEqual([]);
+    await shot("chapters-2-list");
+    await row("Today, 5 questions").click();
+    await row("Question 20").click();
+    // Under the bar at the top, and still there after a moment.
+    const isAtTop = async (text: string) => {
+      const from = (await chat.boundingBox())!.y;
+      const question = tab.locator(`[data-chapter="${text}"]`);
+      for (let left = 30; left; left--) {
+        await tab.waitForTimeout(100);
+        if (Math.abs((await question.boundingBox())!.y - from) < 24) return true;
+      }
+      return false;
+    };
+    expect(await isAtTop("Question 20")).toBe(true);
+    if (isPhone) await chat.evaluate((el) => el.scrollBy(0, -200));
+    await tab.mouse.move(width / 2, 200);
+    await show();
+    await tab.getByLabel("Search the chapters").fill("question 7");
+    await row("Question 7").click();
+    expect(await isAtTop("Question 7")).toBe(true);
+    // At the very end, the floating box covers nothing.
+    await tab.mouse.move(width / 2, 200);
+    await tab.getByRole("button", { name: "Go to the newest" }).click();
+    await tab.getByRole("button", { name: "Go to the newest" }).waitFor({ state: "hidden" });
+    await tab.waitForFunction(() => {
+      const end = document.querySelector("main")!.getBoundingClientRect().bottom;
+      return end <= document.querySelector("footer form")!.getBoundingClientRect().top + 1;
+    });
+    await shot("chapters-3-end");
+    // A long saved page has the same list.
+    await tab.getByRole("button", { name: /^Library/ }).click();
+    await tab
+      .getByRole("button", { name: /All about boxes/ })
+      .first()
+      .click();
+    await tab.getByRole("button", { name: "Read saved copy" }).click();
+    const saved = tab.getByRole("dialog", { name: "All about boxes" }).last();
+    await saved.getByRole("button", { name: "Chapters" }).click();
+    await shot("chapters-4-page");
+    expect(await tooWide(tab)).toEqual([]);
+    await row("Third part").click();
+    const heading = saved.getByRole("heading", { name: "Third part" });
+    await tab.waitForTimeout(900);
+    expect((await heading.boundingBox())!.y).toBeLessThan(height / 2);
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
