@@ -90,6 +90,24 @@ Press "Review my work" on a roadmap task and add a photo, text or code. The revi
 what to do next, and it stays on the task, so the next one can compare. The result is "Not yet", "Partly there" or "Good
 enough", and only you tick the task. Claude can misread a small or blurry picture, so every point says where to look.
 
+## Exercises and drawing
+
+Ask "quiz me on this", in any subject. The agent makes up to eight exercises that you answer in the chat: type it, fix
+the mistake in place, pick one and say why, answer a talk line by line, write a text, or draw.
+
+- **What has one right answer is checked at once**, without the agent. The rest goes to the agent in one message, after
+  the last exercise.
+- **You get Correct, Acceptable or Not yet**, with the reason. "I don't know" is always fine.
+- **It comes back**, the next day when it was not right, and after 3, 7, 21 and 60 days when it was. It counts as
+  understood when it was right on two different days. "Practice" in the three dots menu shows all of it.
+
+The pad takes a pen, a finger or a mouse. The brush follows the pressure of a pen. For Japanese characters Co-Bench checks
+the number of strokes, their order, direction and shape. It does not check how a stroke ends, such as a stop or a sweep.
+Is there no pressure on Windows? Turn on Windows Ink in the settings of your tablet.
+
+How the characters are written comes from [KanjiVG](https://kanjivg.tagaini.net) by Ulrich Apel, under CC BY-SA 3.0. See
+[its license](server/strokes/LICENSE.md).
+
 ## When you are stuck
 
 Every open task on the roadmap has an "I'm stuck" button. When you tick nothing for seven days, Co-Bench also asks once

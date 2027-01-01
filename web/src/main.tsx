@@ -1,3 +1,4 @@
+import { isDue } from "../../shared/exercises.ts";
 import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { AtIcon } from "@phosphor-icons/react/dist/csr/At";
 import { BriefcaseIcon } from "@phosphor-icons/react/dist/csr/Briefcase";
@@ -51,6 +52,8 @@ import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { JOB_RESEARCH } from "../../shared/jobs.ts";
 import { api, message } from "./api.ts";
 import { JobsPanel, placeOf } from "./jobs.tsx";
+import { cardElement, type ExercisesPlace, Results } from "./exercises.tsx";
+import { PRACTICE_DUE, PracticeNotice, PracticePanel } from "./practice.tsx";
 import { RulesPanel } from "./rules.tsx";
 import { RepeatsPanel, type ScheduleActions } from "./schedules.tsx";
 import { Arrive } from "./arrive.tsx";
@@ -540,6 +543,7 @@ function SpaceScreen({
   const [jobsOpen, setJobsOpen] = useState(false);
   const [repeatsOpen, setRepeatsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [practicing, setPracticing] = useState(false);
   const toast = useToast();
   const last = useRef<HTMLElement>(null);
   /** Prompts that waited here. They start by themselves, maybe while the user still reads. */
@@ -947,6 +951,31 @@ function SpaceScreen({
       void ask(question);
     },
   };
+  const exerciseCards = new Map(
+    turns.flatMap((t) =>
+      t.cards.flatMap((card, i) => (card.kind === "exercises" ? [[`${t.id}:${i}`, card]] : [])),
+    ) as [string, CardOf<"exercises">][],
+  );
+  const exercises: ExercisesPlace = {
+    today: view?.today ?? "",
+    judging: new Set(
+      [...turns.filter((t) => t.status === "running"), ...(view?.queue.waiting ?? [])].flatMap(
+        (t) => t.about.flatMap((s) => (s.kind === "answers" ? [s.text] : [])),
+      ),
+    ),
+    onAnswered: (turn) => {
+      update(turn);
+      void load();
+    },
+    onSend: send,
+  };
+  const due = view?.practice.filter((p) => isDue(p, view.today)) ?? [];
+  const practiceDue = () => {
+    setPracticing(false);
+    void ask(PRACTICE_DUE);
+  };
+  /** Exercises that wait for an answer come before new ones. */
+  const hasOpenExercises = [...exerciseCards.values()].at(-1)?.outcomes.includes(null);
   const kept = new Set(view?.sources.map((s) => s.cardId));
 
   const purpose = view?.space.purpose ?? space.purpose;
@@ -1022,6 +1051,9 @@ function SpaceScreen({
           onDone={() => change(api.tick(space.id, stuck.task.id, true))}
           onClose={() => change(api.stopAsking(space.id, stuck.task.id))}
         />
+      )}
+      {view && !stuck && !busy && !questions && !hasOpenExercises && !view.queue.waiting.length && (
+        <PracticeNotice spaceId={space.id} due={due} today={view.today} onPractice={practiceDue} />
       )}
       {view && <WorkerDock workers={view.workers} {...workerActions} />}
       {view && (
@@ -1269,6 +1301,8 @@ function SpaceScreen({
               onProfile={() => setProfile(true)}
               onRules={() => setRulesOpen(true)}
               onRepeats={() => setRepeatsOpen(true)}
+              due={due.length}
+              onPractice={() => setPracticing(true)}
               onJobs={() => setJobsOpen(true)}
               onOverview={onOverview}
               onDelete={onDelete}
@@ -1300,12 +1334,17 @@ function SpaceScreen({
                     // The newest question fills the screen, so it stays at the top while its answer grows.
                     className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
                   >
-                    <Attachments turn={turn} />
+                    {/* A drawn answer is on its exercise already. */}
+                    {!turn.about.some((s) => s.kind === "answers") && <Attachments turn={turn} />}
                     <SentSubjects
                       spaceId={space.id}
                       about={turn.about}
-                      open={({ sourceId }) =>
-                        sourceId === null ? undefined : openSource(sourceId)
+                      open={({ kind, sourceId, text }) =>
+                        kind === "answers" && exerciseCards.has(text)
+                          ? () => document.getElementById(cardElement(text))?.scrollIntoView()
+                          : sourceId === null
+                            ? undefined
+                            : openSource(sourceId)
                       }
                     />
                     {turn.steps[0]?.kind === "skill" && (
@@ -1342,7 +1381,22 @@ function SpaceScreen({
                         </p>
                       </Arrive>
                     )}
+                    {turn.about.map(({ kind, text }) => {
+                      const card = kind === "answers" && exerciseCards.get(text);
+                      return (
+                        card && (
+                          <Results
+                            key={text}
+                            id={text}
+                            card={card}
+                            judging={turn.status === "running"}
+                            withReasons
+                          />
+                        )
+                      );
+                    })}
                     <Reply
+                      exercises={exercises}
                       turn={turn}
                       fresh={!before?.has(turn.id)}
                       onRead={setReading}
@@ -1437,6 +1491,17 @@ function SpaceScreen({
             workers={view.workers}
             answering={answeringRepeat}
             {...scheduleActions}
+          />
+        )}
+        {view && (
+          <PracticePanel
+            practice={view.practice}
+            today={view.today}
+            busy={busy}
+            open={practicing}
+            onOpenChange={setPracticing}
+            onPractice={practiceDue}
+            onStop={(what) => change(api.stopPractice(space.id, what))}
           />
         )}
         {view && (
@@ -1610,8 +1675,10 @@ function Reply({
   wayOut,
   onAsk,
   openSource,
+  exercises,
 }: {
   turn: Turn;
+  exercises: ExercisesPlace;
   /** It came in while the page was open. */
   fresh: boolean;
   onRead: (source: Source) => void;
@@ -1640,6 +1707,7 @@ function Reply({
       kept={kept}
       roadmap={roadmap}
       tick={tick}
+      exercises={exercises}
       openSource={openSource}
       onKeep={turn.status === "running" ? undefined : onKeep}
     />

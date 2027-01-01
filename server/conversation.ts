@@ -81,7 +81,9 @@ export function summary(history: Turn[]): string | null {
 /** Drawings are long, and only the page can show them. */
 const cardText = (turn: Turn) =>
   turn.cards
-    .map((c) => JSON.stringify(c, (key, value) => (key === "drawing" ? undefined : value)))
+    .map((c) =>
+      JSON.stringify(c, (key, value) => (["drawing", "ink"].includes(key) ? undefined : value)),
+    )
     .join("\n");
 
 const everything = (t: Turn) => [`User: ${asked(t)}`, `You: ${t.answer}`, cardText(t)].join("\n");

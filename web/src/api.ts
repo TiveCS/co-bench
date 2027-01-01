@@ -1,3 +1,4 @@
+import type { Reply } from "../../shared/exercises.ts";
 import type { KeptCard } from "../../shared/cards.ts";
 import type { JobStatus, Vacancy } from "../../shared/jobs.ts";
 import type { Schedule, ScheduleInput } from "../../shared/schedule.ts";
@@ -88,6 +89,11 @@ export const api = {
   deleteSpace: (id: string) => call<void>(`/spaces/${id}/delete`, {}),
   restoreSpace: (id: string) => call<void>(`/spaces/${id}/restore`, {}),
   space: (id: string) => call<SpaceView>(`/spaces/${id}`),
+  /** Gives the message that holds the exercise, with what came of it. */
+  answer: (id: string, card: string, at: number, reply: Reply) =>
+    call<Turn>(`/spaces/${id}/exercises/${encodeURIComponent(card)}/${at}`, reply),
+  strokes: (character: string) => call<string[]>(`/strokes/${encodeURIComponent(character)}`),
+  stopPractice: (id: string, skill: string) => call<void>(`/spaces/${id}/practice/stop`, { skill }),
   /** Returns null when the prompt waits behind a running answer. */
   ask: (
     id: string,

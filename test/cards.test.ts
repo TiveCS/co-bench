@@ -23,17 +23,17 @@ test("a card that does not add up is sent back with the reason", () => {
     points: [{ name: "Cost", values: ["1", "2"] }],
   };
   const none = () => false;
-  expect(problem(comparison, none)).toBeNull();
-  expect(problem({ ...comparison, pick: "C" }, none)).toContain("pick");
-  expect(problem({ ...comparison, points: [{ name: "Cost", values: ["1"] }] }, none)).toContain(
-    "exactly 2",
-  );
+  expect(problem(comparison, none, none)).toBeNull();
+  expect(problem({ ...comparison, pick: "C" }, none, none)).toContain("pick");
+  expect(
+    problem({ ...comparison, points: [{ name: "Cost", values: ["1"] }] }, none, none),
+  ).toContain("exactly 2");
   const map: Card = { kind: "map", title: "T", parts: [part("a"), part("b")], links: links("ab") };
-  expect(problem(map, none)).toBeNull();
-  expect(problem({ ...map, links: links("ax") }, none)).toContain('"x"');
-  expect(problem({ ...map, parts: [{ ...part("a"), sourceId: "s" }, part("b")] }, none)).toContain(
-    "no picture",
-  );
+  expect(problem(map, none, none)).toBeNull();
+  expect(problem({ ...map, links: links("ax") }, none, none)).toContain('"x"');
+  expect(
+    problem({ ...map, parts: [{ ...part("a"), sourceId: "s" }, part("b")] }, none, none),
+  ).toContain("no picture");
 });
 
 test("advice in a question must name one of its options", () => {
@@ -53,6 +53,7 @@ test("advice in a question must name one of its options", () => {
           },
         ],
       },
+      () => false,
       () => false,
     );
   expect(ask(["Paper"])).toBeNull();
