@@ -37,7 +37,6 @@ import { ChoiceChip, ChoiceChips } from "@/components/ui/choice-chips";
 import { EmptyState } from "@/components/ui/empty-state";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { SearchField } from "@/components/ui/search-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -49,6 +48,7 @@ import {
 } from "@/components/ui/sortable-table";
 import { Textarea } from "@/components/ui/textarea";
 import { TwoStepConfirm } from "@/components/ui/two-step-confirm";
+import { CalmSearch } from "./calm-search.tsx";
 import { TableChart } from "./chart.tsx";
 import { AskAboutButton } from "./subjects.tsx";
 
@@ -465,7 +465,7 @@ function OneTable({
           </dl>
           <div className="flex flex-wrap items-center gap-3">
             <div className="max-w-[300px] min-w-0 flex-1 basis-52">
-              <SearchField
+              <CalmSearch
                 value={query}
                 onValueChange={setQuery}
                 shortcut={false}

@@ -50,8 +50,8 @@ import {
   MorphDialogTrigger,
 } from "@/components/ui/morph-dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
-import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { CalmSearch } from "./calm-search.tsx";
 import { BackTitle } from "./back-title.tsx";
 import { folderName, isInFolder, tidyFolder, topFolder } from "../../shared/folders.ts";
 import { splitPages } from "../../shared/pdf-pages.ts";
@@ -614,7 +614,7 @@ export function Library({
           ) : (
             <div className="flex flex-col gap-4 pb-6">
               <div className="flex items-center gap-2">
-                <SearchField
+                <CalmSearch
                   value={query}
                   onValueChange={setQuery}
                   shortcut={false}

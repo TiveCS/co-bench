@@ -4512,6 +4512,31 @@ test("a long chat and a long text do not make typing slow", async () => {
   await tab.waitForTimeout(300);
   expect((await box.boundingBox())!.height).toBeLessThan(400);
   expect(await cost()).toBeLessThan(Math.min(a, b) * 4);
+
+  // A search waits for a pause, and an emptied one shows everything again at once.
+  const { id } = store.spaces().find((space) => space.name === "Long")!;
+  for (const title of ["Hands", "Boxes"])
+    store.saveSource(id, {
+      url: `https://example.com/${title}`,
+      title,
+      kind: "page",
+      reason: "R",
+      labels: [],
+      folder: null,
+      text: "Draw it.",
+      image: null,
+    });
+  await tab.evaluate((space) => localStorage.setItem("co-bench:space", space), id);
+  await tab.reload();
+  let searches = 0;
+  tab.on("request", (r) => void (r.url().includes("search") && searches++));
+  await tab.getByRole("button", { name: "Library, 2" }).click();
+  const library = tab.getByRole("dialog", { name: "Library" });
+  await library.getByRole("searchbox").pressSequentially("hands", { delay: 30 });
+  await library.getByRole("button", { name: /^Boxes/ }).waitFor({ state: "detached" });
+  expect(searches).toBe(1);
+  await library.getByRole("searchbox").fill("");
+  await library.getByRole("button", { name: /^Boxes/ }).waitFor();
   expect(errors).toEqual([]);
   await tab.close();
   await server.stop(true);

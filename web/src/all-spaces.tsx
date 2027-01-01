@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/interactive-card";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { SearchField } from "@/components/ui/search-field";
+import { CalmSearch } from "./calm-search.tsx";
 import { BackTitle } from "./back-title.tsx";
 import { api } from "./api.ts";
 import { todayHere } from "./plans.tsx";
@@ -91,7 +91,7 @@ export function AllSpaces({
       </header>
       <main className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pb-8">
         <div className="mx-auto flex max-w-[1080px] flex-col gap-5 pt-2">
-          <SearchField
+          <CalmSearch
             value={query}
             onValueChange={(text) => {
               setQuery(text);

@@ -14,11 +14,11 @@ import { CommandPalette } from "@/components/ui/command-palette";
 import { EmptyState } from "@/components/ui/empty-state";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { TwoStepConfirm } from "@/components/ui/two-step-confirm";
+import { CalmSearch } from "./calm-search.tsx";
 import { BackTitle } from "./back-title.tsx";
 import { api, message } from "./api.ts";
 
@@ -402,7 +402,7 @@ function Shop({
         Other people wrote these. Only add what you trust. Co-Bench takes the instructions and never
         runs their programs.
       </Callout>
-      <SearchField
+      <CalmSearch
         aria-label="Search this marketplace"
         placeholder={`Search ${market.skills.length + market.plugins.length}`}
         shortcut={false}
