@@ -23,7 +23,14 @@ import { JOB_STATUSES } from "../shared/jobs.ts";
 import { isZone, WhenInput } from "../shared/schedule.ts";
 import { SkillError, type Skills } from "./skills.ts";
 import type { Image, Store } from "./store.ts";
-import { MAX_BYTES, MAX_FILES, readUpload, type Upload, UploadError } from "./uploads.ts";
+import {
+  MAX_BYTES,
+  MAX_FILES,
+  MAX_RECORDING,
+  readUpload,
+  type Upload,
+  UploadError,
+} from "./uploads.ts";
 import { Turns } from "./turns.ts";
 
 type Config = {
@@ -53,7 +60,11 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const FactKey = z.object({ topic: z.string().min(1), everywhere: z.boolean() });
 const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) });
 
-const LabelInput = z.object({ label: z.string().trim().min(1).max(MAX_LABEL), on: z.boolean() });
+const LabelInput = z.object({
+  ids: z.array(z.string()).min(1).max(10_000),
+  label: z.string().trim().min(1).max(MAX_LABEL),
+  on: z.boolean(),
+});
 const MoveInput = z.object({ folder: z.string().trim().min(1).max(MAX_FOLDER).nullable() });
 const DismissInput = z.object({ ids: z.array(z.string()).min(1), dismissed: z.boolean() });
 const SpaceInput = z.object({
@@ -140,7 +151,7 @@ const tooLate = () =>
 /** `kept` are files that are already there and count for the limits too. */
 async function readFiles(
   files: File[],
-  kept: { size: number }[] = [],
+  kept: { size: number; mime: string | null }[] = [],
 ): Promise<Upload[] | Response> {
   const all = [...files, ...kept];
   try {
@@ -148,11 +159,34 @@ async function readFiles(
       throw new UploadError(`Send up to ${MAX_FILES} files and ${MAX_BYTES / 1e6} MB at a time.`);
     const uploads: Upload[] = [];
     for (const file of files) uploads.push(await readUpload(file));
+    const heard = [...uploads, ...kept].some((f) => "mime" in f && f.mime);
+    if (heard && all.reduce((sum, f) => sum + f.size, 0) > MAX_RECORDING)
+      throw new UploadError(
+        `With sound or video, send up to ${MAX_RECORDING / 1e6} MB at a time. That is the most Gemini takes.`,
+      );
     return uploads;
   } catch (error) {
     if (!(error instanceof UploadError)) throw error;
     return Response.json({ error: error.message }, { status: 400 });
   }
+}
+
+/** A player asks for the part it needs, so the user can jump to any moment. */
+function inParts(req: Request, bytes: Uint8Array, { headers }: { headers: HeadersInit }): Response {
+  const [, from = "", to = ""] = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range") ?? "") ?? [];
+  const all = { ...headers, "accept-ranges": "bytes" };
+  if (!from && !to) return new Response(bytes as BodyInit, { headers: all });
+  const start = from ? Number(from) : Math.max(0, bytes.length - Number(to));
+  const end = from && to ? Math.min(Number(to), bytes.length - 1) : bytes.length - 1;
+  if (start > end)
+    return new Response(null, {
+      status: 416,
+      headers: { "content-range": `bytes */${bytes.length}` },
+    });
+  return new Response(bytes.subarray(start, end + 1) as BodyInit, {
+    status: 206,
+    headers: { ...all, "content-range": `bytes ${start}-${end}/${bytes.length}` },
+  });
 }
 
 async function field(req: Request, name: string, max: number): Promise<string | null> {
@@ -631,12 +665,13 @@ export function serve({
           return new Response(null, { status: 204 });
         }),
       },
-      "/api/spaces/:id/sources/:source/label": {
-        POST: inSpace(async (space, req, params) => {
+      "/api/spaces/:id/labels": {
+        POST: inSpace(async (space, req) => {
           const edit = LabelInput.safeParse(await req.json().catch(() => null));
-          const source = store.source(space.id, params.source!);
-          if (!edit.success || !source?.here) return notFound();
-          store.editLabel(space.id, source, edit.data.label, edit.data.on);
+          if (!edit.success) return notFound();
+          const { ids, label, on } = edit.data;
+          // One that was deleted meanwhile, such as in another tab, does not stop the others.
+          if (!store.editLabel(space.id, ids, label, on)) return notFound();
           return new Response(null, { status: 204 });
         }),
       },
@@ -763,17 +798,18 @@ export function serve({
         }),
       },
       "/api/spaces/:id/attachments/:attachment": {
-        GET: inSpace(async (space, _req, params) => {
+        GET: inSpace(async (space, req, params) => {
           const attachment = store.attachment(space.id, params.attachment);
           const bytes = attachment && (await store.files.read(attachment.key));
           if (!bytes) return notFound();
-          // Pictures were re-encoded here. Anything else is only ever downloaded, never opened as a page.
-          return new Response(bytes as BodyInit, {
+          const shown = attachment.isImage ? "image/webp" : attachment.mime;
+          // Pictures were re-encoded here, and recordings only play. Anything else is only ever downloaded, never opened as a page.
+          return inParts(req, bytes, {
             headers: {
-              "content-type": attachment.isImage ? "image/webp" : "application/octet-stream",
+              "content-type": shown ?? "application/octet-stream",
               "x-content-type-options": "nosniff",
               "cache-control": "private, max-age=31536000, immutable",
-              ...(!attachment.isImage && {
+              ...(!shown && {
                 "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name)}`,
               }),
             },

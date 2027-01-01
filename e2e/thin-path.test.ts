@@ -9,6 +9,7 @@ import { StorageError } from "../server/bucket.ts";
 import { Skills } from "../server/skills.ts";
 import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
+import { readUpload } from "../server/uploads.ts";
 import type { Card } from "../shared/cards.ts";
 import { startTurn } from "../test/start-turn.ts";
 import page from "../web/index.html";
@@ -2118,7 +2119,7 @@ test.concurrent.each([
 
     // 2. Several from the library.
     await tab.getByRole("button", { name: "Library, 3" }).click();
-    await library.getByRole("button", { name: "Select to ask about" }).click();
+    await library.getByRole("button", { name: "Select several" }).click();
     await shot("about-7-start");
     expect(await library.getByRole("button", { name: "Ask about these" }).isDisabled()).toBe(true);
     await library.getByRole("checkbox", { name: "hands", exact: true }).click();
@@ -2990,6 +2991,21 @@ test.each([320, 360])(
       text,
       image: null,
     });
+    store.addWaiting(id, {
+      question: "",
+      attachments: await Promise.all(
+        ["tone.mp3", "clip.mp4"].map(async (name) => {
+          const file = Bun.file(new URL(`../test/fixtures/${name}`, import.meta.url));
+          return readUpload(new File([await file.bytes()], `${word}${name}`));
+        }),
+      ),
+      about: [],
+      skill: null,
+      choice: { model: null, effort: null },
+    });
+    const [sent] = store.queue(id).waiting;
+    const { turn: heard } = store.startWaiting(id, sent!.id);
+    store.finishTurn({ ...heard, status: "done", answer: "Heard." });
     for (const card of cards) {
       const turn = startTurn(store, id, `${word.repeat(2)} ${link}`);
       store.finishTurn({
@@ -3068,6 +3084,15 @@ test.each([320, 360])(
             .last()
             .click(),
       ],
+      [
+        "selecting",
+        async () => {
+          await tab.getByRole("button", { name: /^Library/ }).click();
+          await tab.getByRole("button", { name: "Select several" }).click();
+          await tab.getByRole("button", { name: /^Select all/ }).click();
+          await tab.getByRole("toolbar").getByRole("combobox", { name: "Labels" }).click();
+        },
+      ],
       ["jobs", () => fromMenu(tab, "Jobs")],
       [
         "job",
@@ -3101,4 +3126,92 @@ test.each([320, 360])(
     await server.stop(true);
   },
   40_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [360, 780],
+])(
+  "labels go on many sources at once (%i wide)",
+  async (width, height) => {
+    const server = start(`many-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await ask(tab, "I can't draw hands");
+    await tab.getByRole("button", { name: "Library, 2" }).click();
+    const library = tab.getByRole("dialog", { name: "Library" });
+    await library.getByRole("button", { name: "Select several" }).click();
+    const bar = library.getByRole("toolbar", { name: "Selected sources" });
+    expect(await bar.getByRole("combobox", { name: "Labels" }).isDisabled()).toBe(true);
+    await bar.getByRole("button", { name: "Select all 2" }).click();
+    await bar.getByText("2 selected").waitFor();
+    await bar.getByRole("combobox", { name: "Labels" }).click();
+    const beginner = tab.getByRole("option", { name: /^Beginner/ });
+    // Only one of the two has it, so the first press gives it to both.
+    await beginner.getByText("On 1 of 2").waitFor();
+    await shot("many-1-labels");
+    await beginner.click();
+    await beginner.and(tab.locator("[aria-selected=true]")).waitFor();
+    await tab.getByRole("combobox", { name: "Find or name a label" }).fill("This week");
+    await tab.getByRole("option", { name: "Create “This week”" }).click();
+    await tab.getByRole("option", { name: "This week" }).waitFor();
+    await tab.keyboard.press("Escape");
+    await shot("many-2-done");
+    await bar.getByRole("button", { name: "Done" }).click();
+    await bar.waitFor({ state: "detached" });
+    const view = async () =>
+      (await tab.evaluate(async () => {
+        const [space] = await (await fetch("/api/spaces")).json();
+        const { sources } = await (await fetch(`/api/spaces/${space.id}`)).json();
+        return sources.map((s: { labels: string[] }) => s.labels.toSorted());
+      })) as string[][];
+    expect(await view()).toEqual([
+      ["Beginner", "Japanese", "This week"],
+      ["Beginner", "This week"],
+    ]);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [360, 780],
+])(
+  "a recording plays in the chat, Gemini hears it, and it can be kept (%i wide)",
+  async (width, height) => {
+    const server = start(`sound-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Speaking");
+    const fixture = (name: string) => join(import.meta.dir, "../test/fixtures", name);
+    await tab
+      .locator('input[type="file"]')
+      .setInputFiles([fixture("tone.webm"), fixture("clip.mp4")]);
+    await shot("sound-1-attached");
+    await ask(tab, "Keep this. How do I sound?");
+    await tab.getByText(/At 0:01 I hear one steady note in tone\.webm/).waitFor();
+    await tab.waitForFunction(() => (document.querySelector("audio")?.duration ?? 0) > 0.5);
+    await tab.locator("video").waitFor();
+    await shot("sound-2-heard");
+    const src = await tab.locator("audio").getAttribute("src");
+    const part = await tab.evaluate(async (url) => {
+      const res = await fetch(url!, { headers: { range: "bytes=10-19" } });
+      return [res.status, (await res.bytes()).length, res.headers.get("content-type")];
+    }, src);
+    expect(part).toEqual([206, 10, "audio/webm"]);
+    await tab.getByRole("button", { name: "Library, 1" }).click();
+    const library = tab.getByRole("dialog", { name: "Library" });
+    await library.getByRole("button", { name: /^My work/ }).click();
+    await library
+      .getByText(/Your recording/)
+      .first()
+      .waitFor();
+    await shot("sound-3-library");
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
 );

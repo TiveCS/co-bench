@@ -23,11 +23,18 @@ import {
   type LoginStatus,
   MAX_FACT,
   MODEL_JOBS,
-  type Turn,
-  isGemini,
 } from "../shared/types.ts";
 import { SPACE_PURPOSES, type SpacePurpose } from "../shared/space-purpose.ts";
 import { type Agent, AgentError, type Ask, LimitError, type Told } from "./agent.ts";
+import {
+  findInConversation,
+  isCostly,
+  missed,
+  nameFiles,
+  openMessage,
+  summary,
+  whileAway,
+} from "./conversation.ts";
 import { PLUGIN, type Skills } from "./skills.ts";
 import { answerTokens, modelOptions, readAccount } from "./usage.ts";
 import { type Teaching, TeachingInput } from "../shared/teaching.ts";
@@ -110,7 +117,7 @@ ${purposeRules(purpose, teaching)}
 - Give the text room. One idea in each paragraph, at most two sentences, with an empty line between paragraphs.
 - Say what the user can see or do, in the plainest words. Do not describe their work with a figure of speech, such as "a frozen line" or "dead eyes". Say "the line is made of many short strokes".
 - Do not open with praise or by repeating the question, and do not close with encouragement or an offer to help more.
-- You cannot watch videos. You only read transcripts, so say that when it matters.
+- You cannot watch videos on the web. You only read transcripts, so say that when it matters.
 
 ## Check, do not guess
 A wrong guess is worse than a question, because the user may not notice it. Before each answer, ask yourself what you are assuming. For everything that matters to the answer, do one of these:
@@ -236,6 +243,8 @@ Decide for each one, without asking, whether it belongs in the library. Ask your
 - When you cannot tell, leave it in the chat and end with one short offer to keep it.
 - In text, describe a picture fully: what it shows, the style, and for their own work what is strong and weak, so you can find and compare it later. For a PDF, write its main points and headings. They are only used when its own text cannot be read.
 - To look at a kept picture again, call read_source.
+- Sound and video files: unless you can hear the file yourself, call listen and let Gemini do it. Ask for everything you need in one call: what is said, word for word when the words matter, what is heard or seen, and the time of each point. Never say what is in a recording that nobody heard. When listen fails, tell the user why.
+- Gemini can mishear, and it judges pronunciation less surely than words. Say when something rests only on what it heard, and never make it sound like a teacher's ear.
 
 ${workers ? WORKER_RULES : ""}## Jobs and research that repeats
 - When the user looks for work or asks about the job market, use the job-research skill.
@@ -303,6 +312,19 @@ const FOR_WORKERS = new Set([
   "mark_jobs",
 ]);
 
+const listenTool = (ask: Ask, listen: NonNullable<Ask["listen"]>) =>
+  tool(
+    "listen",
+    "Let Gemini hear or watch a sound or video file the user attached, and answer one question about it. Gemini knows nothing but the file and your question.",
+    {
+      id: z
+        .string()
+        .describe("The id given with the attached file, or of the source it was kept as"),
+      question: z.string().min(1).max(4000).describe("Everything to find out, in one go"),
+    },
+    async (a) => text(await listen(await ask.tools.recording(a.id), a.question, ask.signal)),
+  );
+
 const MODELS = Object.keys(MODEL_JOBS) as [WorkerModel, ...WorkerModel[]];
 
 const workerTools = (desk: WorkerDesk, agent: "claude" | "gemini") => [
@@ -353,6 +375,7 @@ const geminiTools = ({ tools: library, skills }: Ask) => [
 ];
 
 const READS = new Set([
+  "read_conversation",
   "search_library",
   "list_library",
   "read_source",
@@ -419,6 +442,25 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
           : read;
       },
     ),
+    tool(
+      "read_conversation",
+      "Read what was said earlier in this space, when you no longer have it. Pass words to find the messages that hold all of them, or the number of a message to read it in full, with its cards and the pictures the user sent.",
+      { words: z.string().min(1).optional(), message: z.number().int().min(1).optional() },
+      async (a) => {
+        if (!a.message) return text(findInConversation(ask.history, a.words ?? ""));
+        const earlier = openMessage(ask.history, a.message);
+        const pictures = await Promise.all(earlier.pictures.map((p) => library.sent(p.id)));
+        return {
+          content: [
+            ...text(earlier.text).content,
+            ...pictures.flatMap((p) =>
+              p ? [{ type: "image" as const, data: base64(p.bytes), mimeType: p.type }] : [],
+            ),
+          ],
+        };
+      },
+    ),
+    ...(ask.listen ? [listenTool(ask, ask.listen)] : []),
     tool(
       "save_source",
       "Save a web page, PDF or YouTube video with a readable copy, and show it to the user. Fails when it cannot be read. For a PDF, give the link to the file itself.",
@@ -798,6 +840,14 @@ export function claude(cwd: string, run = query): Omit<Agent, "gemini"> {
     },
 
     async ask(ask) {
+      if (ask.sessionId && isCostly(ask.read) && summary(ask.history)) {
+        ask.onStep({
+          kind: "summary",
+          detail: "You were away for over an hour. This uses less of your plan.",
+        });
+        ask.onSession(null);
+        return runTurn(run, cwd, ask, null);
+      }
       try {
         return await runTurn(run, cwd, ask, ask.sessionId);
       } catch (error) {
@@ -869,12 +919,6 @@ export function news(
   return `<co-bench>\n${parts.join("\n\n")}\n</co-bench>`;
 }
 
-/** What Gemini answered since Claude last did. Claude's own conversation does not hold it. */
-export function missed(history: Turn[]): Turn[] {
-  const last = history.findLastIndex((t) => t.status !== "failed" && !isGemini(t.usage?.model));
-  return history.slice(last + 1).filter((t) => isGemini(t.usage?.model));
-}
-
 async function runTurn(
   start: typeof query,
   cwd: string,
@@ -906,10 +950,9 @@ async function runTurn(
       start,
       content(
         ask,
-        [
-          news(ask, told),
-          earlier(sessionId ? missed(ask.history) : ask.history, !!sessionId),
-        ].filter((before) => before !== null),
+        [news(ask, told), sessionId ? whileAway(missed(ask.history)) : summary(ask.history)].filter(
+          (before) => before !== null,
+        ),
       ),
       {
         ...options(cwd, abort, ask.skills),
@@ -999,7 +1042,16 @@ async function readAnswer(
       if (message.error === "rate_limit" || message.error === "billing_error")
         throw new LimitError("Your Claude plan's limit is reached.", null);
       // Claude Code writes its own notices as "<synthetic>" messages.
-      if (message.message.model.startsWith("claude")) used.report({ model: message.message.model });
+      if (message.message.model.startsWith("claude")) {
+        used.report({ model: message.message.model });
+        const { input_tokens, cache_read_input_tokens, cache_creation_input_tokens } =
+          message.message.usage;
+        ask.onRead({
+          tokens:
+            input_tokens + (cache_read_input_tokens ?? 0) + (cache_creation_input_tokens ?? 0),
+          at: new Date().toISOString(),
+        });
+      }
       for (const block of message.message.content) {
         if (block.type !== "tool_use") continue;
         const input = block.input as { query?: string; url?: string; skill?: string };
@@ -1025,9 +1077,6 @@ async function readAnswer(
 
 const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
-const list = (files: { id: string; name: string }[]) =>
-  files.map((f) => `[attached "${f.name}", id ${f.id}]`).join(" ");
-
 /** The question comes last, because that is where Claude Code looks for the skill to run. */
 export function content(
   {
@@ -1038,26 +1087,32 @@ export function content(
   }: Pick<Ask, "question" | "skill" | "attachments" | "about">,
   before: string[],
 ): Content {
-  const files = attachments.map((file): Content[number] => {
+  const files = attachments.flatMap((file): Content => {
+    // The listen tool gives these to Gemini.
+    if (file.kind === "recording") return [];
     if (file.kind === "image")
-      return {
-        type: "image",
-        source: { type: "base64", media_type: "image/webp", data: base64(file.bytes) },
-      };
-    return {
-      type: "document",
-      title: file.name,
-      source:
-        file.kind === "pdf"
-          ? { type: "base64", media_type: "application/pdf", data: base64(file.bytes) }
-          : { type: "text", media_type: "text/plain", data: file.text },
-    };
+      return [
+        {
+          type: "image",
+          source: { type: "base64", media_type: "image/webp", data: base64(file.bytes) },
+        },
+      ];
+    return [
+      {
+        type: "document",
+        title: file.name,
+        source:
+          file.kind === "pdf"
+            ? { type: "base64", media_type: "application/pdf", data: base64(file.bytes) }
+            : { type: "text", media_type: "text/plain", data: file.text },
+      },
+    ];
   });
   const part = (value: string) => ({ type: "text" as const, text: value });
   return [
     ...before.map(part),
     ...files,
-    ...(files.length ? [part(list(attachments))] : []),
+    ...(attachments.length ? [part(nameFiles(attachments))] : []),
     ...about.flatMap(({ text: words, image }): Content => [
       part(`The user asks about this: ${words}`),
       ...(image
@@ -1080,15 +1135,4 @@ export function content(
         ? [part(question.startsWith("/") ? `The user wrote: ${question}` : question)]
         : []),
   ];
-}
-
-export function earlier(history: Turn[], whileAway = false): string | null {
-  const past = history.filter((t) => t.answer).slice(-12);
-  if (!past.length) return null;
-  return `${whileAway ? "While you were away, another model answered in this space, as you" : "Earlier in this space"}:\n\n${past
-    .map(
-      (t) =>
-        `${t.workers.length ? `Worker reported on ${t.workers.map((w) => w.title).join(", ")}` : "User"}: ${[...t.about.map((a) => `[about "${a.title}"]`), t.question, list(t.attachments)].filter(Boolean).join(" ")}\nYou: ${[t.answer, ...t.cards.map((c) => `[card: ${"title" in c ? c.title : c.questions.map((q) => q.text).join(" ")}]`)].join(" ")}`,
-    )
-    .join("\n\n")}\n\nThe user's new message follows.`;
 }

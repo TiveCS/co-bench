@@ -148,6 +148,8 @@ export class Workers {
         history: [],
         sessionId: null,
         told: {},
+        read: null,
+        listen: null,
         tools,
         profile: new ProfileTools(this.#store, spaceId, onStep),
         jobs,
@@ -160,6 +162,7 @@ export class Workers {
         },
         onSession: () => {},
         onTold: () => {},
+        onRead: () => {},
       });
       worker.status = abort.signal.aborted ? "stopped" : "done";
     } catch (error) {

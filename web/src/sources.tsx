@@ -20,6 +20,8 @@ import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { WaveformIcon } from "@phosphor-icons/react/dist/csr/Waveform";
+import { TagIcon } from "@phosphor-icons/react/dist/csr/Tag";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { use, useEffect, useState } from "react";
 import type { KeptCard } from "../../shared/cards.ts";
@@ -57,6 +59,7 @@ import { CardView } from "./cards.tsx";
 import { Inbox } from "./inbox.tsx";
 import { hasLabels, LabelEditor, LabelFilter } from "./label-filter.tsx";
 import { Markdown } from "./markdown.tsx";
+import { LabelPicker } from "./label-filter.tsx";
 import { Masonry } from "./masonry.tsx";
 import { PictureCarousel, PictureViewer, type Shown } from "./pictures.tsx";
 
@@ -77,8 +80,20 @@ const KINDS = {
   comparison: { Icon: ScalesIcon, name: "Comparison", open: "", read: "Open comparison" },
 };
 
+/** A recording is a file that plays. */
+const kindOf = (source: Source) =>
+  source.mime
+    ? {
+        ...KINDS.file,
+        ...(source.mime.startsWith("video/")
+          ? { Icon: PlayCircleIcon, name: "Your video", open: "Play" }
+          : { Icon: WaveformIcon, name: "Your recording", open: "Play" }),
+        read: "What Gemini heard",
+      }
+    : KINDS[source.kind];
+
 function Subtitle({ source }: { source: Source }) {
-  const { Icon, name } = KINDS[source.kind];
+  const { Icon, name } = kindOf(source);
   const pages = source.pages && `${source.pages} ${source.pages === 1 ? "page" : "pages"}`;
   return (
     <>
@@ -173,7 +188,7 @@ export function SourceCard({
               <div className="flex flex-wrap gap-2">
                 {link && (
                   <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
-                    {KINDS[source.kind].open}
+                    {kindOf(source).open}
                   </Button>
                 )}
                 {source.hasCopy && (
@@ -184,7 +199,7 @@ export function SourceCard({
                       onRead(source);
                     }}
                   >
-                    {KINDS[source.kind].read}
+                    {kindOf(source).read}
                   </Button>
                 )}
                 <AskAboutButton size="md" subjects={[sourceSubject(source)]} />
@@ -321,7 +336,7 @@ export function Library({
   onRead: (source: Source) => void;
   onShelve: (source: Source, on: boolean) => void;
   onMove: (source: Source, folder: string | null) => void;
-  onLabel: (source: Source, label: string, on: boolean) => void;
+  onLabel: (sources: Source[], label: string, on: boolean) => void;
   onAsk: (question: string) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -351,7 +366,7 @@ export function Library({
   const [opened, setOpened] = useState<string | null>(null);
   const [bin, setBin] = useState(false);
   const ask = use(AskAbout);
-  /** What is ticked to ask about, or null when the user is not selecting. It stays while they search and open folders. */
+  /** What is ticked, or null when the user is not selecting. It stays while they search and open folders. */
   const [ticked, setTicked] = useState<Source[] | null>(null);
   const names = [...new Set(sources.flatMap((s) => s.folder ?? []))];
   // The agent can empty the open folder at any time. Then the one around it opens, if that is still there.
@@ -382,6 +397,14 @@ export function Library({
     )
     .map((hit) => ({ id: hit.source.id, ...hit }));
   const places = [...new Set(names.flatMap((name) => [topFolder(name), name]))].toSorted();
+  // What was ticked can change or go away while the user selects.
+  const chosen = (ticked ?? []).flatMap(({ id, here }) =>
+    here ? (sources.find((s) => s.id === id) ?? []) : (ticked!.find((s) => s.id === id) ?? []),
+  );
+  const mine = chosen.filter((s) => s.here);
+  /** Everything the user can see or open from here. */
+  const reachable = browsing ? inside : shown.map((hit) => hit.source);
+  const rest = reachable.filter((s) => !chosen.some((c) => c.id === s.id));
   const allLabels = [...new Set(sources.flatMap((s) => s.labels))];
   const results = (found: typeof shown) => (
     <Masonry items={found} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
@@ -405,7 +428,7 @@ export function Library({
                   <LabelEditor
                     source={source}
                     labels={allLabels}
-                    onLabel={(label, on) => onLabel(source, label, on)}
+                    onLabel={(label, on) => onLabel([source], label, on)}
                   />
                   <Combobox
                     label="Folder"
@@ -495,9 +518,9 @@ export function Library({
                     {`Inbox, ${inbox.length}`}
                   </Button>
                 )}
-                {ask && !ticked && !!sources.length && (
+                {!ticked && !!sources.length && (
                   <Button leadingIcon={<CheckSquareIcon size={16} />} onClick={() => setTicked([])}>
-                    Select to ask about
+                    Select several
                   </Button>
                 )}
               </div>
@@ -605,28 +628,62 @@ export function Library({
                   )}
                 </section>
               )}
-              {ask && ticked && (
-                <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-2 rounded-xl border border-line-2 bg-raised p-2 shadow-pop">
-                  <output className="me-auto px-1.5 text-[14px] text-fg-2">
-                    {ticked.length >= MAX_SUBJECTS
-                      ? `${ticked.length} is the most`
-                      : ticked.length
-                        ? `${ticked.length} selected`
-                        : "Tap what you want to ask about"}
-                  </output>
-                  <Button variant="ghost" onClick={() => setTicked(null)}>
-                    Cancel
-                  </Button>
-                  <Button
-                    variant="primary"
-                    disabled={!ticked.length}
-                    onClick={() => {
-                      setTicked(null);
-                      ask(ticked.map(sourceSubject));
-                    }}
-                  >
-                    Ask about these
-                  </Button>
+              {ticked && (
+                <div
+                  role="toolbar"
+                  aria-label="Selected sources"
+                  className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-2 rounded-xl border border-line-2 bg-raised p-2 shadow-pop"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <output className="me-auto px-1.5 text-[14px] text-fg-2">
+                      {chosen.length ? `${chosen.length} selected` : "Tap the ones you want"}
+                    </output>
+                    {!!rest.length && (
+                      <Button onClick={() => setTicked([...chosen, ...rest])}>
+                        {`Select all ${chosen.length + rest.length}`}
+                      </Button>
+                    )}
+                    <Button variant="ghost" onClick={() => setTicked(null)}>
+                      Done
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <LabelPicker
+                      sources={mine}
+                      labels={allLabels}
+                      onLabel={(label, on) => onLabel(mine, label, on)}
+                    >
+                      <Button
+                        aria-label="Labels"
+                        leadingIcon={<TagIcon size={16} />}
+                        disabled={!mine.length}
+                      >
+                        Labels
+                      </Button>
+                    </LabelPicker>
+                    {ask && (
+                      <Button
+                        variant="primary"
+                        disabled={!chosen.length || chosen.length > MAX_SUBJECTS}
+                        onClick={() => {
+                          setTicked(null);
+                          ask(chosen.map(sourceSubject));
+                        }}
+                      >
+                        Ask about these
+                      </Button>
+                    )}
+                  </div>
+                  {chosen.length > MAX_SUBJECTS && (
+                    <p className="px-1.5 text-[14px] text-fg-2">
+                      You can ask about up to {MAX_SUBJECTS} at once.
+                    </p>
+                  )}
+                  {mine.length < chosen.length && (
+                    <p className="px-1.5 text-[14px] text-fg-2">
+                      Labels go only on the {mine.length} in this space’s library.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -658,7 +715,6 @@ function Tickable({
           <Checkbox
             label={<span className="sr-only">{source.title}</span>}
             checked={on}
-            disabled={!on && ticked.length >= MAX_SUBJECTS}
             onCheckedChange={onTick}
             className="size-full cursor-pointer p-3"
           />

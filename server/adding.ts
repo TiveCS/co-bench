@@ -15,6 +15,10 @@ export async function addFile(store: Store, spaceId: string, file: File): Promis
     throw new UploadError(`${file.name} is larger than ${MAX_ADDED / 1024 / 1024} MB.`);
   const upload = await readUpload(file, MAX_TEXT);
   const { name, bytes } = upload;
+  if (upload.kind === "recording")
+    throw new UploadError(
+      `Send ${name} in the chat and ask to keep it. Gemini then writes down what is in it, so you can find it later.`,
+    );
   const fileHash = hashOf(bytes);
   const title = name.replace(/\.[^.]{1,5}$/, "").trim() || name;
   let page: Omit<NewSource, "url" | "title" | keyof typeof BY_USER>;

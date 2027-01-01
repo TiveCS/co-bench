@@ -1386,7 +1386,7 @@ function SpaceScreen({
             sources={view.sources}
             deleted={view.deleted}
             onMove={(source, folder) => change(api.move(space.id, source, folder))}
-            onLabel={(source, label, on) => change(api.label(space.id, source, label, on))}
+            onLabel={(chosen, label, on) => change(api.label(space.id, chosen, label, on))}
             onShelve={shelve}
             inbox={view.inbox}
             view={library}

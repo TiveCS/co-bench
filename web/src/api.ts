@@ -203,8 +203,8 @@ export const api = {
   addLink: (id: string, url: string) => call<Added>(`/spaces/${id}/add/link`, { url }),
   move: (id: string, s: Source, folder: string | null) =>
     call<void>(`/spaces/${id}/sources/${s.id}/move`, { folder }),
-  label: (id: string, s: Source, label: string, on: boolean) =>
-    call<void>(`/spaces/${id}/sources/${s.id}/label`, { label, on }),
+  label: (id: string, sources: Source[], label: string, on: boolean) =>
+    call<void>(`/spaces/${id}/labels`, { ids: sources.map((s) => s.id), label, on }),
   /** Puts another space's source in this space's library, or takes it out again. */
   shelve: (id: string, s: Source, on: boolean) =>
     call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),

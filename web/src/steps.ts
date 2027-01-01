@@ -18,5 +18,7 @@ export const STEP: Record<StepKind, string> = {
   worker: "Handing it to a worker",
   jobs: "Updating your jobs",
   schedule: "Setting when it repeats",
+  summary: "Continuing from a short summary",
+  listen: "Gemini listens to your file",
   shorten: "Shortening the earlier conversation",
 };

@@ -11,7 +11,7 @@ import type { Pointed } from "./agent.ts";
 import { hashOf } from "./adding.ts";
 import { pageAt, startOfPage } from "../shared/pdf-pages.ts";
 import { hasPicture, type Image, type Store } from "./store.ts";
-import { readUpload } from "./uploads.ts";
+import { readUpload, type Recording } from "./uploads.ts";
 import { findVideos } from "./youtube.ts";
 
 const PAGE = 8_000;
@@ -260,6 +260,26 @@ export class LibraryTools {
     });
     this.shown.set(source.id, source);
     return `Saved with id ${source.id}.`;
+  }
+
+  /** A picture the user sent earlier in the conversation. */
+  async sent(id: string): Promise<Image | null> {
+    const file = this.#store.attachment(this.#spaceId, id);
+    const bytes = file?.isImage && (await this.#store.files.read(file.key));
+    return bytes ? { bytes, type: "image/webp" } : null;
+  }
+
+  /** A recording the user sent, by its own id or by the id of the source it was kept as. */
+  async recording(id: string): Promise<Recording> {
+    const source = this.#store.source(this.#spaceId, id);
+    const file = source?.attachmentId
+      ? this.#store.attachment(source.spaceId, source.attachmentId)
+      : this.#store.attachment(this.#spaceId, id);
+    if (!file?.mime) throw new Error(`There is no sound or video file with id ${id}.`);
+    const bytes = await this.#store.files.read(file.key);
+    if (!bytes) throw new Error(`The file "${file.name}" is no longer there.`);
+    this.#onStep({ kind: "listen", detail: file.name });
+    return { name: file.name, bytes, kind: "recording", mime: file.mime };
   }
 
   /** A saved picture of the user's own, or one inside a saved page, so the agent can look at it. */
