@@ -68,7 +68,7 @@ export type Pointed = { title: string; text: string; image: Image | null };
 /** What changes while a space is used, one text for each part. */
 export type Told = Partial<
   Record<
-    "today" | "user" | "rules" | "roadmap" | "library" | "practice" | "workers" | "jobs" | "tables",
+    "today" | "user" | "rules" | "plans" | "library" | "practice" | "workers" | "jobs" | "tables",
     string
   >
 >;

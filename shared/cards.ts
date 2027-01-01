@@ -142,7 +142,7 @@ const Point = z.object({
 });
 
 export const ReviewInput = {
-  taskId: z.string().optional().describe("The roadmap task this work is for, if there is one"),
+  taskId: z.string().optional().describe("The task of a plan this work is for, if there is one"),
   title: z.string().min(1).max(80).describe("What you reviewed, such as: 20 boxes"),
   result: z
     .enum(Object.keys(RESULTS) as [Result, ...Result[]])
@@ -176,10 +176,10 @@ export type Card =
   | ({ kind: "table" } & TableCard)
   /** What was held against its page. Each answer has one at most. */
   | { kind: "claims"; title: string; claims: Claim[] }
-  /** Marks where the roadmap was shown. The page draws it as it is now. */
-  | { kind: "roadmap"; title: string };
+  /** Marks where a plan was shown. The page draws it as it is now. Without an id it is the roadmap the space had. */
+  | { kind: "roadmap"; title: string; planId?: string };
 export type CardOf<K extends Card["kind"]> = Extract<Card, { kind: K }>;
-/** Questions end with their answer. The roadmap has its own place, reviews stay on its tasks, exercises come back, tables have their own page, and claims stay with their note. */
+/** Questions end with their answer. Plans have their own place, reviews stay on its tasks, exercises come back, tables have their own page, and claims stay with their note. */
 export type KeptCard = Exclude<
   Card,
   { kind: "questions" | "roadmap" | "review" | "exercises" | "claims" | "table" }

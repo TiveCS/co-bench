@@ -5,6 +5,7 @@ import { ExamIcon } from "@phosphor-icons/react/dist/csr/Exam";
 import { RepeatIcon } from "@phosphor-icons/react/dist/csr/Repeat";
 import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
+import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TableIcon } from "@phosphor-icons/react/dist/csr/Table";
 import { TargetIcon } from "@phosphor-icons/react/dist/csr/Target";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
@@ -33,7 +34,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-/** What is needed less often than the roadmap, the usage and the library. */
+/** What is needed less often than the plans, the usage and the library. */
 export function SpaceMenu({
   space,
   purpose,
@@ -43,6 +44,7 @@ export function SpaceMenu({
   onRepeats,
   due,
   onPractice,
+  onPlans,
   onTables,
   onJobs,
   onOverview,
@@ -58,6 +60,7 @@ export function SpaceMenu({
   /** How many things are due for practice. */
   due: number;
   onPractice: () => void;
+  onPlans: () => void;
   onTables: () => void;
   /** Missing in a space that does not look for jobs. */
   onJobs?: () => void;
@@ -81,6 +84,9 @@ export function SpaceMenu({
           </DropdownMenuItem>
           <DropdownMenuItem icon={<RepeatIcon />} onClick={onRepeats}>
             Repeats
+          </DropdownMenuItem>
+          <DropdownMenuItem icon={<PathIcon />} onClick={onPlans}>
+            Plans
           </DropdownMenuItem>
           <DropdownMenuItem icon={<TableIcon />} onClick={onTables}>
             Tables
@@ -128,7 +134,7 @@ export function SpaceMenu({
         <AlertDialogContent tone="danger" icon={<TrashIcon />}>
           <AlertDialogTitle>{`Delete ${space.name}?`}</AlertDialogTitle>
           <AlertDialogDescription>
-            {`Its chat, library and roadmap go too. You can restore it for ${KEEP_DELETED_DAYS} days.`}
+            {`Its chat, library and plans go too. You can restore it for ${KEEP_DELETED_DAYS} days.`}
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

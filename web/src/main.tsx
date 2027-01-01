@@ -81,8 +81,8 @@ import {
 } from "./subjects.tsx";
 import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
 import type { CardOf } from "../../shared/cards.ts";
-import { tasksOf } from "../../shared/roadmap.ts";
-import { doneShare, RoadmapPanel, RoadmapStages } from "./roadmap.tsx";
+import { editPlan, type Plan, type PlanEdit, tasksOf } from "../../shared/plans.ts";
+import { type PlanActions, PlansPanel, PlanStages, plansText, todayHere } from "./plans.tsx";
 import { reviewsByTask } from "./review.tsx";
 import { StuckQuestion } from "./stuck.tsx";
 import { AllSpaces } from "./all-spaces.tsx";
@@ -538,7 +538,8 @@ function SpaceScreen({
   const [palette, setPalette] = useState(false);
   const [managing, setManaging] = useState(false);
   const [library, setLibrary] = useState<LibraryView | null>(startInLibrary ? "library" : null);
-  const [planning, setPlanning] = useState(false);
+  /** The id of a plan, or "all" for the list of them. */
+  const [planShown, setPlanShown] = useState<string | null>(null);
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
@@ -607,6 +608,7 @@ function SpaceScreen({
             return;
           }
           if ("tables" in event) return setView((v) => v && { ...v, ...event });
+          if ("plans" in event) return setView((v) => v && { ...v, ...event });
           if ("jobs" in event) return setView((v) => v && { ...v, ...event });
           const { turn } = event;
           if (turn.status === "running") return update(turn);
@@ -841,16 +843,17 @@ function SpaceScreen({
     };
     change(move());
   };
-  const changeRoadmap = () => {
-    setPlanning(false);
+  /** Starts a message about a plan. The user finishes it and sends it. */
+  const writeAboutPlans = (start: string) => {
+    setPlanShown(null);
     questions?.onOpen(false);
-    setDraft(`Change my roadmap: ${draft}`);
+    setDraft(`${start}${draft}`);
     setTimeout(() => box.current?.focus(), 300);
   };
   const askAbout = (subjects: Subject[]) => {
     setReading(null);
     setLibrary(null);
-    setPlanning(false);
+    setPlanShown(null);
     // It is a new question, and not an answer to the agent's own.
     questions?.onOpen(false);
     const tags = subjects
@@ -966,7 +969,7 @@ function SpaceScreen({
   const typedAt = useRef<number | null>(null);
   const reviews = reviewsByTask(turns);
   const reviewTask = (title: string) => {
-    setPlanning(false);
+    setPlanShown(null);
     questions?.onOpen(false);
     setDraft(`Review my work: ${title}. ${draft.replace(/^Review my work: .*?\. /, "")}`);
     toast.add({
@@ -977,9 +980,9 @@ function SpaceScreen({
   };
   /** Only the newest review of a task can end it, and only the user does. */
   const tickReviewed = (card: CardOf<"review">) => {
-    const task = view?.roadmap && tasksOf(view.roadmap).find((t) => t.id === card.taskId);
+    const task = view?.plans.flatMap(tasksOf).find((t) => t.id === card.taskId);
     if (!task || card.result !== "good enough") return null;
-    if (task.done) return <p className="text-[14px] text-fg-2">Ticked on your roadmap.</p>;
+    if (task.done) return <p className="text-[14px] text-fg-2">Ticked on your plan.</p>;
     if (reviews.get(task.id)?.at(-1)?.card !== card) return null;
     return (
       <Button
@@ -991,22 +994,91 @@ function SpaceScreen({
       </Button>
     );
   };
-  const roadmap = view?.roadmap && {
+  const planSaves = useRef(Promise.resolve());
+  const editThePlan = (plan: Plan, edits: PlanEdit[], said: string) => {
+    let undo: PlanEdit[];
+    // The screen does not wait for the server, and goes back to what is saved when that fails.
+    try {
+      const edited = editPlan(plan, edits, { mine: true });
+      undo = edited.undo;
+      setView(
+        (v) => v && { ...v, plans: v.plans.map((p) => (p.id === plan.id ? edited.after : p)) },
+      );
+    } catch (e) {
+      return void complain(e);
+    }
+    const save = async () => {
+      try {
+        await api.editPlan(space.id, plan.id, edits);
+        toast.add({
+          id: "plan",
+          title: said,
+          action: { label: "Undo", onClick: () => change(api.editPlan(space.id, plan.id, undo)) },
+        });
+      } catch (e) {
+        complain(e);
+        void load();
+      }
+    };
+    // One after the other, because a change can build on one that is still on its way.
+    planSaves.current = planSaves.current.then(save);
+  };
+  const today = todayHere();
+  const planActions: PlanActions = {
     reviews,
-    roadmap: view.roadmap,
-    sources: view.sources,
-    onTick: (task: string, done: boolean) => change(api.tick(space.id, task, done)),
-    onSettle: (use: "new" | "old") => change(api.settleRoadmap(space.id, use)),
-    onSource: (source: Source) => {
+    sources: view?.sources ?? [],
+    today,
+    busy,
+    onReview: reviewTask,
+    onTick: (task, done) => change(api.tick(space.id, task, done)),
+    onEdit: editThePlan,
+    onSettle: (plan, use) => change(api.settlePlan(space.id, plan.id, use)),
+    onDelete: (plan) => {
+      const move = async () => {
+        await api.plan(space.id, plan.id, "delete");
+        setPlanShown((shown) => shown && "all");
+        toast.add({
+          id: "plan",
+          title: `Deleted ${plan.goal}`,
+          action: {
+            label: "Undo",
+            onClick: () => change(api.plan(space.id, plan.id, "restore")),
+          },
+        });
+      };
+      change(move());
+    },
+    onChangeIt: (plan) => writeAboutPlans(`Change my plan "${plan.goal}": `),
+    onSource: (source) => {
       const link = opens(source);
       if (link) window.open(link, "_blank", "noopener");
       else setReading(source);
     },
-    busy,
-    onAsk: (question: string) => {
-      setPlanning(false);
+    onAsk: (question) => {
+      setPlanShown(null);
       void ask(question);
     },
+  };
+  const planOf = ({ planId = space.id, title }: CardOf<"roadmap">) => {
+    const plan = view?.plans.find((p) => p.id === planId);
+    if (plan) return <PlanStages plan={plan} {...planActions} />;
+    return (
+      view && (
+        <p className="text-[15px] [overflow-wrap:anywhere] text-fg-2">
+          The plan "{title}" was deleted.
+        </p>
+      )
+    );
+  };
+  const addPlan = async (goal: string) => {
+    try {
+      const { id } = await api.addPlan(space.id, goal);
+      await load();
+      return id;
+    } catch (e) {
+      complain(e);
+      throw e;
+    }
   };
   const exerciseCards = new Map(
     turns.flatMap((t) =>
@@ -1287,15 +1359,15 @@ function SpaceScreen({
             />
           </div>
           <div className="flex shrink-0 gap-1 sm:gap-2">
-            {view?.roadmap && (
+            {!!view?.plans.length && (
               <Button
                 variant="ghost"
-                onClick={() => setPlanning(true)}
+                onClick={() => setPlanShown(view.plans.length > 1 ? "all" : view.plans[0]!.id)}
                 leadingIcon={<PathIcon size={16} />}
               >
                 <span>
-                  <span className="max-sm:sr-only">Roadmap, </span>
-                  {view.roadmap.draft ? "draft" : `${doneShare(view.roadmap)}%`}
+                  <span className="max-sm:sr-only">Plans, </span>
+                  {plansText(view.plans, today)}
                 </span>
               </Button>
             )}
@@ -1360,6 +1432,7 @@ function SpaceScreen({
               onRepeats={() => setRepeatsOpen(true)}
               due={due.length}
               onPractice={() => setPracticing(true)}
+              onPlans={() => setPlanShown("all")}
               onTables={() => setTableShown("all")}
               onJobs={hasJobs ? () => setJobsOpen(true) : undefined}
               onOverview={onOverview}
@@ -1462,16 +1535,10 @@ function SpaceScreen({
                       kept={kept}
                       onKeep={(at) => change(api.keepCard(turn, at))}
                       onProfile={() => setProfile(true)}
-                      onRoadmap={() => setPlanning(true)}
-                      roadmap={
-                        roadmap && (
-                          <RoadmapStages
-                            {...roadmap}
-                            onChangeIt={changeRoadmap}
-                            onReview={reviewTask}
-                          />
-                        )
+                      onPlan={(goal) =>
+                        setPlanShown(view?.plans.find((p) => p.goal === goal)?.id ?? "all")
                       }
+                      planOf={planOf}
                       onInbox={() => setLibrary("inbox")}
                       onJobs={
                         hasJobs &&
@@ -1642,15 +1709,16 @@ function SpaceScreen({
             onSignOut={onSignOut}
           />
         )}
-        {roadmap && (
-          <RoadmapPanel
-            {...roadmap}
-            onChangeIt={changeRoadmap}
-            onReview={reviewTask}
-            open={planning}
-            onOpenChange={setPlanning}
-          />
-        )}
+        <PlansPanel
+          {...planActions}
+          plans={view?.plans ?? []}
+          deleted={view?.deletedPlans ?? []}
+          shown={planShown}
+          onShow={setPlanShown}
+          onNew={addPlan}
+          onRestore={({ id }) => change(api.plan(space.id, id, "restore"))}
+          onSuggest={() => writeAboutPlans("Make me a plan to ")}
+        />
         <UsagePanel
           account={account}
           gemini={gemini}
@@ -1741,8 +1809,8 @@ function Reply({
   onJobs,
   onRepeats,
   onRules,
-  onRoadmap,
-  roadmap,
+  onPlan,
+  planOf,
   tick,
   onRetry,
   wayOut,
@@ -1766,8 +1834,8 @@ function Reply({
   onJobs?: () => void;
   onRepeats?: () => void;
   onRules: () => void;
-  onRoadmap: () => void;
-  roadmap: React.ReactNode;
+  onPlan: (goal: string) => void;
+  planOf: (card: CardOf<"roadmap">) => React.ReactNode;
   tick: (card: CardOf<"review">) => React.ReactNode;
   onRetry?: () => void;
   wayOut?: WayOut;
@@ -1780,7 +1848,7 @@ function Reply({
       fresh={fresh}
       onAsk={onAsk}
       kept={kept}
-      roadmap={roadmap}
+      planOf={planOf}
       tick={tick}
       exercises={exercises}
       tables={tables}
@@ -1814,8 +1882,11 @@ function Reply({
       </TaskSteps>
     );
   }
-  const ticked =
-    turn.steps.some((s) => s.kind === "roadmap") && !turn.cards.some((c) => c.kind === "roadmap");
+  // A plan that is not shown as a card was changed quietly.
+  const changedPlan = turn.steps.findLast(
+    (s) =>
+      s.kind === "roadmap" && !turn.cards.some((c) => c.kind === "roadmap" && c.title === s.detail),
+  );
   const more = turn.steps.filter((s) => s.kind === "inbox").length;
   return (
     <>
@@ -1855,15 +1926,15 @@ function Reply({
           {[turn.error ?? "This answer was stopped.", wayOut?.note].filter(Boolean).join(" ")}
         </Callout>
       )}
-      {ticked && (
+      {changedPlan && (
         <Button
           size="sm"
           variant="secondary"
           className="self-start"
           leadingIcon={<PathIcon size={16} />}
-          onClick={onRoadmap}
+          onClick={() => onPlan(changedPlan.detail)}
         >
-          Roadmap updated
+          Plan updated
         </Button>
       )}
       {onJobs && (

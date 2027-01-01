@@ -373,6 +373,14 @@ export class Turns {
     });
   }
 
+  publishPlans(spaceId: string) {
+    this.#tell(spaceId, {
+      plans: this.#store.plans(spaceId),
+      deletedPlans: this.#store.deletedPlans(spaceId),
+      stuck: this.#store.stuck(spaceId),
+    });
+  }
+
   #publishWorkers(spaceId: string) {
     this.#tell(spaceId, { workers: this.#store.workers(spaceId) });
   }

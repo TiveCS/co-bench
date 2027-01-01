@@ -1,6 +1,17 @@
 import { isInFolder, tidyFolder, topFolder } from "../shared/folders.ts";
 import { type Card, type CardOf, problem } from "../shared/cards.ts";
-import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
+import {
+  applyPlan,
+  basisOf,
+  currentStage,
+  MAX_TASKS,
+  type Plan,
+  type PlanEdit,
+  PlanError,
+  type PlanInput,
+  type Task,
+  tasksOf,
+} from "../shared/plans.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
 import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
 import type { Claim } from "../shared/claims.ts";
@@ -59,6 +70,10 @@ export type CardInput = Omit<SaveInput, "url" | "title"> & { id: string; replace
 
 export type FileInput = Omit<SaveInput, "url"> & { id: string; text: string };
 
+const TASKS_TOLD = 12;
+const shortId = () => crypto.randomUUID().slice(0, 8);
+const contentOf = ({ goal, learning, stages }: Plan) => ({ goal, learning, stages });
+
 const CROWDED_FROM = 8;
 const NEARLY_ALL = 0.75;
 
@@ -66,7 +81,7 @@ const NEARLY_ALL = 0.75;
 export class LibraryTools {
   /** Sources the answer shows as cards. */
   readonly shown = new Map<string, Source>();
-  #roadmapShown = false;
+  #plansShown = new Set<string>();
   #store: Store;
   #reader: Reader;
   #spaceId: string;
@@ -368,36 +383,124 @@ export class LibraryTools {
     return `picture:${number} of "${source.title}". Caption: ${source.pictures[number - 1]?.caption || "none"}`;
   }
 
-  /** Makes the roadmap or changes it. What the user finished is only dropped when they start over. */
-  setRoadmap(plan: RoadmapPlan, { startOver = false, withoutResearch = false } = {}): string {
-    const old = this.#store.roadmap(this.#spaceId);
-    for (const id of basisOf(plan)) {
-      const { hasCopy, title } = this.#requireHere(id);
-      if (!hasCopy) throw new Error(`You could not read "${title}", so no stage can build on it.`);
+  /** Makes a plan, or changes one as a whole. What the user finished or wrote is only dropped when they start over. */
+  setPlan(
+    input: PlanInput,
+    {
+      id,
+      startOver = false,
+      withoutResearch = false,
+    }: { id?: string; startOver?: boolean; withoutResearch?: boolean } = {},
+  ): string {
+    const old = id === undefined ? null : this.#requirePlan(id);
+    const twin = this.plans().find((p) => p.goal.toLowerCase() === input.goal.toLowerCase());
+    if (!old && twin)
+      throw new PlanError(
+        `There is a plan "${twin.goal}" already, with id ${twin.id}. Give that id to change it.`,
+      );
+    for (const source of basisOf(input)) {
+      const { hasCopy, title } = this.#requireHere(source);
+      if (!hasCopy)
+        throw new PlanError(`You could not read "${title}", so no stage can build on it.`);
     }
     const isNew = startOver || !old;
-    // The user cannot see that a roadmap from memory is wrong, so this is not left to the instructions.
-    if (isNew && !withoutResearch && basisOf(plan).length < 2)
-      throw new Error(
-        "A new roadmap needs research first. Use the roadmap skill, or search for how real courses teach this, save at least two with save_source, and name them in sourceIds.",
+    // The user cannot see that a plan for learning from memory is wrong, so this is not left to the instructions.
+    if (isNew && input.learning && !withoutResearch && basisOf(input).length < 2)
+      throw new PlanError(
+        "A new plan for learning needs research first. Use the roadmap skill, or search for how real courses teach this, save at least two with save_source, and name them in sourceIds.",
       );
-    for (const { sourceId } of plan.stages.flatMap((s) => s.tasks))
+    for (const { sourceId } of input.stages.flatMap((s) => s.tasks))
       if (sourceId) this.#requireHere(sourceId);
-    const next = applyPlan(startOver ? null : old, plan, () => crypto.randomUUID().slice(0, 8));
-    const kept = new Set(tasksOf(next).map((t) => t.id));
-    const lost = old && !startOver ? tasksOf(old).filter((t) => t.done && !kept.has(t.id)) : [];
+    const content = applyPlan(startOver ? null : old, input, shortId);
+    const tasks = tasksOf(content);
+    if (!tasks.length) throw new PlanError("A plan needs at least one task.");
+    if (tasks.length > MAX_TASKS) throw new PlanError(`A plan holds ${MAX_TASKS} tasks at most.`);
+    const kept = new Set(tasks.map((t) => t.id));
+    const lost =
+      old && !startOver ? tasksOf(old).filter((t) => (t.done || t.mine) && !kept.has(t.id)) : [];
     if (lost.length)
-      throw new Error(
-        `The user finished these, so keep them with their ids: ${lost.map((t) => `"${t.title}", id ${t.id}`).join("; ")}. Set startOver only when the user wants a new roadmap.`,
+      throw new PlanError(
+        `The user finished or wrote these, so keep them with their ids: ${lost.map((t) => `"${t.title}", id ${t.id}`).join("; ")}. To drop one they no longer want, use change_plan. Set startOver only when they want a new plan in place of this one.`,
       );
-    if (old?.draft) next.draft = old.draft;
-    else if (isNew) next.draft = { old };
-    this.#store.saveRoadmap(this.#spaceId, next);
-    this.#onStep({ kind: "roadmap", detail: next.goal });
-    // The card always shows the newest version, so one for each answer is enough.
-    if (!this.#roadmapShown) this.#onCard({ kind: "roadmap", title: next.goal });
-    this.#roadmapShown = true;
-    return `Saved${next.draft ? " as a draft, until the user accepts it" : ""}. The user sees it under your answer, so do not repeat it. ${this.roadmap()}`;
+    // A plain list has nothing to look over first.
+    const isDraft = !!old?.draft || (isNew && (!!old || input.learning || input.stages.length > 1));
+    const before = old?.draft ? old.draft.old : old && contentOf(old);
+    const next = { ...content, ...(isDraft && { draft: { old: before } }) };
+    let plan: Plan;
+    if (old) this.#store.savePlan((plan = { ...next, id: old.id }));
+    else plan = this.#store.addPlan(this.#spaceId, next);
+    this.#onStep({ kind: "roadmap", detail: plan.goal });
+    this.#showPlan(plan);
+    return `Saved${isDraft ? " as a draft, until the user accepts it" : ""}. The user sees it under your answer, so do not repeat it. ${this.readPlan(plan.id)}`;
+  }
+
+  /** The card always shows the newest version, so one for each answer is enough. */
+  #showPlan({ id, goal }: Plan) {
+    if (!this.#plansShown.has(id)) this.#onCard({ kind: "roadmap", title: goal, planId: id });
+    this.#plansShown.add(id);
+  }
+
+  /** Changes some tasks, and leaves the rest of the plan as it is. */
+  changePlan({
+    id,
+    name,
+    add = [],
+    change = [],
+    remove = [],
+    deletePlan = false,
+  }: {
+    id: string;
+    name?: string;
+    add?: (Omit<Task, "id" | "done"> & { stage?: string })[];
+    change?: (Partial<Task> & { id: string; stage?: string })[];
+    remove?: string[];
+    deletePlan?: boolean;
+  }): string {
+    const plan = this.#requirePlan(id);
+    if (deletePlan) {
+      this.#store.deletePlan(this.#spaceId, id);
+      this.#onStep({ kind: "delete", detail: plan.goal });
+      return `Deleted "${plan.goal}". The user can restore it for 30 days, on the Plans page.`;
+    }
+    const edits: PlanEdit[] = name ? [{ do: "rename", goal: name }] : [];
+    const stages = plan.stages.map((s) => ({ id: s.id, name: s.name }));
+    const stageOf = (wanted: string) => {
+      const known = stages.find((s) => s.name.toLowerCase() === wanted.trim().toLowerCase());
+      if (known) return known.id;
+      const made = { id: shortId(), name: wanted.trim() };
+      stages.push(made);
+      edits.push({ do: "add stage", ...made });
+      return made.id;
+    };
+    const here = () => currentStage(plan)?.id ?? stages.at(-1)!.id;
+    for (const { stage, ...task } of add) {
+      if (task.sourceId) this.#requireHere(task.sourceId);
+      edits.push({
+        do: "add task",
+        stage: stage === undefined ? here() : stageOf(stage),
+        task: { ...task, id: shortId() },
+      });
+    }
+    for (const { id: task, stage, ...values } of change) {
+      if (values.sourceId) this.#requireHere(values.sourceId);
+      edits.push({
+        do: "set task",
+        id: task,
+        task: values,
+        ...(stage !== undefined && { stage: stageOf(stage) }),
+      });
+    }
+    for (const task of remove) edits.push({ do: "remove task", id: task });
+    if (!edits.length) throw new PlanError("Nothing to change was given.");
+    const { goal } = this.#store.editPlan(this.#spaceId, id, edits, false);
+    this.#onStep({ kind: "roadmap", detail: goal });
+    return `Changed. The user can open it under your answer.\n${this.plansNow()}`;
+  }
+
+  #requirePlan(id: string): Plan {
+    const plan = this.#store.plan(this.#spaceId, id);
+    if (!plan) throw new PlanError(`No plan with id ${id} in this space.`);
+    return plan;
   }
 
   teaching(): Teaching | null {
@@ -436,23 +539,15 @@ export class LibraryTools {
     return `This space is now for: ${PURPOSE_TEXT[purpose].name}. ${PURPOSE_TEXT[purpose].what}.`;
   }
 
-  tickTasks(ids: string[], done: boolean): string {
-    const found = this.#store.tickTasks(this.#spaceId, ids, done);
-    if (!found.length) throw new Error("No task has that id. Call read_roadmap to get ids.");
-    for (const { title } of found) this.#onStep({ kind: "roadmap", detail: title });
-    return `Updated: ${found.map((t) => t.title).join(", ")}.\n${this.roadmapNow()}`;
-  }
-
   /** Judges the user's work. The review stays on its task, and only the user ticks it. */
   review(input: Omit<CardOf<"review">, "kind">): string {
-    const roadmap = this.#store.roadmap(this.#spaceId);
-    const task = roadmap && tasksOf(roadmap).find((t) => t.id === input.taskId);
-    if (input.taskId && !task)
-      throw new Error("No task has that id. Call read_roadmap to get ids, or leave taskId out.");
+    const plan = input.taskId ? this.#store.planWith(this.#spaceId, input.taskId) : null;
+    if (input.taskId && !plan)
+      throw new Error("No task has that id. Call read_plan to get ids, or leave taskId out.");
     this.card({ kind: "review", ...input });
     // Work that was shown is movement, so nobody asks whether they are stuck.
-    if (task) this.#store.saveRoadmap(this.#spaceId, roadmap);
-    return `The user sees the review under your answer${task ? " and on the task. They tick it themselves, so do not call tick_tasks" : ""}. Do not repeat what is in it.`;
+    if (plan) this.#store.savePlan(plan);
+    return `The user sees the review under your answer${plan ? " and on the task. They tick it themselves, so do not mark it done" : ""}. Do not repeat what is in it.`;
   }
 
   /** Writes verdicts on answers that only the agent could judge. */
@@ -549,26 +644,45 @@ export class LibraryTools {
     }
   }
 
-  roadmap(): string {
-    const roadmap = this.#store.roadmap(this.#spaceId);
-    return JSON.stringify(roadmap && { ...roadmap, draft: !!roadmap.draft });
+  plans(): Plan[] {
+    return this.#store.plans(this.#spaceId);
   }
 
-  /** Where the user is, in a few lines. */
-  roadmapNow(): string {
-    const roadmap = this.#store.roadmap(this.#spaceId);
-    if (!roadmap) return "";
-    const now = currentStage(roadmap);
+  readPlan(id: string): string {
+    const plan = this.#requirePlan(id);
+    return JSON.stringify({ ...plan, draft: !!plan.draft });
+  }
+
+  /** Where the user is in each plan, in a few lines. */
+  plansNow(): string {
+    return this.plans()
+      .map((plan) => this.#planNow(plan))
+      .join("\n");
+  }
+
+  #planNow(plan: Plan): string {
+    const now = currentStage(plan);
+    const open = now?.tasks.slice(0, TASKS_TOLD) ?? [];
+    // What has a day or waits matters before its stage comes up.
+    const ahead = tasksOf(plan)
+      .filter((t) => !t.done && (t.day || t.wait) && !open.includes(t))
+      .slice(0, TASKS_TOLD);
+    const say = (t: Task) => {
+      const last = this.#store.lastReview(this.#spaceId, t.id);
+      return [
+        `  - ${t.done ? "[done]" : "[to do]"} ${t.title}, id ${t.id}`,
+        ...(t.day && !t.done ? [`by ${t.day}`] : []),
+        ...(t.wait && !t.done ? [`waits until ${t.wait}`] : []),
+        ...(last ? [`last review: ${last.review.result}`] : []),
+      ].join(", ");
+    };
     return [
-      ...(roadmap.draft ? ["- This is a draft. The user has not accepted it yet."] : []),
-      `- Goal: ${roadmap.goal}`,
-      `- Stages: ${roadmap.stages.map((s) => `${s.name} ${s.tasks.filter((t) => t.done).length}/${s.tasks.length}`).join(", ")}`,
+      `- "${plan.goal}", id ${plan.id}, ${plan.learning ? "for learning" : "a project"}${plan.draft ? ". This is a draft. The user has not accepted it yet" : ""}`,
+      `  - Stages: ${plan.stages.map((s) => `${s.name || "one list"} ${s.tasks.filter((t) => t.done).length}/${s.tasks.length}`).join(", ")}`,
       ...(now
-        ? now.tasks.map((t) => {
-            const last = this.#store.lastReview(this.#spaceId, t.id);
-            return `- ${now.name}: ${t.done ? "[done]" : "[to do]"} ${t.title}, id ${t.id}${last ? `, last review: ${last.review.result}` : ""}`;
-          })
-        : ["- Everything is done."]),
+        ? [`  - Now: ${now.name || "the list"}`, ...open.map(say)]
+        : ["  - Everything is done."]),
+      ...(ahead.length ? ["  - Later, with a day or waiting:", ...ahead.map(say)] : []),
     ].join("\n");
   }
 

@@ -44,7 +44,7 @@ export function Cards({
   onAsk,
   kept,
   onKeep,
-  roadmap,
+  planOf,
   tick,
   exercises,
   tables,
@@ -58,7 +58,8 @@ export function Cards({
   kept: Set<string | null>;
   /** Missing while the answer is still being written. */
   onKeep?: (at: number) => void;
-  roadmap: React.ReactNode;
+  /** The plan as it is now. */
+  planOf: (card: CardOf<"roadmap">) => React.ReactNode;
   /** What a review offers to do with its task. */
   tick: (card: CardOf<"review">) => React.ReactNode;
   exercises: ExercisesPlace;
@@ -70,7 +71,7 @@ export function Cards({
     if (card.kind === "roadmap")
       return (
         <Arrive key={id} fresh={fresh}>
-          {roadmap}
+          {planOf(card)}
         </Arrive>
       );
     if (card.kind === "questions") return null;

@@ -21,7 +21,8 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SearchField } from "@/components/ui/search-field";
 import { api } from "./api.ts";
-import { doneShare } from "./roadmap.tsx";
+import { todayHere } from "./plans.tsx";
+import { comingUp, doneShare } from "../../shared/plans.ts";
 import { SavedCopy, SourceCard } from "./sources.tsx";
 
 const FOLDERS_SHOWN = 6;
@@ -157,7 +158,7 @@ function SpaceCard({
   folders,
   covers,
   inbox,
-  roadmap,
+  plans,
   usedAt,
   unseen,
   due,
@@ -167,6 +168,9 @@ function SpaceCard({
   onLibrary,
 }: SpaceSummary & { onOpen: () => void; onLibrary: () => void }) {
   const more = folders.length - FOLDERS_SHOWN;
+  const plan = plans.find((p) => !p.draft);
+  const today = todayHere();
+  const late = comingUp(plans, today).filter((t) => t.days < 0).length;
   return (
     <InteractiveCard className="gap-3 p-4">
       <div className="flex items-start gap-2">
@@ -235,10 +239,15 @@ function SpaceCard({
           {more > 0 && <li className="text-[13px] text-fg-2">{`and ${more} more`}</li>}
         </ul>
       )}
-      {roadmap && !roadmap.draft && (
-        <ProgressBar label="Roadmap" value={doneShare(roadmap)} size="sm" />
+      {plan && <ProgressBar label={plan.goal} value={doneShare(plan)} size="sm" />}
+      {!!late && (
+        <p className="text-[14px] text-danger">
+          {late === 1 ? "1 task is late" : `${late} tasks are late`}
+        </p>
       )}
-      {roadmap?.draft && <p className="text-[14px] text-warning">A roadmap waits for your yes</p>}
+      {plans.some((p) => p.draft) && (
+        <p className="text-[14px] text-warning">A plan waits for your yes</p>
+      )}
       <InteractiveCardAction className="mt-auto self-start">
         <Button
           variant="secondary"

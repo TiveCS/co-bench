@@ -1,4 +1,5 @@
 import type { Reply } from "../../shared/exercises.ts";
+import type { PlanEdit } from "../../shared/plans.ts";
 import type { Edit, NewColumn } from "../../shared/tables.ts";
 import type { Claim } from "../../shared/claims.ts";
 import type { KeptCard } from "../../shared/cards.ts";
@@ -245,11 +246,16 @@ export const api = {
   shelve: (id: string, sources: Source[], on: boolean) =>
     call<void>(`/spaces/${id}/shelf`, { ids: sources.map((s) => s.id), on }),
   tick: (id: string, task: string, done: boolean) =>
-    call<void>(`/spaces/${id}/roadmap/tick`, { id: task, done }),
+    call<void>(`/spaces/${id}/plans/tick`, { id: task, done }),
   /** Co-Bench does not ask again whether the user is stuck on this task. */
-  stopAsking: (id: string, task: string) => call<void>(`/spaces/${id}/roadmap/asked`, { id: task }),
-  settleRoadmap: (id: string, use: "new" | "old") =>
-    call<void>(`/spaces/${id}/roadmap/settle`, { use }),
+  stopAsking: (id: string, task: string) => call<void>(`/spaces/${id}/plans/asked`, { id: task }),
+  addPlan: (id: string, goal: string) => call<{ id: string }>(`/spaces/${id}/plans`, { goal }),
+  editPlan: (id: string, plan: string, edits: PlanEdit[]) =>
+    call<{ id: string }>(`/spaces/${id}/plans/${plan}/edit`, { edits }),
+  plan: (id: string, plan: string, action: "delete" | "restore") =>
+    call<void>(`/spaces/${id}/plans/${plan}/${action}`, {}),
+  settlePlan: (id: string, plan: string, use: "new" | "old") =>
+    call<void>(`/spaces/${id}/plans/${plan}/settle`, { use }),
   saveFind: (id: string, find: Find) => call<void>(`/spaces/${id}/inbox/${find.id}/save`, {}),
   dismissFinds: (id: string, finds: Find[], dismissed: boolean) =>
     call<void>(`/spaces/${id}/inbox/dismiss`, { ids: finds.map((f) => f.id), dismissed }),

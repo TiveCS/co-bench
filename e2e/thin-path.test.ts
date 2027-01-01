@@ -678,7 +678,7 @@ test.concurrent.each([
     const level = tab.getByRole("heading", { name: "What can you do today?" });
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     const home = tab.getByRole("heading", { name: "What are you stuck on?" });
-    const roadmap = tab.getByRole("region", { name: "Roadmap" });
+    const roadmap = tab.getByRole("region", { name: /^Plan: / });
     await create(tab, "Drawing");
     await goal.waitFor();
     await tab.getByText("Pick one", { exact: true }).waitFor();
@@ -793,13 +793,13 @@ test.concurrent.each([
     await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
     await skip.click();
     await tab.getByText("Today, draw 20 straight lines.").waitFor();
-    const stages = tab.getByRole("region", { name: "Roadmap" });
+    const stages = tab.getByRole("region", { name: /^Plan: / });
     await stages.getByText("0 of 2 done").waitFor();
-    await stages.getByRole("button", { name: "Use this roadmap" }).click();
-    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await stages.getByRole("button", { name: "Use this plan" }).click();
+    await tab.getByRole("button", { name: "Plans, 0%" }).waitFor();
 
     await ask(tab, "I drew the lines");
-    await tab.getByRole("button", { name: "Roadmap updated" }).click();
+    await tab.getByRole("button", { name: "Plan updated" }).click();
     const panel = tab.getByRole("dialog", { name: "Roadmap" });
     await panel.getByText("1 of 2 done").waitFor();
     await shot("60-roadmap");
@@ -819,14 +819,14 @@ test.concurrent.each([
     await panel.getByText("Good enough when both eyes sit on one line.").waitFor();
     await shot("61-next-stage");
     await tab.reload();
-    await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).click();
+    await tab.getByRole("button", { name: /^Plans, \d+%/ }).click();
     await panel.getByRole("checkbox", { name: /Draw 5 heads/ }).waitFor();
     await panel.getByRole("button", { name: "Help me with this" }).click();
     await tab.getByText("You said: Help me with this task: Draw 5 heads").waitFor();
-    await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).click();
+    await tab.getByRole("button", { name: /^Plans, \d+%/ }).click();
     await panel.getByRole("button", { name: "Ask to change it" }).click();
     await panel.waitFor({ state: "hidden" });
-    expect(await tab.getByRole("textbox").inputValue()).toBe("Change my roadmap: ");
+    expect(await tab.getByRole("textbox").inputValue()).toMatch(/^Change my plan "[^"]+": $/);
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -936,7 +936,7 @@ test.concurrent.each([
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     await skip.click();
     await skip.click();
-    await tab.getByRole("region", { name: "Roadmap" }).waitFor();
+    await tab.getByRole("region", { name: /^Plan: / }).waitFor();
     await ask(tab, "Show me once more");
     await tab.getByRole("region", { name: "Hand from boxes" }).nth(2).waitFor();
     await shot("80-long");
@@ -1199,11 +1199,11 @@ test.concurrent(
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     await skip.click();
     await skip.click();
-    await tab.getByRole("button", { name: "Roadmap, draft" }).waitFor();
+    await tab.getByRole("button", { name: "Plans, draft" }).waitFor();
     await tab.getByText("It takes 10 minutes.").waitFor();
     await server.stop(true);
     await tab.getByText("This page connects again").waitFor();
-    await tab.getByRole("button", { name: "Roadmap, draft" }).click();
+    await tab.getByRole("button", { name: "Plans, draft" }).click();
     await tab
       .getByRole("dialog", { name: "Roadmap" })
       .getByRole("button", { name: "Mark as done" })
@@ -1245,10 +1245,10 @@ test.concurrent(
     await tab.getByRole("heading", { name: "Did I get you right?" }).waitFor();
     await tab.getByText("15 minutes a day").waitFor();
     await shot("97-did-i-get-you-right");
-    expect(await tab.getByRole("button", { name: "Roadmap, draft" }).count()).toBe(0);
+    expect(await tab.getByRole("button", { name: "Plans, draft" }).count()).toBe(0);
     await tab.getByRole("radio", { name: "Yes, make my roadmap" }).click();
     await send.click();
-    await tab.getByRole("button", { name: "Roadmap, draft" }).waitFor();
+    await tab.getByRole("button", { name: "Plans, draft" }).waitFor();
     expect(errors).toEqual([]);
     await server.stop(true);
   },
@@ -1303,7 +1303,7 @@ test.concurrent(
         const skip = tab.getByRole("button", { name: "Skip", exact: true });
         await skip.click();
         await skip.click();
-        await tab.getByRole("button", { name: "Roadmap, draft" }).waitFor();
+        await tab.getByRole("button", { name: "Plans, draft" }).waitFor();
         await tab.getByText("Trains: Hand control").waitFor();
         await shot("99-task-purpose");
         await ask(tab, "Show me how to draw a hand");
@@ -1332,8 +1332,8 @@ test.concurrent.each([
     const skip = tab.getByRole("button", { name: "Skip", exact: true });
     await skip.click();
     await skip.click();
-    const roadmap = tab.getByRole("region", { name: "Roadmap" });
-    const use = roadmap.getByRole("button", { name: "Use this roadmap" });
+    const roadmap = tab.getByRole("region", { name: /^Plan: / });
+    const use = roadmap.getByRole("button", { name: "Use this plan" });
     await roadmap.getByText("Built from 2 sources").waitFor();
     expect(await roadmap.getByRole("button", { name: "Keep my old one" }).count()).toBe(0);
     // Only the stage without a source is called a guess.
@@ -1345,19 +1345,19 @@ test.concurrent.each([
     // It is still a draft after a reload.
     await tab.reload();
     await use.click();
-    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await tab.getByRole("button", { name: "Plans, 0%" }).waitFor();
     expect(await use.count()).toBe(0);
     await roadmap.getByRole("button", { name: "Mark as done" }).first().click();
-    await tab.getByRole("button", { name: "Roadmap, 25%" }).waitFor();
+    await tab.getByRole("button", { name: "Plans, 25%" }).waitFor();
 
     // A new draft never costs the user the roadmap they had.
     await ask(tab, "interview");
     await skip.click();
     await skip.click();
-    await tab.getByRole("button", { name: "Roadmap, draft" }).waitFor();
+    await tab.getByRole("button", { name: "Plans, draft" }).waitFor();
     await tab.getByRole("button", { name: "Stop" }).waitFor({ state: "detached" });
     await roadmap.last().getByRole("button", { name: "Keep my old one" }).click();
-    await tab.getByRole("button", { name: "Roadmap, 25%" }).waitFor();
+    await tab.getByRole("button", { name: "Plans, 25%" }).waitFor();
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -1774,17 +1774,17 @@ test.concurrent.each([
     await skip.click();
     await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
     await skip.click();
-    await tab.getByRole("button", { name: "Use this roadmap" }).click();
-    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await tab.getByRole("button", { name: "Use this plan" }).click();
+    await tab.getByRole("button", { name: "Plans, 0%" }).waitFor();
     const question = tab.getByRole("region", { name: "Are you stuck?" });
     const comeBack = async (days: number) => {
       const db = new Database(join(dir, name, "library.db"));
-      db.run("UPDATE roadmaps SET movedAt = ?", [
+      db.run("UPDATE plans SET movedAt = ?", [
         new Date(Date.now() - days * 86_400_000).toISOString(),
       ]);
       db.close();
       await tab.reload();
-      await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).waitFor();
+      await tab.getByRole("button", { name: /^Plans, \d+%/ }).waitFor();
     };
     await comeBack(6);
     expect(await question.count()).toBe(0);
@@ -1811,7 +1811,7 @@ test.concurrent.each([
     await comeBack(20);
     expect(await question.count()).toBe(0);
 
-    await tab.getByRole("button", { name: /^Roadmap, \d+%/ }).click();
+    await tab.getByRole("button", { name: /^Plans, \d+%/ }).click();
     const panel = tab.getByRole("dialog", { name: "Roadmap" });
     await shot("121-stuck-button");
     await panel.getByRole("checkbox", { name: /Draw 20/ }).click();
@@ -1847,8 +1847,8 @@ test.concurrent.each([
     await skip.click();
     await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
     await skip.click();
-    await tab.getByRole("button", { name: "Use this roadmap" }).click();
-    const openRoadmap = tab.getByRole("button", { name: /^Roadmap, \d+%/ });
+    await tab.getByRole("button", { name: "Use this plan" }).click();
+    const openRoadmap = tab.getByRole("button", { name: /^Plans, \d+%/ });
     await openRoadmap.click();
     const panel = tab.getByRole("dialog", { name: "Roadmap" });
     // What was typed before stays, and picking another task does not pile up.
@@ -1896,10 +1896,10 @@ test.concurrent.each([
     await panel.getByRole("button", { name: "Close" }).click();
     await panel.waitFor({ state: "hidden" });
     // The agent never ticks after a review.
-    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await tab.getByRole("button", { name: "Plans, 0%" }).waitFor();
     await card.last().getByRole("button", { name: "Tick this task" }).click();
-    await card.last().getByText("Ticked on your roadmap.").waitFor();
-    await tab.getByRole("button", { name: "Roadmap, 25%" }).waitFor();
+    await card.last().getByText("Ticked on your plan.").waitFor();
+    await tab.getByRole("button", { name: "Plans, 25%" }).waitFor();
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -2621,8 +2621,8 @@ test.concurrent.each([320, 360])(
     await skip.click();
     await tab.getByRole("heading", { name: "What can you do today?" }).waitFor();
     await skip.click();
-    await tab.getByRole("button", { name: "Use this roadmap" }).click();
-    await tab.getByRole("button", { name: "Roadmap, 0%" }).waitFor();
+    await tab.getByRole("button", { name: "Use this plan" }).click();
+    await tab.getByRole("button", { name: "Plans, 0%" }).waitFor();
     await tab.getByRole("combobox", { name: "Model" }).click();
     await tab.getByRole("option", { name: /^Opus/ }).click();
     await tab.getByRole("combobox", { name: "Effort" }).click();
@@ -3310,6 +3310,52 @@ test.each([320, 360])(
         changes: [store.editTable(id, table.id, [], true)],
         chart: chart ? { number: "number", by: chart } : null,
       });
+    const longPlan = store.addPlan(id, {
+      goal: word.repeat(2),
+      learning: true,
+      draft: { old: null },
+      stages: ["one", "two"].map((stage) => ({
+        id: stage,
+        name: word,
+        result: link,
+        choice: link,
+        tasks: [
+          {
+            id: stage,
+            title: word.repeat(4),
+            how: link,
+            purpose: { trains: link, usedFor: word.repeat(3) },
+            minutes: 600,
+            day: "2027-01-01",
+            wait: link.slice(0, 80),
+            done: false,
+          },
+        ],
+      })),
+    });
+    const gone = store.addPlan(id, { goal: word.repeat(2), learning: false, stages: [] });
+    store.deletePlan(id, gone.id);
+    store.addPlan(id, {
+      goal: `${word} now`,
+      learning: false,
+      stages: [
+        {
+          id: "s",
+          name: "",
+          tasks: [
+            {
+              id: "late",
+              title: word.repeat(4),
+              day: "2026-12-31",
+              wait: word.repeat(2),
+              done: false,
+            },
+          ],
+        },
+      ],
+    });
+    for (const plan of [longPlan, gone])
+      cards.push({ kind: "roadmap", title: plan.goal, planId: plan.id });
     for (const [i, answer] of exercises.entries())
       cards.push({
         kind: "exercises",
@@ -3487,6 +3533,12 @@ test.each([320, 360])(
         },
       ],
       ["table chart", () => tab.getByRole("radio", { name: "Chart" }).click()],
+      ["plans", () => fromMenu(tab, "Plans")],
+      ["plan", () => tab.getByRole("dialog").getByRole("button", { name: /Draft/ }).click()],
+      [
+        "plan task",
+        () => tab.getByRole("dialog").getByRole("button", { name: "Change", exact: true }).click(),
+      ],
       ["about you", () => fromMenu(tab, "About you")],
       ["rules", () => fromMenu(tab, "Rules")],
       ["repeats", () => fromMenu(tab, "Repeats")],
@@ -3505,7 +3557,7 @@ test.each([320, 360])(
     const wide: Record<string, string[]> = {};
     for (const [name, show] of panels) {
       // These open on top of the one before.
-      if (!["source", "job", "table row", "table chart"].includes(name))
+      if (!["source", "job", "table row", "table chart", "plan", "plan task"].includes(name))
         while (await tab.getByRole("dialog").count()) {
           await tab.keyboard.press("Escape");
           await tab.waitForTimeout(400);
@@ -3949,3 +4001,111 @@ test("a pen draws with its pressure, and the hand beside it does not", async () 
   expect(reply && reply.by === "draw" && reply.ink[0]!.some((p) => p[2]! > 0.8)).toBe(true);
   await tab.close();
 }, 30_000);
+
+test.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "a plan for any goal is made by the agent and changed by hand (%i wide)",
+  async (width, height) => {
+    const name = `plans-${width}`;
+    const server = start(name);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "New flat", "Build");
+    const store = new Store(join(dir, name));
+    const { id } = store.spaces()[0]!;
+    const saved = (goal: string) => store.plans(id).find((p) => p.goal === goal)!;
+    const titles = (goal: string) =>
+      saved(goal).stages.map((s) => s.tasks.map((t) => t.title).join(", "));
+    await ask(tab, "Plan my move");
+    const card = tab.getByRole("region", { name: "Plan: Move to a new flat" });
+    await card.getByText("Look it over.").waitFor();
+    // Research, reviews and guesses are only for plans that teach.
+    expect(await card.getByText("My guess").count()).toBe(0);
+    expect(await card.getByRole("button", { name: "Review my work" }).count()).toBe(0);
+    await shot("90-plan-draft");
+    await card.getByRole("button", { name: "Use this plan" }).click();
+    await tab.getByRole("button", { name: "Plans, 1 late" }).waitFor();
+    await ask(tab, "List what to ask the owner");
+    await tab.getByRole("region", { name: "Plan: Ask the owner" }).waitFor();
+    await ask(tab, "The owner sent the contract");
+    await tab.getByText("It no longer waits.").waitFor();
+    await tab.getByRole("button", { name: "Plan updated" }).click();
+    const panel = tab.getByRole("dialog");
+    await panel.getByRole("heading", { name: "Move to a new flat" }).waitFor();
+    expect(titles("Move to a new flat")[0]).toBe(
+      "Send proof of income, Sign the contract, Read the contract",
+    );
+    await shot("91-plan");
+
+    // Changed by hand, with a day, and moved to the next part.
+    await panel.getByRole("button", { name: /^Read the contract/ }).click();
+    // The task that was open closes first.
+    await panel.getByText("The last three payslips").waitFor({ state: "detached" });
+    await panel.getByRole("button", { name: "Change", exact: true }).click();
+    const form = panel.getByRole("form", { name: "Change Read the contract" });
+    await form.getByRole("textbox", { name: "Task" }).fill("Read every page");
+    await form.getByLabel("Day it has to be done").fill("2030-01-31");
+    await form.getByRole("textbox", { name: "Waits until" }).fill("the translation is here");
+    await shot("92-plan-task");
+    await form.getByRole("button", { name: "Save" }).click();
+    await panel.getByText("Waits until the translation is here").waitFor();
+    await until(() => titles("Move to a new flat")[0]!.endsWith("Read every page"));
+    await panel.getByRole("button", { name: "Change", exact: true }).click();
+    await panel.getByRole("button", { name: "Move to the next part" }).click();
+    await until(() => titles("Move to a new flat")[1]!.endsWith("Read every page"));
+    await tab.getByRole("button", { name: "Undo" }).click();
+    await until(() => titles("Move to a new flat")[0]!.endsWith("Read every page"));
+
+    // Several tasks in a row stay in order, also when typed faster than they are saved.
+    await panel.getByRole("button", { name: "Add a task" }).first().click();
+    const added = panel.getByRole("textbox", { name: "New task" });
+    for (const title of ["Buy boxes", "Tell the bank"]) {
+      await added.fill(title);
+      await added.press("Enter");
+    }
+    await until(() => titles("Move to a new flat")[0]!.endsWith("Buy boxes, Tell the bank"));
+    await panel.getByRole("button", { name: "Done", exact: true }).click();
+
+    await panel.getByRole("button", { name: "All plans" }).click();
+    const coming = panel.getByRole("region", { name: "Coming up" });
+    await coming.getByText(/^Late/).waitFor();
+    await shot("93-plans");
+    expect(await tooWide(tab)).toEqual([]);
+    await coming.getByRole("checkbox", { name: "Done: Send proof of income" }).click();
+    await coming.getByText("Send proof of income").waitFor({ state: "detached" });
+    await until(() => saved("Move to a new flat").stages[0]!.tasks[0]!.done);
+
+    // One made by hand starts empty, as a plain list.
+    await panel.getByRole("button", { name: "New plan" }).click();
+    await panel.getByRole("textbox", { name: "What do you want to reach?" }).fill("Trip to Kyoto");
+    await panel.getByRole("button", { name: "Make it" }).click();
+    await panel.getByRole("heading", { name: "Trip to Kyoto" }).waitFor();
+    await panel.getByRole("button", { name: "Add a task" }).click();
+    await panel.getByRole("textbox", { name: "New task" }).fill("Book the train");
+    await panel.getByRole("button", { name: "Add", exact: true }).click();
+    await panel.getByText("Book the train").waitFor();
+    await panel.getByRole("button", { name: "Done", exact: true }).click();
+    await panel.getByRole("button", { name: "Add a part" }).click();
+    await panel.getByRole("textbox", { name: "Name of the new part" }).fill("Day one");
+    await panel.getByRole("button", { name: "Add", exact: true }).click();
+    await panel.getByRole("button", { name: /^.*Day one/ }).waitFor();
+    await until(() => saved("Trip to Kyoto").stages.length === 2);
+    expect(saved("Trip to Kyoto").stages.map((s) => s.name)).toEqual(["To do", "Day one"]);
+    await shot("94-plan-by-hand");
+
+    // Deleted, then back from the list after a reload.
+    await panel.getByRole("button", { name: "Rename or delete" }).click();
+    await panel.getByRole("button", { name: "Delete", exact: true }).first().click();
+    await panel.getByText("Recently deleted").waitFor();
+    await tab.reload();
+    await fromMenu(tab, "Plans");
+    await panel.getByRole("button", { name: "Restore Trip to Kyoto" }).click();
+    await panel.getByRole("button", { name: /^Trip to Kyoto/ }).waitFor();
+    expect(titles("Trip to Kyoto")).toEqual(["Book the train", ""]);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);

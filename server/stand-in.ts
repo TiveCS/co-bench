@@ -3,7 +3,7 @@ import { isGemini, EFFORTS } from "../shared/types.ts";
 import type { ModelOption } from "../shared/types.ts";
 import type { Card } from "../shared/cards.ts";
 import type { JobInput } from "../shared/jobs.ts";
-import type { Roadmap, RoadmapPlan } from "../shared/roadmap.ts";
+import { type PlanInput, tasksOf } from "../shared/plans.ts";
 import { type Agent, AgentError, type GeminiAccount, LimitError } from "./agent.ts";
 import { ExercisesInput, type ItemInput } from "../shared/exercises.ts";
 import { Gone, type Look, type Reader, Unreadable } from "./reader.ts";
@@ -528,7 +528,8 @@ const CHECK: Card = {
   ],
 };
 
-const PLAN: RoadmapPlan = {
+const PLAN: PlanInput = {
+  learning: true,
   goal: "Draw my own anime character",
   stages: [
     {
@@ -575,6 +576,33 @@ const PLAN: RoadmapPlan = {
     },
   ],
 };
+
+const inDays = (days: number) =>
+  new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const moving = (): PlanInput => ({
+  goal: "Move to a new flat",
+  learning: false,
+  stages: [
+    {
+      name: "Paperwork",
+      tasks: [
+        {
+          title: "Send proof of income",
+          day: inDays(-1),
+          how: "The last three payslips, as one PDF.",
+        },
+        { title: "Sign the contract", day: inDays(5), wait: "the owner sends it" },
+      ],
+    },
+    {
+      name: "The move",
+      tasks: [
+        { title: "Compare three moving firms", day: inDays(9) },
+        { title: "Pack the kitchen last" },
+      ],
+    },
+  ],
+});
 
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
@@ -720,6 +748,7 @@ export const standIn = (pause = 700): Agent => ({
     onUsage,
   }) {
     const step = () => wait(pause, undefined, { signal });
+    const plans = () => tools.plans();
     const write = async (answer: string) => {
       for (const { index } of answer.matchAll(/\s/g)) {
         onText(answer.slice(0, index));
@@ -1007,7 +1036,8 @@ export const standIn = (pause = 700): Agent => ({
         read.push(saved.match(/with id ([\w-]+)/)![1]!);
       }
       const [lines, heads, ...later] = PLAN.stages;
-      tools.setRoadmap(
+      const old = plans().find((p) => p.learning);
+      tools.setPlan(
         {
           ...PLAN,
           stages: [
@@ -1020,20 +1050,50 @@ export const standIn = (pause = 700): Agent => ({
             ...later,
           ],
         },
-        { startOver: true },
+        { ...(old && { id: old.id }), startOver: true },
       );
       return write("Today, draw 20 straight lines. It takes 10 minutes.");
     }
+    if (question === "Plan my move") {
+      await step();
+      tools.setPlan(moving());
+      return write(
+        "The contract decides the rest. I am least sure how long the moving firms need.",
+      );
+    }
+    if (question === "The owner sent the contract") {
+      await step();
+      const plan = plans().find((p) => p.goal === "Move to a new flat")!;
+      const task = tasksOf(plan).find((t) => t.wait)!;
+      tools.changePlan({
+        id: plan.id,
+        change: [{ id: task.id, wait: "" }],
+        add: [{ title: "Read the contract", stage: "Paperwork" }],
+      });
+      return write("It no longer waits. I did not tick it, because you have not signed yet.");
+    }
+    if (question === "List what to ask the owner") {
+      await step();
+      tools.setPlan({
+        goal: "Ask the owner",
+        learning: false,
+        stages: [
+          { name: "", tasks: [{ title: "Are pets fine?" }, { title: "Who pays the water?" }] },
+        ],
+      });
+      return write("Two to start with.");
+    }
     if (question.startsWith("I drew the lines")) {
       await step();
-      const { stages } = JSON.parse(tools.roadmap()) as Roadmap;
-      tools.tickTasks([stages[0]!.tasks[0]!.id], true);
+      const [plan] = plans();
+      tools.changePlan({ id: plan!.id, change: [{ id: tasksOf(plan!)[0]!.id, done: true }] });
       return write("Nice. Boxes are next.");
     }
     if (question.startsWith("Review my work")) {
       await step();
-      const roadmap = JSON.parse(tools.roadmap()) as Roadmap | null;
-      const task = roadmap?.stages.flatMap((s) => s.tasks).find((t) => question.includes(t.title));
+      const task = plans()
+        .flatMap(tasksOf)
+        .find((t) => question.includes(t.title));
       if (!attachments.length)
         return write("Send me a photo of it. I can't judge what I don't see.");
       const before = task && (await tools.lastWork(task.id));
