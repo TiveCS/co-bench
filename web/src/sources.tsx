@@ -50,6 +50,7 @@ import {
   MorphDialogTitle,
   MorphDialogTrigger,
 } from "@/components/ui/morph-dialog";
+import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
 import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { folderName, isInFolder, tidyFolder, topFolder } from "../../shared/folders.ts";
@@ -58,6 +59,7 @@ import { type Adding, AddSources } from "./adding.tsx";
 import { api } from "./api.ts";
 import { CardView } from "./cards.tsx";
 import { PageChapters } from "./chapters.tsx";
+import { WhereButton } from "./go-to-source.tsx";
 import { FolderPicker } from "./folder-picker.tsx";
 import { Inbox } from "./inbox.tsx";
 import { hasLabels, LabelEditor, LabelFilter } from "./label-filter.tsx";
@@ -143,12 +145,15 @@ export function SourceCard({
   const [open, setOpen] = useState(false);
   const link = opens(source);
   const pictures = picturesOf(source);
-  const image = source.hasImage && (
+  const [broken, setBroken] = useState(false);
+  const image = source.hasImage && !broken && (
     <MorphDialogImage aspect="8 / 5">
       <img
         src={api.image(source)}
         alt=""
-        className={`size-full object-cover ${source.pages ? "object-top" : ""}`}
+        onError={() => setBroken(true)}
+        // What a card shows is often a drawing with words at its edge, so it is never cut off.
+        className={`size-full ${source.cardId ? "bg-white object-contain" : `object-cover ${source.pages ? "object-top" : ""}`}`}
       />
     </MorphDialogImage>
   );
@@ -167,12 +172,14 @@ export function SourceCard({
           </span>
         </MorphDialogTrigger>
         <MorphDialogContent width={520}>
-          {!!pictures.length && (
+          {!!pictures.length && !broken && (
             <MorphDialogImage aspect="8 / 5">
               <PictureCarousel
                 label={`Pictures of ${source.title}`}
                 pictures={pictures}
-                cover={source.hasImage && !source.pages ? "object-cover" : undefined}
+                cover={
+                  source.hasImage && !source.pages && !source.cardId ? "object-cover" : undefined
+                }
               />
             </MorphDialogImage>
           )}
@@ -225,7 +232,8 @@ export function SourceCard({
                   </Button>
                 )}
               </div>
-              {source.here && mover}
+              {source.here &&
+                (mover ?? <WhereButton source={source} onGo={() => setOpen(false)} />)}
             </MorphDialogFade>
           </div>
         </MorphDialogContent>
@@ -295,7 +303,12 @@ function FolderCard({
           className={`grid aspect-[8/5] gap-0.5 overflow-hidden rounded-lg ${covers.length > 1 ? "grid-cols-2" : ""}`}
         >
           {covers.map((s) => (
-            <img key={s.id} src={api.image(s)} alt="" className="size-full min-h-0 object-cover" />
+            <img
+              key={s.id}
+              src={api.image(s)}
+              alt=""
+              className="size-full min-h-0 bg-white object-cover"
+            />
           ))}
         </span>
       )}
@@ -307,6 +320,14 @@ function FolderCard({
     </button>
   );
 }
+
+const bringIntoView = (el: HTMLElement | null) => {
+  // The panel slides in and the cards find their places first.
+  const wait = setTimeout(() => el?.scrollIntoView({ block: "center", behavior: "smooth" }), 350);
+  return () => clearTimeout(wait);
+};
+
+const ALL_TYPES = "All types";
 
 export type LibraryView = "library" | "inbox" | "add";
 
@@ -326,6 +347,7 @@ export function Library({
   onMove,
   onLabel,
   onAsk,
+  target,
 }: {
   spaceId: string;
   sources: Source[];
@@ -343,6 +365,8 @@ export function Library({
   onMove: (sources: Source[], folder: string | null) => void;
   onLabel: (sources: Source[], label: string, on: boolean) => void;
   onAsk: (question: string) => void;
+  /** The source to open the library at. Each press is a new one. */
+  target: { id: string } | null;
 }) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -387,6 +411,20 @@ export function Library({
     ),
   ].map(([id, held]) => ({ id, inside: held }));
   const [picked, setPicked] = useState<string[]>([]);
+  const [type, setType] = useState<string | null>(null);
+  // Whatever was open, searched or ticked before would hide the source to go to.
+  const [went, setWent] = useState(target);
+  if (target !== went) {
+    setWent(target);
+    const source = target && sources.find((s) => s.id === target.id);
+    if (source) {
+      setOpened(source.folder);
+      setQuery("");
+      setPicked([]);
+      setType(null);
+      setTicked(null);
+    }
+  }
   // A search always looks through every folder.
   const searching = !!wanted && !!hits;
   const scope = searching ? hits : inside.map((source) => ({ source, excerpt: "" }));
@@ -394,11 +432,30 @@ export function Library({
   const labels = picked.filter((l) =>
     [...sources, ...scope.map((hit) => hit.source)].some((s) => s.labels.includes(l)),
   );
-  // Without a search or a label, sources in other folders stay in their folders.
-  const browsing = !searching && !labels.length;
+  const types = Map.groupBy(
+    scope.map((hit) => hit.source).filter((s) => hasLabels(s, labels)),
+    (s) => kindOf(s).name,
+  );
+  // The picked one stays in the list when a search leaves nothing of it, so it can be changed.
+  const typeItems = [
+    { value: ALL_TYPES, label: ALL_TYPES, hint: undefined },
+    ...[...new Set([...types.keys(), ...(type ? [type] : [])])].toSorted().map((name) => ({
+      value: name,
+      label: name,
+      hint: types.get(name)?.length ?? 0,
+    })),
+  ];
+  const ofType = (source: Source) => !type || kindOf(source).name === type;
+  const filters = [...labels, ...(type ? [type] : [])];
+  const clear = () => {
+    setPicked([]);
+    setType(null);
+  };
+  // Without a search or a filter, sources in other folders stay in their folders.
+  const browsing = !searching && !filters.length;
   const shown = scope
     .filter(({ source }) =>
-      browsing ? source.folder === (folder ?? null) : hasLabels(source, labels),
+      browsing ? source.folder === (folder ?? null) : hasLabels(source, labels) && ofType(source),
     )
     .map((hit) => ({ id: hit.source.id, ...hit }));
   const places = [...new Set(names.flatMap((name) => [topFolder(name), name]))].toSorted();
@@ -414,7 +471,12 @@ export function Library({
   const results = (found: typeof shown) => (
     <Masonry items={found} height={(hit) => (hit.source.hasImage ? 3 : 1)}>
       {({ source, excerpt }) => (
-        <div className="flex flex-col gap-1">
+        <div
+          // It comes into view once it is there, also when the library was closed.
+          ref={browsing && source.id === target?.id ? bringIntoView : undefined}
+          data-target={(browsing && source.id === target?.id) || undefined}
+          className="flex flex-col gap-1 rounded-xl data-target:ring-2 data-target:ring-info data-target:ring-offset-4 data-target:ring-offset-raised"
+        >
           <Tickable
             source={source}
             ticked={ticked}
@@ -455,12 +517,7 @@ export function Library({
               }
             />
           </Tickable>
-          {!browsing && source.folder && (
-            <p className="flex items-center gap-1.5 px-3 text-[14px] leading-5 text-fg-2">
-              <FolderIcon size={16} className="shrink-0" aria-hidden />
-              <span className="min-w-0 truncate">{source.folder}</span>
-            </p>
-          )}
+          {!browsing && source.folder && source.here && <WhereButton source={source} />}
           {excerpt && (
             <p className="px-3 pb-2 text-[14px] leading-5 text-fg-2">
               <HighlightMatch text={excerpt} query={wanted} />
@@ -508,7 +565,7 @@ export function Library({
                 </Button>
               </div>
               <LabelFilter
-                sources={scope.map((hit) => hit.source)}
+                sources={scope.map((hit) => hit.source).filter(ofType)}
                 picked={labels}
                 showsFolders={!searching}
                 onPick={setPicked}
@@ -522,6 +579,24 @@ export function Library({
                   >
                     {`Inbox, ${inbox.length}`}
                   </Button>
+                )}
+                {(typeItems.length > 2 || type) && (
+                  <div className="w-36">
+                    <Select
+                      items={typeItems}
+                      value={type ?? ALL_TYPES}
+                      onValueChange={(next) => setType(next === ALL_TYPES ? null : next)}
+                    >
+                      <SelectTrigger aria-label="Type" />
+                      <SelectPopup alignItemWithTrigger={false}>
+                        {typeItems.map(({ value, label, hint }) => (
+                          <SelectItem key={value} value={value} hint={hint}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
                 )}
                 {!ticked && !!sources.length && (
                   <Button leadingIcon={<CheckSquareIcon size={16} />} onClick={() => setTicked([])}>
@@ -562,16 +637,16 @@ export function Library({
                   {results(shown.filter((hit) => !hit.source.here))}
                 </section>
               )}
-              {!shown.length && !!labels.length && (
+              {!shown.length && !!filters.length && (
                 <EmptyState
                   variant="no-results"
-                  heading={`Nothing here with ${labels.join(" and ")}`}
+                  heading={`Nothing here with ${filters.join(" and ")}`}
                 >
-                  <Button onClick={() => setPicked([])}>Clear labels</Button>
+                  <Button onClick={clear}>Clear filters</Button>
                 </EmptyState>
               )}
               {!shown.length &&
-                !labels.length &&
+                !filters.length &&
                 (searching || !sources.length) &&
                 (wanted ? (
                   <EmptyState

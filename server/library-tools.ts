@@ -823,7 +823,9 @@ export class LibraryTools {
       card,
       (id, number) => {
         const source = this.#store.source(this.#spaceId, id);
-        return !!source && (number ? hasPicture(source, number) : source.hasImage);
+        return (
+          !!source && (number ? hasPicture(source, number) : source.hasImage && !source.cardId)
+        );
       },
       (character) => !!strokesOf(character),
     );

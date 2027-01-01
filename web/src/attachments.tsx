@@ -76,7 +76,7 @@ export function Attachments({ turn }: { turn: Turn }) {
             <LightboxTrigger
               index={0}
               className="max-w-[85%] self-end rounded-xl"
-              imgClassName="max-h-60 w-auto max-w-full object-contain"
+              imgClassName="max-h-60 w-auto max-w-full object-contain!"
             />
           ) : (
             <PictureGroup names={images.map((a) => a.name)} />

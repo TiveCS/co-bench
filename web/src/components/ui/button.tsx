@@ -205,7 +205,7 @@ function Content({
 
   return (
     // In a group the whole button can't shrink without tearing the border, so its content squashes instead.
-    <span className="grid place-items-center transition-[scale] duration-100 ease-out-quart in-data-[slot=button-group]:group-active/button:scale-[0.95]">
+    <span className="grid min-w-0 grid-cols-[minmax(0,auto)] place-items-center transition-[scale] duration-100 ease-out-quart in-data-[slot=button-group]:group-active/button:scale-[0.95]">
       {/* Holds room for the busy row, so the button is as wide as the longer of the two. */}
       <span aria-hidden className={cn("invisible col-start-1 row-start-1 inline-flex items-center", gap)}>
         <span className={size === "sm" ? "size-3.5" : "size-4"} />
@@ -214,7 +214,7 @@ function Content({
       <motion.span
         // With busy text showing, the idle label steps out of the accessible name too.
         aria-hidden={(busy && !!loadingText) || undefined}
-        className={cn("col-start-1 row-start-1 inline-flex min-w-0 items-center", gap)}
+        className={cn("col-start-1 row-start-1 inline-flex max-w-full min-w-0 items-center", gap)}
         initial={false}
         animate={busy ? away : here}
         transition={t}
@@ -224,7 +224,7 @@ function Content({
             {leadingIcon}
           </span>
         )}
-        <span>{children}</span>
+        <span className="min-w-0">{children}</span>
         {trailingIcon && (
           <span aria-hidden className="inline-flex shrink-0">
             {trailingIcon}

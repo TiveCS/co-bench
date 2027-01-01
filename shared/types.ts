@@ -30,6 +30,7 @@ export type Source = {
   folder: string | null;
   /** Whether the text (or transcript) was saved, not only the link. */
   hasCopy: boolean;
+  /** For a kept card, whether anything in it has a picture. */
   hasImage: boolean;
   /** The pictures inside a saved page, in reading order. Its text points at them as picture:1, picture:2 and so on. */
   pictures: Picture[];
@@ -291,7 +292,7 @@ export type SpaceSummary = {
   /** The largest first. */
   folders: { name: string; sources: number }[];
   /** A few sources with a picture, newest first. */
-  covers: Pick<Source, "id" | "spaceId">[];
+  covers: Pick<Source, "id" | "spaceId" | "cardId">[];
   inbox: number;
   plans: Plan[];
   usedAt: string | null;

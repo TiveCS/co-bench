@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Card, KeptCard } from "../shared/cards.ts";
+import type { Card, CardOf, KeptCard } from "../shared/cards.ts";
 import { comingUp, editPlan, type PlanEdit, tasksOf } from "../shared/plans.ts";
 import { z } from "zod";
 import { TeachingInput } from "../shared/teaching.ts";
@@ -215,6 +215,30 @@ test("a card is kept once, found by its words, and replaced by a newer one", () 
   expect(store.sources(space)).toHaveLength(1);
   expect(store.keptCard(kept!)).toEqual(map("Boxes") as KeptCard);
   expect(() => tools.saveCard({ ...about, id: `${turn.id}:9` })).toThrow("No card");
+});
+
+test("a kept card is shown by the first picture in it", async () => {
+  const turn = startTurn(store, space, "how?", []);
+  const keep = (steps: CardOf<"steps">["steps"]) =>
+    store.keepCard(space, store.addCard(turn, { kind: "steps", title: "Head", steps }), {
+      reason: "R",
+      labels: [],
+      folder: null,
+    })!;
+  const drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"/>';
+  const bytes = new Uint8Array([1, 2, 3]);
+  const cover = store.saveSource(space, { ...source({}), image: { bytes, type: "image/png" } });
+  const plain = keep([{ title: "One", text: "Only words" }]);
+  const drawn = keep([
+    { title: "One", text: "Only words" },
+    { title: "Two", text: "Drawn", drawing },
+  ]);
+  const borrowed = keep([{ title: "One", text: "From a lesson", sourceId: cover.id }]);
+  expect([plain, drawn, borrowed].map((s) => s.hasImage)).toEqual([false, true, true]);
+  expect(await store.image(plain)).toBeNull();
+  const shown = (await store.image(drawn))!;
+  expect([shown.type, new TextDecoder().decode(shown.bytes)]).toEqual(["image/svg+xml", drawing]);
+  expect((await store.image(borrowed))!.type).toBe("image/png");
 });
 
 test("the library survives a restart, and an unfinished answer is marked as stopped", () => {

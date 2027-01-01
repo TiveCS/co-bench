@@ -72,6 +72,7 @@ import { Cards, type OpenSource } from "./cards.tsx";
 import { SpaceMenu } from "./space-menu.tsx";
 import { PurposeList } from "./space-purpose.tsx";
 import { chapterOf, Chapters, DayStart } from "./chapters.tsx";
+import { GoToSource, WhereButton } from "./go-to-source.tsx";
 import { ModelChoice, useChoice, withGemini } from "./choice.tsx";
 import { GeminiSignIn, useSigningIn } from "./gemini-sign-in.tsx";
 import { useDraft } from "./draft.ts";
@@ -549,6 +550,11 @@ function SpaceScreen({
   const [palette, setPalette] = useState(false);
   const [managing, setManaging] = useState(false);
   const [library, setLibrary] = useState<LibraryView | null>(startInLibrary ? "library" : null);
+  const [target, setTarget] = useState<{ id: string } | null>(null);
+  const goToSource = useCallback((id: string) => {
+    setTarget({ id });
+    setLibrary("library");
+  }, []);
   /** The id of a plan, or "all" for the list of them. */
   const [planShown, setPlanShown] = useState<string | null>(null);
   const [profile, setProfile] = useState(false);
@@ -1128,7 +1134,7 @@ function SpaceScreen({
   };
   /** Exercises that wait for an answer come before new ones. */
   const hasOpenExercises = [...exerciseCards.values()].at(-1)?.outcomes.includes(null);
-  const kept = new Set(view?.sources.map((s) => s.cardId));
+  const kept = new Map(view?.sources.map((s) => [s.cardId, s]));
 
   const purpose = view?.space.purpose ?? space.purpose;
   const suggestions = [
@@ -1396,454 +1402,462 @@ function SpaceScreen({
   );
 
   return (
-    <AskAbout value={askAbout}>
-      <div className="flex h-dvh flex-col bg-page text-fg">
-        <header className="flex items-center justify-between gap-3 px-4 py-3">
-          <div className="flex min-w-0 max-w-72 flex-1 items-center gap-1">
-            <IconButton
-              label="All spaces"
-              tooltipSide="bottom"
-              className="max-sm:hidden"
-              onClick={onOverview}
-            >
-              <SquaresFourIcon size={18} />
-            </IconButton>
-            <WorkspaceSwitcher
-              compact
-              shortcut={false}
-              aria-label="Space"
-              // A phone needs the room for the name itself.
-              className="max-sm:[&>span:first-child]:hidden"
-              workspaces={spaces}
-              value={space.id}
-              onValueChange={onSelect}
-              onCreate={onCreate}
-            />
-          </div>
-          <div className="flex shrink-0 gap-1 sm:gap-2">
-            {!!view?.plans.length && (
+    <GoToSource value={goToSource}>
+      <AskAbout value={askAbout}>
+        <div className="flex h-dvh flex-col bg-page text-fg">
+          <header className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="flex min-w-0 max-w-72 flex-1 items-center gap-1">
+              <IconButton
+                label="All spaces"
+                tooltipSide="bottom"
+                className="max-sm:hidden"
+                onClick={onOverview}
+              >
+                <SquaresFourIcon size={18} />
+              </IconButton>
+              <WorkspaceSwitcher
+                compact
+                shortcut={false}
+                aria-label="Space"
+                // A phone needs the room for the name itself.
+                className="max-sm:[&>span:first-child]:hidden"
+                workspaces={spaces}
+                value={space.id}
+                onValueChange={onSelect}
+                onCreate={onCreate}
+              />
+            </div>
+            <div className="flex shrink-0 gap-1 sm:gap-2">
+              {!!view?.plans.length && (
+                <Button
+                  variant="ghost"
+                  onClick={() => setPlanShown(view.plans.length > 1 ? "all" : view.plans[0]!.id)}
+                  leadingIcon={<PathIcon size={16} />}
+                >
+                  <span>
+                    <span className="max-sm:sr-only">Plans, </span>
+                    {plansText(view.plans, today)}
+                  </span>
+                </Button>
+              )}
+              {hasJobs && (
+                <Button
+                  variant="ghost"
+                  // A phone has it in the menu.
+                  className="max-sm:hidden"
+                  leadingIcon={<BriefcaseIcon size={16} />}
+                  onClick={() => setJobsOpen(true)}
+                >
+                  {`Jobs, ${view?.jobs.filter((j) => placeOf(j) === "new").length}`}
+                </Button>
+              )}
+              {(account || usesGemini) && (
+                <Button
+                  variant="ghost"
+                  aria-label={[
+                    usesGemini ? "Gemini usage" : "Usage",
+                    ...(limits ?? []).map((l) => `${l.label} ${l.usedPercent}%`),
+                  ].join(", ")}
+                  className="max-sm:px-1"
+                  leadingIcon={limits?.length ? undefined : <GaugeIcon size={16} />}
+                  onClick={() => {
+                    onUsageChange();
+                    if (gemini?.state === "ok") onCheckGeminiLimits();
+                    setUsage(true);
+                  }}
+                >
+                  {limits?.length ? (
+                    <LimitsNow limits={limits} provider={usesGemini ? "Gemini" : null} />
+                  ) : (
+                    "Usage"
+                  )}
+                </Button>
+              )}
               <Button
-                variant="ghost"
-                onClick={() => setPlanShown(view.plans.length > 1 ? "all" : view.plans[0]!.id)}
-                leadingIcon={<PathIcon size={16} />}
+                variant="secondary"
+                leadingIcon={<BooksIcon size={16} />}
+                onClick={() => setLibrary("library")}
               >
                 <span>
-                  <span className="max-sm:sr-only">Plans, </span>
-                  {plansText(view.plans, today)}
+                  <span className="max-sm:sr-only">Library, </span>
+                  {view?.sources.length ?? 0}
                 </span>
               </Button>
-            )}
-            {hasJobs && (
-              <Button
-                variant="ghost"
-                // A phone has it in the menu.
-                className="max-sm:hidden"
-                leadingIcon={<BriefcaseIcon size={16} />}
-                onClick={() => setJobsOpen(true)}
-              >
-                {`Jobs, ${view?.jobs.filter((j) => placeOf(j) === "new").length}`}
-              </Button>
-            )}
-            {(account || usesGemini) && (
-              <Button
-                variant="ghost"
-                aria-label={[
-                  usesGemini ? "Gemini usage" : "Usage",
-                  ...(limits ?? []).map((l) => `${l.label} ${l.usedPercent}%`),
-                ].join(", ")}
-                className="max-sm:px-1"
-                leadingIcon={limits?.length ? undefined : <GaugeIcon size={16} />}
-                onClick={() => {
-                  onUsageChange();
-                  if (gemini?.state === "ok") onCheckGeminiLimits();
-                  setUsage(true);
+              <SpaceMenu
+                space={space}
+                purpose={purpose}
+                onPurpose={(next) => {
+                  const move = async () => {
+                    await api.setPurpose(space.id, next);
+                    toast.add({
+                      title: `This space is now for: ${PURPOSE_TEXT[next].name}`,
+                      description: "It counts from your next question.",
+                    });
+                  };
+                  change(move());
                 }}
-              >
-                {limits?.length ? (
-                  <LimitsNow limits={limits} provider={usesGemini ? "Gemini" : null} />
-                ) : (
-                  "Usage"
-                )}
-              </Button>
-            )}
-            <Button
-              variant="secondary"
-              leadingIcon={<BooksIcon size={16} />}
-              onClick={() => setLibrary("library")}
-            >
-              <span>
-                <span className="max-sm:sr-only">Library, </span>
-                {view?.sources.length ?? 0}
-              </span>
-            </Button>
-            <SpaceMenu
-              space={space}
-              purpose={purpose}
-              onPurpose={(next) => {
-                const move = async () => {
-                  await api.setPurpose(space.id, next);
-                  toast.add({
-                    title: `This space is now for: ${PURPOSE_TEXT[next].name}`,
-                    description: "It counts from your next question.",
-                  });
-                };
-                change(move());
-              }}
-              onProfile={() => setProfile(true)}
-              onRules={() => setRulesOpen(true)}
-              onRepeats={() => setRepeatsOpen(true)}
-              due={due.length}
-              onPractice={() => setPracticing(true)}
-              onPlans={() => setPlanShown("all")}
-              onFeedback={() => setFeedbackOpen(true)}
-              onTables={() => setTableShown("all")}
-              onJobs={hasJobs ? () => setJobsOpen(true) : undefined}
-              onOverview={onOverview}
-              onDelete={onDelete}
-              describe={message}
-            />
-          </div>
-        </header>
-        {!view && <div className="mx-auto w-full max-w-[680px] p-4">{problem}</div>}
-        {view && !turns.length && (
-          <Home title={PURPOSE_TEXT[purpose].title} notices={notices}>
-            {prompt}
-          </Home>
-        )}
-        {!!turns.length && (
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            {/* The conversation and the prompt share one scroller, so its scrollbar runs to the bottom of the window.
-          "relative" keeps hidden screen reader text in here. Without it, that text makes the whole page scroll. */}
-            <div
-              ref={scroller}
-              data-conversation
-              style={{ "--dock": `${dock}px` } as React.CSSProperties}
-              className="relative [container-type:size] min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-            >
-              {/* Moving with the Tab key never lands behind the prompt. On the scroller itself, this would move the page while you type. */}
-              <main className="px-4 [&_:focus-visible]:scroll-mb-(--dock)">
-                <AskSelection className="mx-auto flex max-w-[680px] flex-col gap-8 pt-4">
-                  {turns.map((turn, i) => (
-                    <section
-                      key={turn.id}
-                      {...chapterOf(turn)}
-                      ref={i === turns.length - 1 ? last : undefined}
-                      // The newest question fills the screen, so it stays at the top while its answer grows.
-                      className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
-                    >
-                      <DayStart turn={turn} before={turns[i - 1]} />
-                      {/* A drawn answer is on its exercise already. */}
-                      {!turn.about.some((s) => s.kind === "answers") && <Attachments turn={turn} />}
-                      <SentSubjects
-                        spaceId={space.id}
-                        about={turn.about}
-                        open={({ kind, sourceId, text }) =>
-                          kind === "answers" && exerciseCards.has(text)
-                            ? () => document.getElementById(cardElement(text))?.scrollIntoView()
-                            : sourceId === null
-                              ? undefined
-                              : openSource(sourceId)
-                        }
-                      />
-                      {turn.steps[0]?.kind === "skill" && (
-                        <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
-                          <SkillIcon name={turn.steps[0].detail} />
-                          {skillTitle(turn.steps[0].detail)}
-                        </p>
-                      )}
-                      {turn.workers.map((w) => (
-                        <Button
-                          key={w.id}
-                          size="sm"
-                          className="max-w-full self-start"
-                          leadingIcon={<UsersThreeIcon size={16} />}
-                          onClick={() => setReport(w)}
-                        >
-                          <span className="truncate">{`Done: ${w.title}`}</span>
-                        </Button>
-                      ))}
-                      {turn.repeat && (
-                        <Button
-                          size="sm"
-                          className="max-w-full self-start"
-                          leadingIcon={<RepeatIcon size={16} />}
-                          onClick={() => setRepeatsOpen(true)}
-                        >
-                          <span className="truncate">{turn.repeat.title}</span>
-                        </Button>
-                      )}
-                      {turn.question && !turn.repeat && (
-                        <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
-                          <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
-                            {turn.question}
-                          </p>
-                          {turn.startedAt && (
-                            <p className="mt-1 text-end text-[13px] text-fg-2 tabular">
-                              {timeTitle(turn.startedAt)}
-                            </p>
-                          )}
-                        </Arrive>
-                      )}
-                      {turn.about.map(({ kind, text }) => {
-                        const card = kind === "answers" && exerciseCards.get(text);
-                        return (
-                          card && (
-                            <Results
-                              key={text}
-                              id={text}
-                              card={card}
-                              judging={turn.status === "running"}
-                              withReasons
-                            />
-                          )
-                        );
-                      })}
-                      <Reply
-                        exercises={exercises}
-                        turn={turn}
-                        fresh={!before?.has(turn.id)}
-                        onRead={setReading}
-                        onShelve={(s, on) => shelve([s], on)}
-                        kept={kept}
-                        onKeep={(at) => change(api.keepCard(turn, at))}
-                        onProfile={() => setProfile(true)}
-                        onPlan={(goal) =>
-                          setPlanShown(view?.plans.find((p) => p.goal === goal)?.id ?? "all")
-                        }
-                        planOf={planOf}
-                        onInbox={() => setLibrary("inbox")}
-                        onJobs={
-                          hasJobs &&
-                          (turn.steps.some((s) => s.kind === "jobs") ||
-                            jobSearches.some(
-                              ({ id, title }) => setsUp(turn, title) || tellsOf(turn, id),
-                            ))
-                            ? () => setJobsOpen(true)
-                            : undefined
-                        }
-                        onRepeats={
-                          view?.schedules.some(
-                            (s) => s.skill !== JOB_RESEARCH && setsUp(turn, s.title),
-                          )
-                            ? () => setRepeatsOpen(true)
-                            : undefined
-                        }
-                        onRules={() => setRulesOpen(true)}
-                        tick={tickReviewed}
-                        onAsk={(question, about = []) =>
-                          void ask(
-                            question,
-                            about.map((s) => tagOf(space.id, s)),
-                          )
-                        }
-                        tables={{
-                          all: view?.tables ?? [],
-                          onOpen: setTableShown,
-                          onUndo: undoTable,
-                        }}
-                        openSource={openSource}
-                        onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
-                        wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
-                      />
-                      {i === turns.length - 1 && questions && (
-                        <Arrive fresh={!before?.has(turn.id)}>
-                          <Questions
-                            {...questions}
-                            typed={!!draft.trim()}
-                            onType={() => setTimeout(() => box.current?.focus())}
-                            onNext={() => void answer(draft.trim(), attached, questions.picked)}
-                            onSkip={() => void answer("", attached, [])}
-                            onBack={() => setDraft(questions.onBack())}
-                          />
-                        </Arrive>
-                      )}
-                    </section>
-                  ))}
-                </AskSelection>
-              </main>
-              <footer
-                ref={measureDock}
-                // Only what is in it takes presses, so the text beside it can be read and selected.
-                className="pointer-events-none sticky bottom-0 z-10 px-4 pb-4"
-              >
-                <div className="relative mx-auto flex w-full max-w-[712px] flex-col gap-2">
-                  <div className="pointer-events-auto rounded-2xl bg-page empty:hidden">
-                    {notices}
-                  </div>
-                  {prompt}
-                </div>
-              </footer>
+                onProfile={() => setProfile(true)}
+                onRules={() => setRulesOpen(true)}
+                onRepeats={() => setRepeatsOpen(true)}
+                due={due.length}
+                onPractice={() => setPracticing(true)}
+                onPlans={() => setPlanShown("all")}
+                onFeedback={() => setFeedbackOpen(true)}
+                onTables={() => setTableShown("all")}
+                onJobs={hasJobs ? () => setJobsOpen(true) : undefined}
+                onOverview={onOverview}
+                onDelete={onDelete}
+                describe={message}
+              />
             </div>
-            <Chapters scroller={scroller} above={dock} />
-          </div>
-        )}
-        {view && (
-          <WorkersPanel
-            open={managingWorkers}
-            onOpenChange={setManagingWorkers}
-            workers={view.workers}
-            settings={view.workerSettings}
-            onSettings={(workerSettings) => {
-              setView({ ...view, workerSettings });
-              change(api.setWorkers(workerSettings));
-            }}
-            {...workerActions}
-          />
-        )}
-        {view && (
-          <RepeatsPanel
-            open={repeatsOpen}
-            onOpenChange={setRepeatsOpen}
-            schedules={view.schedules}
-            workers={view.workers}
-            answering={answeringRepeat}
-            {...scheduleActions}
-          />
-        )}
-        {view && (
-          <TablesPanel
-            tables={view.tables}
-            deleted={view.deletedTables}
-            shown={tableShown}
-            onShow={setTableShown}
-            onSuggest={() => suggest("Make me a table to keep track of ")}
-            {...tableActions}
-          />
-        )}
-        {view && (
-          <PracticePanel
-            practice={view.practice}
-            today={view.today}
-            busy={busy}
-            open={practicing}
-            onOpenChange={setPracticing}
-            onPractice={practiceDue}
-            onStop={(what) => change(api.stopPractice(space.id, what))}
-          />
-        )}
-        {view && (
-          <RulesPanel
-            space={space}
-            rules={view.rules}
-            teaching={purpose === "learn" ? view.teaching : null}
-            open={rulesOpen}
-            onOpenChange={setRulesOpen}
-            onSave={(rules) => {
-              const save = async () => {
-                await api.setRules(space.id, rules);
-                toast.add({ title: "Saved", description: "It counts from your next question." });
-              };
-              change(save());
-            }}
-          />
-        )}
-        {view && (
-          <JobsPanel
-            jobs={view.jobs}
-            schedules={jobSearches}
-            workers={view.workers}
-            answering={answeringRepeat}
-            open={jobsOpen}
-            onOpenChange={setJobsOpen}
-            onDecide={(job, status, note) => change(api.decideJob(space.id, job, status, note))}
-            onSetUp={() => suggest("Find jobs that fit me, and look again every Monday morning.")}
-            onLearn={(gap) =>
-              suggest(
-                `Make me a roadmap to learn ${gap.name}, far enough for the jobs that ask for it.`,
-              )
-            }
-            {...scheduleActions}
-          />
-        )}
-        <WorkerReport
-          spaceId={space.id}
-          worker={report}
-          done={view?.workers.find((w) => w.id === report?.id)}
-          onClose={() => setReport(null)}
-        />
-        {view && (
-          <Library
+          </header>
+          {!view && <div className="mx-auto w-full max-w-[680px] p-4">{problem}</div>}
+          {view && !turns.length && (
+            <Home title={PURPOSE_TEXT[purpose].title} notices={notices}>
+              {prompt}
+            </Home>
+          )}
+          {!!turns.length && (
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {/* The conversation and the prompt share one scroller, so its scrollbar runs to the bottom of the window.
+          "relative" keeps hidden screen reader text in here. Without it, that text makes the whole page scroll. */}
+              <div
+                ref={scroller}
+                data-conversation
+                style={{ "--dock": `${dock}px` } as React.CSSProperties}
+                className="relative [container-type:size] min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+              >
+                {/* Moving with the Tab key never lands behind the prompt. On the scroller itself, this would move the page while you type. */}
+                <main className="px-4 [&_:focus-visible]:scroll-mb-(--dock)">
+                  <AskSelection className="mx-auto flex max-w-[680px] flex-col gap-8 pt-4">
+                    {turns.map((turn, i) => (
+                      <section
+                        key={turn.id}
+                        {...chapterOf(turn)}
+                        ref={i === turns.length - 1 ? last : undefined}
+                        // The newest question fills the screen, so it stays at the top while its answer grows.
+                        className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
+                      >
+                        <DayStart turn={turn} before={turns[i - 1]} />
+                        {/* A drawn answer is on its exercise already. */}
+                        {!turn.about.some((s) => s.kind === "answers") && (
+                          <Attachments turn={turn} />
+                        )}
+                        <SentSubjects
+                          spaceId={space.id}
+                          about={turn.about}
+                          open={({ kind, sourceId, text }) =>
+                            kind === "answers" && exerciseCards.has(text)
+                              ? () => document.getElementById(cardElement(text))?.scrollIntoView()
+                              : sourceId === null
+                                ? undefined
+                                : openSource(sourceId)
+                          }
+                        />
+                        {turn.steps[0]?.kind === "skill" && (
+                          <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
+                            <SkillIcon name={turn.steps[0].detail} />
+                            {skillTitle(turn.steps[0].detail)}
+                          </p>
+                        )}
+                        {turn.workers.map((w) => (
+                          <Button
+                            key={w.id}
+                            size="sm"
+                            className="max-w-full self-start"
+                            leadingIcon={<UsersThreeIcon size={16} />}
+                            onClick={() => setReport(w)}
+                          >
+                            <span className="truncate">{`Done: ${w.title}`}</span>
+                          </Button>
+                        ))}
+                        {turn.repeat && (
+                          <Button
+                            size="sm"
+                            className="max-w-full self-start"
+                            leadingIcon={<RepeatIcon size={16} />}
+                            onClick={() => setRepeatsOpen(true)}
+                          >
+                            <span className="truncate">{turn.repeat.title}</span>
+                          </Button>
+                        )}
+                        {turn.question && !turn.repeat && (
+                          <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
+                            <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
+                              {turn.question}
+                            </p>
+                            {turn.startedAt && (
+                              <p className="mt-1 text-end text-[13px] text-fg-2 tabular">
+                                {timeTitle(turn.startedAt)}
+                              </p>
+                            )}
+                          </Arrive>
+                        )}
+                        {turn.about.map(({ kind, text }) => {
+                          const card = kind === "answers" && exerciseCards.get(text);
+                          return (
+                            card && (
+                              <Results
+                                key={text}
+                                id={text}
+                                card={card}
+                                judging={turn.status === "running"}
+                                withReasons
+                              />
+                            )
+                          );
+                        })}
+                        <Reply
+                          exercises={exercises}
+                          turn={turn}
+                          fresh={!before?.has(turn.id)}
+                          onRead={setReading}
+                          onShelve={(s, on) => shelve([s], on)}
+                          kept={kept}
+                          onKeep={(at) => change(api.keepCard(turn, at))}
+                          onProfile={() => setProfile(true)}
+                          onPlan={(goal) =>
+                            setPlanShown(view?.plans.find((p) => p.goal === goal)?.id ?? "all")
+                          }
+                          planOf={planOf}
+                          onInbox={() => setLibrary("inbox")}
+                          onJobs={
+                            hasJobs &&
+                            (turn.steps.some((s) => s.kind === "jobs") ||
+                              jobSearches.some(
+                                ({ id, title }) => setsUp(turn, title) || tellsOf(turn, id),
+                              ))
+                              ? () => setJobsOpen(true)
+                              : undefined
+                          }
+                          onRepeats={
+                            view?.schedules.some(
+                              (s) => s.skill !== JOB_RESEARCH && setsUp(turn, s.title),
+                            )
+                              ? () => setRepeatsOpen(true)
+                              : undefined
+                          }
+                          onRules={() => setRulesOpen(true)}
+                          tick={tickReviewed}
+                          onAsk={(question, about = []) =>
+                            void ask(
+                              question,
+                              about.map((s) => tagOf(space.id, s)),
+                            )
+                          }
+                          tables={{
+                            all: view?.tables ?? [],
+                            onOpen: setTableShown,
+                            onUndo: undoTable,
+                          }}
+                          openSource={openSource}
+                          onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
+                          wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
+                        />
+                        {i === turns.length - 1 && questions && (
+                          <Arrive fresh={!before?.has(turn.id)}>
+                            <Questions
+                              {...questions}
+                              typed={!!draft.trim()}
+                              onType={() => setTimeout(() => box.current?.focus())}
+                              onNext={() => void answer(draft.trim(), attached, questions.picked)}
+                              onSkip={() => void answer("", attached, [])}
+                              onBack={() => setDraft(questions.onBack())}
+                            />
+                          </Arrive>
+                        )}
+                      </section>
+                    ))}
+                  </AskSelection>
+                </main>
+                <footer
+                  ref={measureDock}
+                  // Only what is in it takes presses, so the text beside it can be read and selected.
+                  className="pointer-events-none sticky bottom-0 z-10 px-4 pb-4"
+                >
+                  <div className="relative mx-auto flex w-full max-w-[712px] flex-col gap-2">
+                    <div className="pointer-events-auto rounded-2xl bg-page empty:hidden">
+                      {notices}
+                    </div>
+                    {prompt}
+                  </div>
+                </footer>
+              </div>
+              <Chapters scroller={scroller} above={dock} />
+            </div>
+          )}
+          {view && (
+            <WorkersPanel
+              open={managingWorkers}
+              onOpenChange={setManagingWorkers}
+              workers={view.workers}
+              settings={view.workerSettings}
+              onSettings={(workerSettings) => {
+                setView({ ...view, workerSettings });
+                change(api.setWorkers(workerSettings));
+              }}
+              {...workerActions}
+            />
+          )}
+          {view && (
+            <RepeatsPanel
+              open={repeatsOpen}
+              onOpenChange={setRepeatsOpen}
+              schedules={view.schedules}
+              workers={view.workers}
+              answering={answeringRepeat}
+              {...scheduleActions}
+            />
+          )}
+          {view && (
+            <TablesPanel
+              tables={view.tables}
+              deleted={view.deletedTables}
+              shown={tableShown}
+              onShow={setTableShown}
+              onSuggest={() => suggest("Make me a table to keep track of ")}
+              {...tableActions}
+            />
+          )}
+          {view && (
+            <PracticePanel
+              practice={view.practice}
+              today={view.today}
+              busy={busy}
+              open={practicing}
+              onOpenChange={setPracticing}
+              onPractice={practiceDue}
+              onStop={(what) => change(api.stopPractice(space.id, what))}
+            />
+          )}
+          {view && (
+            <RulesPanel
+              space={space}
+              rules={view.rules}
+              teaching={purpose === "learn" ? view.teaching : null}
+              open={rulesOpen}
+              onOpenChange={setRulesOpen}
+              onSave={(rules) => {
+                const save = async () => {
+                  await api.setRules(space.id, rules);
+                  toast.add({ title: "Saved", description: "It counts from your next question." });
+                };
+                change(save());
+              }}
+            />
+          )}
+          {view && (
+            <JobsPanel
+              jobs={view.jobs}
+              schedules={jobSearches}
+              workers={view.workers}
+              answering={answeringRepeat}
+              open={jobsOpen}
+              onOpenChange={setJobsOpen}
+              onDecide={(job, status, note) => change(api.decideJob(space.id, job, status, note))}
+              onSetUp={() => suggest("Find jobs that fit me, and look again every Monday morning.")}
+              onLearn={(gap) =>
+                suggest(
+                  `Make me a roadmap to learn ${gap.name}, far enough for the jobs that ask for it.`,
+                )
+              }
+              {...scheduleActions}
+            />
+          )}
+          <WorkerReport
             spaceId={space.id}
-            sources={view.sources}
-            deleted={view.deleted}
-            onMove={moveTo}
-            onLabel={(chosen, label, on) => change(api.label(space.id, chosen, label, on))}
-            onShelve={shelve}
-            inbox={view.inbox}
-            view={library}
-            onView={setLibrary}
-            adding={adding}
-            onLink={onLink}
-            onSaveFind={(find) => api.saveFind(space.id, find).then(load)}
-            onDismiss={dismiss}
-            onRead={setReading}
-            onAsk={(q) => void ask(q)}
+            worker={report}
+            done={view?.workers.find((w) => w.id === report?.id)}
+            onClose={() => setReport(null)}
           />
-        )}
-        {view && (
-          <ProfilePanel
-            space={space}
-            facts={view.facts}
-            open={profile}
-            onOpenChange={setProfile}
-            onChange={() => void load()}
-            onError={complain}
-            onSignOut={onSignOut}
+          {view && (
+            <Library
+              spaceId={space.id}
+              sources={view.sources}
+              deleted={view.deleted}
+              onMove={moveTo}
+              onLabel={(chosen, label, on) => change(api.label(space.id, chosen, label, on))}
+              onShelve={shelve}
+              inbox={view.inbox}
+              view={library}
+              onView={(next) => {
+                if (!next) setTarget(null);
+                setLibrary(next);
+              }}
+              target={target}
+              adding={adding}
+              onLink={onLink}
+              onSaveFind={(find) => api.saveFind(space.id, find).then(load)}
+              onDismiss={dismiss}
+              onRead={setReading}
+              onAsk={(q) => void ask(q)}
+            />
+          )}
+          {view && (
+            <ProfilePanel
+              space={space}
+              facts={view.facts}
+              open={profile}
+              onOpenChange={setProfile}
+              onChange={() => void load()}
+              onError={complain}
+              onSignOut={onSignOut}
+            />
+          )}
+          <FeedbackPanel
+            turns={turns}
+            plans={view?.plans ?? []}
+            open={feedbackOpen}
+            onOpenChange={setFeedbackOpen}
           />
-        )}
-        <FeedbackPanel
-          turns={turns}
-          plans={view?.plans ?? []}
-          open={feedbackOpen}
-          onOpenChange={setFeedbackOpen}
-        />
-        <PlansPanel
-          {...planActions}
-          plans={view?.plans ?? []}
-          deleted={view?.deletedPlans ?? []}
-          shown={planShown}
-          onShow={setPlanShown}
-          onNew={addPlan}
-          onRestore={({ id }) => change(api.plan(space.id, id, "restore"))}
-          onSuggest={() => writeAboutPlans("Make me a plan to ")}
-        />
-        <UsagePanel
-          account={account}
-          gemini={gemini}
-          geminiLimits={geminiLimits}
-          geminiFirst={usesGemini}
-          onSetUpGemini={() => {
-            setUsage(false);
-            setSettingUpGemini(true);
-          }}
-          onSignOutOfGemini={() => api.signOutOfGemini().then(onGemini, complain)}
-          open={usage}
-          onOpenChange={setUsage}
-        />
-        <GeminiSignIn
-          gemini={gemini}
-          open={settingUpGemini}
-          onOpenChange={setSettingUpGemini}
-          onCheck={onCheckGemini}
-          onSignedIn={(status) => {
-            onGemini(status);
-            if (status.state !== "ok") return;
-            setSettingUpGemini(false);
-            toast.add({
-              title: "Gemini is ready",
-              description: "Pick one of its models under the prompt box.",
-            });
-          }}
-        />
-        <SkillsPanel
-          list={skills}
-          onChange={onSkillsChange}
-          open={managing}
-          onOpenChange={setManaging}
-        />
-        <SavedCopy source={reading} onClose={() => setReading(null)} />
-      </div>
-    </AskAbout>
+          <PlansPanel
+            {...planActions}
+            plans={view?.plans ?? []}
+            deleted={view?.deletedPlans ?? []}
+            shown={planShown}
+            onShow={setPlanShown}
+            onNew={addPlan}
+            onRestore={({ id }) => change(api.plan(space.id, id, "restore"))}
+            onSuggest={() => writeAboutPlans("Make me a plan to ")}
+          />
+          <UsagePanel
+            account={account}
+            gemini={gemini}
+            geminiLimits={geminiLimits}
+            geminiFirst={usesGemini}
+            onSetUpGemini={() => {
+              setUsage(false);
+              setSettingUpGemini(true);
+            }}
+            onSignOutOfGemini={() => api.signOutOfGemini().then(onGemini, complain)}
+            open={usage}
+            onOpenChange={setUsage}
+          />
+          <GeminiSignIn
+            gemini={gemini}
+            open={settingUpGemini}
+            onOpenChange={setSettingUpGemini}
+            onCheck={onCheckGemini}
+            onSignedIn={(status) => {
+              onGemini(status);
+              if (status.state !== "ok") return;
+              setSettingUpGemini(false);
+              toast.add({
+                title: "Gemini is ready",
+                description: "Pick one of its models under the prompt box.",
+              });
+            }}
+          />
+          <SkillsPanel
+            list={skills}
+            onChange={onSkillsChange}
+            open={managing}
+            onOpenChange={setManaging}
+          />
+          <SavedCopy source={reading} onClose={() => setReading(null)} />
+        </div>
+      </AskAbout>
+    </GoToSource>
   );
 }
 
@@ -1917,7 +1931,7 @@ function Reply({
   fresh: boolean;
   onRead: (source: Source) => void;
   onShelve: (source: Source, on: boolean) => void;
-  kept: Set<string | null>;
+  kept: Map<string | null, Source>;
   onKeep: (at: number) => void;
   onProfile: () => void;
   onInbox: () => void;
@@ -1996,6 +2010,11 @@ function Reply({
             >
               <SourceCard source={source} onRead={onRead} onShelve={onShelve} />
               <p className="px-3 text-[15px] leading-5">{source.reason}</p>
+              {source.here && (
+                <div className="min-w-0 px-3">
+                  <WhereButton source={source} />
+                </div>
+              )}
             </Arrive>
           ))}
         </div>

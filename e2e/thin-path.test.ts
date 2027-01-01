@@ -196,10 +196,10 @@ test.concurrent.each([
     await ask(tab, "where is the one where the thumb starts low?");
     await tab.getByText("This is the one you described.").waitFor();
     const answer = tab.locator("section").last();
-    // Only the source, and the steps behind the answer.
+    // Only the source with its folder, and the steps behind the answer.
     expect(await answer.getByRole("button", { name: /step/ }).count()).toBe(1);
-    expect(await answer.getByRole("button").count()).toBe(2);
-    await answer.getByRole("button", { name: /Hands built from boxes/ }).click();
+    expect(await answer.getByRole("button").count()).toBe(3);
+    await answer.getByRole("button", { name: /^Hands built from boxes/ }).click();
     await tab.getByRole("button", { name: "Read transcript" }).waitFor();
     await shot("4-card");
     await tab.getByRole("button", { name: "Read transcript" }).click();
@@ -450,7 +450,7 @@ test.concurrent.each([
     await tab.getByRole("button", { name: "Library, 1" }).click();
     await tab.getByLabel("Search the library").first().fill("ENTRYPOINT");
     const library = tab.getByRole("dialog");
-    await library.getByRole("button", { name: /Dockerfile for a .NET API/ }).click();
+    await library.getByRole("button", { name: /^Dockerfile for a .NET API/ }).click();
     await tab.getByRole("button", { name: "Open note" }).click();
     await tab.getByRole("dialog").locator("pre", { hasText: "ENTRYPOINT" }).waitFor();
     await shot("15-note");
@@ -556,7 +556,7 @@ test.concurrent.each([
     await box.fill("This is my goal");
     await box.press("Enter");
     await tab.getByText("I got goal.png").waitFor();
-    await tab.getByRole("button", { name: /Goal: anime portrait/ }).click();
+    await tab.getByRole("button", { name: /^Goal: anime portrait/ }).click();
     await tab.getByRole("button", { name: "Open picture" }).waitFor();
     expect(await withoutPaper(tab)).toEqual([]);
     await shot("26-kept-picture");
@@ -611,9 +611,30 @@ test.concurrent.each([
     await map.getByText("Your goal is a face.").waitFor();
     await shot("31-map");
     // The agent keeps a path by itself. The user keeps the rest.
-    await map.getByText("In library").waitFor();
+    const where = (card: typeof map) => card.getByRole("button", { name: /^Go to .* in / });
+    await where(map).waitFor();
     await steps.getByRole("button", { name: "Save" }).click();
-    await steps.getByText("In library").waitFor();
+    // A saved card says where it is, and leads there, whatever the library showed before.
+    await tab.getByRole("button", { name: /^Library, / }).click();
+    const library = tab.getByRole("dialog", { name: "Library" });
+    await library.getByRole("searchbox").fill("nothing like this");
+    await library.getByText(/^Nothing saved about/).waitFor();
+    await tab.keyboard.press("Escape");
+    await tab.keyboard.press("Escape");
+    await library.waitFor({ state: "hidden" });
+    await where(steps).click();
+    const saved = library.locator("[data-target]");
+    await saved.getByText("Hand from boxes").waitFor();
+    // The drawing inside it is its thumbnail.
+    const thumbnail = saved.locator("img").first();
+    expect(
+      await thumbnail.evaluate((img: HTMLImageElement) =>
+        img.decode().then(() => img.naturalWidth > 0),
+      ),
+    ).toBe(true);
+    await shot("31b-at-the-source");
+    await tab.keyboard.press("Escape");
+    await library.waitFor({ state: "hidden" });
     await map.getByRole("button", { name: "Tell me more" }).click();
     await tab.getByText("You said: Tell me more about Heads.").waitFor();
 
@@ -641,7 +662,6 @@ test.concurrent.each([
     expect(await tab.getByRole("radiogroup").count()).toBe(0);
 
     await tab.getByRole("button", { name: "Library, 2" }).click();
-    const library = tab.getByRole("dialog", { name: "Library" });
     await library.getByRole("button", { name: /^Hand from boxes/ }).click();
     await tab.getByRole("button", { name: "Open steps" }).click();
     const opened = tab.getByRole("dialog", { name: "Hand from boxes" });
@@ -889,7 +909,7 @@ test.concurrent.each([
     await shot("71-picked");
     await library.getByRole("searchbox").fill("depth");
     await library.getByText("Nothing here with Beginner").waitFor();
-    await library.getByRole("button", { name: "Clear labels" }).click();
+    await library.getByRole("button", { name: "Clear filters" }).click();
     await card("Path to your goal").waitFor();
     await library.getByRole("searchbox").fill("");
     await library.getByRole("button", { name: /^Hands/ }).click();
@@ -898,6 +918,16 @@ test.concurrent.each([
     expect(await card("Hands built from boxes").count()).toBe(0);
     await library.getByRole("button", { name: "Clear", exact: true }).click();
     await card("Hands built from boxes").waitFor();
+
+    // A type narrows it down too, next to a search.
+    await library.getByRole("combobox", { name: "Type" }).click();
+    await shot("71b-types");
+    await tab.getByRole("option", { name: /^Video/ }).click();
+    await card("Hands built from boxes").waitFor();
+    await card("漫画").waitFor({ state: "hidden" });
+    await library.getByRole("combobox", { name: "Type" }).click();
+    await tab.getByRole("option", { name: "All types" }).click();
+    await card("漫画").waitFor();
 
     // The user makes labels of their own, until one row cannot hold them.
     await card("Hands built from boxes").click();
@@ -2750,13 +2780,13 @@ test.concurrent.each([
     const found = tab.getByRole("button", { name: /^Hands built from boxes/ });
     await tab.getByRole("button", { name: /^Beginner/ }).click();
     await found.waitFor();
-    await tab.getByText("Hands / Boxes").waitFor();
+    await tab.getByRole("dialog").getByText("Hands / Boxes").waitFor();
     await shot("all-2-label");
     await tab.getByRole("button", { name: /^Beginner/ }).click();
     await found.waitFor({ state: "detached" });
     await tab.getByLabel("Search the library").fill("Hands Boxes");
     await found.waitFor();
-    await tab.getByText("Hands / Boxes").waitFor();
+    await tab.getByRole("dialog").getByText("Hands / Boxes").waitFor();
     // The first Escape empties the search, and the second closes the library.
     await tab.keyboard.press("Escape");
     await found.waitFor({ state: "detached" });
@@ -3461,6 +3491,12 @@ test.each([320, 360])(
         cards: [card],
         sources: [source],
       });
+      if (card.kind === "steps" || card.kind === "map")
+        store.keepCard(id, `${turn.id}:0`, {
+          reason: link,
+          labels: [word],
+          folder: `${word}/${word}`,
+        });
     }
     const answered = store.turns(id).find((t) => t.cards[0]?.kind === "exercises")!;
     store.setOutcome(id, `${answered.id}:0`, 0, { ...outcome, back: null });
@@ -3538,6 +3574,14 @@ test.each([320, 360])(
           tab
             .getByRole("dialog")
             .getByRole("button", { name: /^Super/ })
+            .last()
+            .click(),
+      ],
+      [
+        "library at a saved card",
+        () =>
+          tab
+            .getByRole("button", { name: /^Go to Super.* \/ / })
             .last()
             .click(),
       ],
@@ -3641,7 +3685,7 @@ test.each([320, 360])(
     expect(wide).toEqual({});
     await server.stop(true);
   },
-  40_000,
+  60_000,
 );
 
 test.concurrent.each([

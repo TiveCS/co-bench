@@ -72,6 +72,9 @@ has no text to search, but the agent can still look at its pages. A PDF with a p
 Folders can hold folders, one level deep. Type "Lessons/Hands" as the folder of a source to make one. "All spaces", in the
 three dots menu, shows what every space holds and searches all their libraries at once.
 
+Anything saved shows its folder as a button in the chat. Press it to open the library right there. "All types" in the library
+shows only one kind, such as notes, steps or videos.
+
 ## Finding your way in a long chat
 
 Every question is a chapter. On a PC, the small lines at the left are your questions, and the list opens when you point at
