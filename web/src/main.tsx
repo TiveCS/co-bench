@@ -169,8 +169,8 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
     if (already) toast.add({ title: "Already in your library", description: source.title });
     else if (source.waiting)
       toast.add({
-        title: "Saved, and waiting for your PC",
-        description: `${source.title}. Its transcript comes by itself once your PC is on.`,
+        title: "Saved, without its transcript so far",
+        description: `${source.title}. The top of the library shows when it comes.`,
       });
     else if (missing)
       toast.add({ title: "Only the link was saved", description: `${source.title}. ${missing}` });
@@ -634,6 +634,7 @@ function SpaceScreen({
           if ("tables" in event) return setView((v) => v && { ...v, ...event });
           if ("plans" in event) return setView((v) => v && { ...v, ...event });
           if ("jobs" in event) return setView((v) => v && { ...v, ...event });
+          if ("pc" in event) return setView((v) => v && { ...v, ...event });
           if ("library" in event) return void load();
           const { turn } = event;
           if (turn.status === "running") return update(turn);
@@ -1878,6 +1879,7 @@ function SpaceScreen({
                 setLibrary(next);
               }}
               target={target}
+              pc={view.pc}
               adding={adding}
               onLink={onLink}
               onSaveFind={(find) => api.saveFind(space.id, find).then(load)}

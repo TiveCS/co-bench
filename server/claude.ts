@@ -293,6 +293,8 @@ ${VIDEO_RULE}
 ${PDF_RULES}
 - Each reason is one short sentence on why it helps this user. Use one or two short labels.
 - For a video, say where to start watching when the transcript shows it, such as "from 2:10".
+- A good source can be in a language the user cannot read. Unless you know otherwise, they only read the language they write to you in. Then you are how they understand it: explain it in their language, part by part, with what is done, how and why, and not as a short summary. Here the limit on words does not count. Link the time of each part of a video, such as [2:10](https://www.youtube.com/watch?v=ID&t=130s), so they can watch along. Keep the words of the craft in the original too, with how they sound and what they mean, such as アタリ (atari, the rough guide shape), because they come back in other lessons.
+- Automatic captions mishear words. Say where a part is unclear instead of guessing what was said.
 - Some lessons are clear and some are not, so the user often needs a second one. When you saved or read something that goes with what is already there, link them with link_sources: what has to be understood first, steps for what another one explains, or the same thing explained another way. Say in each reason how the two differ, in words a beginner knows. Two or three good links are enough, and no link is better than a weak one. Being about the same subject is not a reason.
 - When the user asks which of their sources go together, list the library, read those that may fit, and link them. With more than ten to read, give that to a worker if you have one.
 - When the user asks for another source on something they pointed at, first see what it is linked to. Look for one that is clearer about the part they find hard, read it, save it, and link it.
@@ -577,7 +579,7 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
     ),
     tool(
       "read_source",
-      "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture. For a web page, pass picture to look at one of the pictures inside it. For a PDF, pass page to read from that page, or picture with a page number to look at the page itself.",
+      "Read the saved text or transcript of one source. For a video that still waits for its transcript, this fetches it through the user's PC right away. For a picture the user gave you, this also shows the picture. For a web page, pass picture to look at one of the pictures inside it. For a PDF, pass page to read from that page, or picture with a page number to look at the page itself.",
       {
         id: z.string(),
         start: z.number().int().min(0).optional(),
@@ -585,6 +587,8 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
         picture: z.number().int().min(1).optional(),
       },
       async (a) => {
+        const waits = await library.fetchNow(a.id);
+        if (waits) return text(waits);
         const picture = await library.picture(a.id, a.picture);
         const read = text(a.picture ? library.caption(a.id, a.picture) : library.read(a.id, a));
         return picture

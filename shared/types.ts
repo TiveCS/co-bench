@@ -235,7 +235,8 @@ export type SpaceEvent =
   | Pick<SpaceView, "tables" | "deletedTables">
   | Pick<SpaceView, "plans" | "deletedPlans" | "stuck">
   /** Something in the library changed without an answer or a worker. */
-  | { library: true };
+  | { library: true }
+  | { pc: PcStatus };
 
 export const MAX_RULES = 4_000;
 export const MAX_FACT = 200;
@@ -254,6 +255,20 @@ export type Find = { id: string; url: string; title: string; reason: string; fou
 
 export const KEEP_DELETED_DAYS = 30;
 export const KEEP_FINDS_DAYS = 30;
+
+/** How far Co-Bench is with the transcripts it fetches through the user's PC. */
+export type PcStatus = {
+  /** "resting" when YouTube refused, and "failed" when a transcript broke off and is tried again. */
+  state: "checking" | "away" | "fetching" | "resting" | "failed" | "idle";
+  /** Videos without their transcript, in every space. */
+  waiting: number;
+  /** When the PC last answered, since Co-Bench started. */
+  seenAt: string | null;
+  /** When it goes on after a rest. */
+  nextAt: string | null;
+  /** What went wrong the last time. */
+  problem: string | null;
+};
 
 export type SpaceView = {
   space: Space;
@@ -287,6 +302,8 @@ export type SpaceView = {
   deletedTables: Pick<Table, "id" | "name">[];
   /** The user's own date. */
   today: string;
+  /** Null when videos do not go through a PC. */
+  pc: PcStatus | null;
 };
 
 /** What the page with all spaces shows of each. */

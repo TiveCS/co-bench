@@ -257,6 +257,7 @@ export const api = {
     call<void>(`/spaces/${id}/plans/${plan}/${action}`, {}),
   settlePlan: (id: string, plan: string, use: "new" | "old") =>
     call<void>(`/spaces/${id}/plans/${plan}/settle`, { use }),
+  tryTranscripts: () => call<void>("/transcripts/try", {}),
   saveFind: (id: string, find: Find) => call<void>(`/spaces/${id}/inbox/${find.id}/save`, {}),
   dismissFinds: (id: string, finds: Find[], dismissed: boolean) =>
     call<void>(`/spaces/${id}/inbox/dismiss`, { ids: finds.map((f) => f.id), dismissed }),

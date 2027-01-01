@@ -1,3 +1,4 @@
+import type { PcStatus, SpaceEvent } from "../shared/types.ts";
 import type { Store } from "./store.ts";
 import type { Said } from "./youtube.ts";
 
@@ -14,16 +15,21 @@ const TRIES = 3;
 export class Transcripts {
   readonly #store: Store;
   readonly #pc: Pc;
-  readonly #onChange: () => void;
+  readonly #tell: (event: SpaceEvent) => void;
   readonly #between: number;
   readonly #tries = new Map<string, number>();
   #busy = false;
   #restUntil = 0;
+  #now: Pick<PcStatus, "state" | "seenAt" | "problem"> = {
+    state: "checking",
+    seenAt: null,
+    problem: null,
+  };
 
-  constructor(store: Store, pc: Pc, onChange: () => void, between = BETWEEN) {
+  constructor(store: Store, pc: Pc, tell: (event: SpaceEvent) => void, between = BETWEEN) {
     this.#store = store;
     this.#pc = pc;
-    this.#onChange = onChange;
+    this.#tell = tell;
     this.#between = between;
   }
 
@@ -33,32 +39,67 @@ export class Transcripts {
     setInterval(() => void this.fetch(), EVERY).unref();
   }
 
+  status(): PcStatus {
+    return {
+      ...this.#now,
+      waiting: this.#store.waitingVideos().length,
+      nextAt: this.#now.state === "resting" ? new Date(this.#restUntil).toISOString() : null,
+    };
+  }
+
+  /** The user does not want to wait for the next round. */
+  tryNow() {
+    this.#restUntil = 0;
+    if (this.#busy) return;
+    this.#set({ state: "checking" });
+    void this.fetch();
+  }
+
   async fetch() {
     if (this.#busy || Date.now() < this.#restUntil) return;
     this.#busy = true;
     try {
-      let first = true;
-      for (const { id, videoId } of this.#store.waitingVideos()) {
-        if (!first) await Bun.sleep(this.#between);
-        first = false;
-        if (!(await this.#pc.connected())) return;
-        const { text, later } = await this.#pc.read(videoId);
-        if (later === "refused") {
-          this.#restUntil = Date.now() + REST;
-          return;
-        }
-        // The PC can go to sleep halfway, which says nothing about the video.
-        if (later && !(await this.#pc.connected())) return;
-        const tries = (this.#tries.get(id) ?? 0) + 1;
-        this.#tries.set(id, tries);
-        if (later && tries < TRIES) continue;
-        this.#store.endWait(id, text);
-        this.#onChange();
-      }
+      this.#set(await this.#round());
     } catch (error) {
       console.error("Fetching the waiting transcripts stopped.", error);
+      this.#set({ state: "failed", problem: "Something broke in Co-Bench. Its log says what." });
     } finally {
       this.#busy = false;
     }
+  }
+
+  /** Goes through the waiting videos once, and says how it ended. */
+  async #round(): Promise<Partial<typeof this.#now>> {
+    let problem: string | null = null;
+    for (const [i, { id, videoId }] of this.#store.waitingVideos().entries()) {
+      if (i) await Bun.sleep(this.#between);
+      if (!(await this.#connected())) return { state: "away" };
+      this.#set({ state: "fetching" });
+      const { text, later, missing } = await this.#pc.read(videoId);
+      if (later === "refused") {
+        this.#restUntil = Date.now() + REST;
+        return { state: "resting" };
+      }
+      // The PC can go to sleep halfway, which says nothing about the video.
+      if (later && !(await this.#connected())) return { state: "away" };
+      if (later) problem = missing ?? null;
+      const tries = (this.#tries.get(id) ?? 0) + 1;
+      this.#tries.set(id, tries);
+      if (later && tries < TRIES) continue;
+      this.#store.endWait(id, text);
+      this.#tell({ library: true });
+    }
+    return { state: this.#store.waitingVideos().length ? "failed" : "idle", problem };
+  }
+
+  async #connected() {
+    const on = await this.#pc.connected();
+    if (on) this.#now.seenAt = new Date().toISOString();
+    return on;
+  }
+
+  #set(change: Partial<typeof this.#now>) {
+    this.#now = { ...this.#now, ...change };
+    this.#tell({ pc: this.status() });
   }
 }

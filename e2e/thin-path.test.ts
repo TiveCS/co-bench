@@ -3348,11 +3348,14 @@ test("a phone can change, pause and delete what repeats", async () => {
 test.each([320, 360])(
   "nothing an answer can show is wider than a phone (%i wide)",
   async (width) => {
-    const server = start(`long-${width}`);
-    const store = new Store(join(dir, `long-${width}`));
-    const { id } = store.createSpace("Work", "learn");
     const word = "Supercalifragilisticexpialidocious";
     const link = `https://example.com/${"never-ends-".repeat(12)}`;
+    const server = start(`long-${width}`, 60, false, null, {
+      connected: async () => true,
+      read: async () => ({ text: null, missing: link, later: "failed" }),
+    });
+    const store = new Store(join(dir, `long-${width}`));
+    const { id } = store.createSpace("Work", "learn");
     const text = `${word.repeat(3)} ${link} \`${link}\`\n\n\`\`\`sh\n${link}\n\`\`\`\n\n| a | b |\n|-|-|\n| ${link} | b |`;
     const wideDrawing =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200"><path d="M0 0h900v200z"/></svg>';
@@ -3692,12 +3695,15 @@ test.each([320, 360])(
         "waiting video",
         async () => {
           await tab.getByRole("button", { name: /^Library/ }).click();
+          await tab.getByRole("button", { name: "Try now" }).click();
+          await tab.getByText("a transcript failed").waitFor();
+          expect(await tooWide(tab)).toEqual([]);
           await tab
             .getByRole("dialog")
             .getByRole("button", { name: /^Later/ })
             .last()
             .click();
-          await tab.getByText("Its transcript comes through your PC.").waitFor();
+          await tab.getByText("Its transcript is not here yet.").waitFor();
         },
       ],
       [
@@ -4590,19 +4596,31 @@ test.each([360, 1280])(
       text: null,
       image: null,
     });
-    const on = Promise.withResolvers<boolean>();
+    let on = false;
+    let refuses = true;
     const server = start(name, 60, false, null, {
-      connected: () => on.promise,
-      read: async () => ({ text: "[0:00] The palm is a box." }),
+      connected: async () => on,
+      read: async () =>
+        refuses ? { text: null, later: "refused" } : { text: "[0:00] The palm is a box." },
     });
     const { tab, errors, shot } = await open(server.url, width, 740);
     await tab.getByRole("button", { name: "Library, 1" }).click();
     const library = tab.getByRole("dialog", { name: "Library" });
-    await library.getByText(/Waiting for your PC/).waitFor();
+    await library.getByText(/Waiting for its transcript/).waitFor();
+    await library.getByText("Your PC is not connected").waitFor();
     expect(await tooWide(tab)).toEqual([]);
     await shot(`${name}-1`);
-    on.resolve(true);
-    await library.getByText(/Waiting for your PC/).waitFor({ state: "detached" });
+    on = true;
+    await library.getByRole("button", { name: "Try now" }).click();
+    await library.getByText("YouTube wants a pause").waitFor();
+    expect(await tooWide(tab)).toEqual([]);
+    await shot(`${name}-2`);
+    refuses = false;
+    await library.getByRole("button", { name: "Try now" }).click();
+    await library
+      .getByText(/Waiting for its transcript|YouTube wants a pause/)
+      .first()
+      .waitFor({ state: "detached" });
     await library.getByRole("button", { name: /^How to draw hands/ }).click();
     await tab.getByRole("button", { name: "Read transcript" }).click();
     await tab.getByText("The palm is a box.").waitFor();
