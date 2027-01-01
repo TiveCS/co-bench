@@ -222,7 +222,7 @@ function SpaceCard({
               key={cover.id}
               src={api.image(cover)}
               alt=""
-              className="aspect-[4/3] w-full bg-hover object-cover"
+              className="aspect-[4/3] w-full object-cover not-data-arrived:bg-hover"
             />
           ))}
         </div>

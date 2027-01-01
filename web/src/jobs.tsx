@@ -33,6 +33,7 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 import { type SortableColumn, SortableTable } from "@/components/ui/sortable-table";
 import { type ScheduleActions, Schedules } from "./schedules.tsx";
 import { AskAboutButton, AskAboutFrom } from "./subjects.tsx";
+import { timeTitle } from "./time.ts";
 
 const TONE: Record<Fit, BadgeTone> = { strong: "success", try: "warning", no: "neutral" };
 const REMOTE = { office: "Office", hybrid: "Hybrid", remote: "Remote" };
@@ -612,7 +613,7 @@ function Details({ job, onDecide }: { job: Vacancy; onDecide: Decide }) {
         <KeyValue label="Asks for" truncate="none">
           {job.skills.join(", ") || "The ad does not say"}
         </KeyValue>
-        <KeyValue label="Found">{new Date(job.foundAt).toLocaleDateString("en")}</KeyValue>
+        <KeyValue label="Found">{timeTitle(job.foundAt)}</KeyValue>
       </KeyValueList>
     </div>
   );

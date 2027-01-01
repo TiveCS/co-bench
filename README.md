@@ -90,6 +90,12 @@ Press "Review my work" on a task of a learning plan and add a photo, text or cod
 what to do next, and it stays on the task, so the next one can compare. The result is "Not yet", "Partly there" or "Good
 enough", and only you tick the task. Claude can misread a small or blurry picture, so every point says where to look.
 
+Before you send it, you can say what you think of it yourself. The agent gets your view only after it has judged, so it does
+not just agree with you. Then both stand side by side. Either can be wrong, and where you differ is the place to look again.
+
+"Feedback" in the three dots menu keeps all of it in order: reviews, exercises and the tasks you finished, each with its time
+and who judged. Tasks you ticked in an older version have no time. Times are always those of the device you are on.
+
 ## Exercises and drawing
 
 Ask "quiz me on this", in any subject. The agent makes up to eight exercises that you answer in the chat: type it, fix

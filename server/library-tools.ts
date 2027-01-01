@@ -1,5 +1,5 @@
 import { isInFolder, tidyFolder, topFolder } from "../shared/folders.ts";
-import { type Card, type CardOf, problem } from "../shared/cards.ts";
+import { type Card, type CardOf, problem, RESULTS } from "../shared/cards.ts";
 import {
   applyPlan,
   basisOf,
@@ -540,14 +540,23 @@ export class LibraryTools {
   }
 
   /** Judges the user's work. The review stays on its task, and only the user ticks it. */
-  review(input: Omit<CardOf<"review">, "kind">): string {
+  review(input: Omit<CardOf<"review">, "kind" | "mine">): string {
     const plan = input.taskId ? this.#store.planWith(this.#spaceId, input.taskId) : null;
     if (input.taskId && !plan)
       throw new Error("No task has that id. Call read_plan to get ids, or leave taskId out.");
-    this.card({ kind: "review", ...input });
+    const mine = input.taskId ? this.#store.selfReview(this.#spaceId, input.taskId) : null;
+    this.card({ kind: "review", ...input, ...(mine && { mine }) });
     // Work that was shown is movement, so nobody asks whether they are stuck.
     if (plan) this.#store.savePlan(plan);
-    return `The user sees the review under your answer${plan ? " and on the task. They tick it themselves, so do not mark it done" : ""}. Do not repeat what is in it.`;
+    return `The user sees the review under your answer${plan ? " and on the task. They tick it themselves, so do not mark it done" : ""}. Do not repeat what is in it.${
+      mine
+        ? ` Before you judged, they said this about it themselves: "${RESULTS[mine.result]}"${mine.why && `, because "${mine.why}"`}. The card shows both. ${
+            mine.result === input.result
+              ? "You agree on the result."
+              : "You do not agree. Your result stays, unless they saw something that you missed."
+          } Say in one or two sentences what they saw right or missed, and where to look next time to see it themselves.`
+        : ""
+    }`;
   }
 
   /** Writes verdicts on answers that only the agent could judge. */
@@ -629,7 +638,7 @@ export class LibraryTools {
     const last = this.#store.lastReview(this.#spaceId, taskId);
     if (!last) return { text: "This task was not reviewed before.", pictures: [] };
     const { turn, review } = last;
-    const about = `Reviewed on ${turn.startedAt?.slice(0, 10)}: ${JSON.stringify(review)}\nTheir message: ${turn.question}`;
+    const about = `Reviewed on ${turn.startedAt ? this.#store.localTime(turn.startedAt) : "a day that is not known"}: ${JSON.stringify(review)}\nTheir message: ${turn.question}`;
     try {
       const work = await this.#store.uploads(turn);
       return {
@@ -671,6 +680,7 @@ export class LibraryTools {
       const last = this.#store.lastReview(this.#spaceId, t.id);
       return [
         `  - ${t.done ? "[done]" : "[to do]"} ${t.title}, id ${t.id}`,
+        ...(t.doneAt ? [`done on ${this.#store.localTime(t.doneAt)}`] : []),
         ...(t.day && !t.done ? [`by ${t.day}`] : []),
         ...(t.wait && !t.done ? [`waits until ${t.wait}`] : []),
         ...(last ? [`last review: ${last.review.result}`] : []),

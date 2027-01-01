@@ -102,6 +102,8 @@ export type PlanInput = z.infer<z.ZodObject<typeof PlanInput>>;
 export type Task = Omit<z.infer<typeof TaskInput>, "id"> & {
   id: string;
   done: boolean;
+  /** When it was ticked. Missing for what was ticked before this was saved. */
+  doneAt?: string;
   /** The user wrote it or changed it, so the agent does not drop it. */
   mine?: boolean;
   /** Co-Bench asks only once whether the user is stuck here. */
@@ -185,8 +187,19 @@ export function applyPlan(old: Content | null, plan: PlanInput, newId: () => str
   };
 }
 
+/** Ticks it or opens it again. The time it was done goes with the tick. */
+export const ticked = (task: Task, done: boolean): Task =>
+  task.done === done
+    ? task
+    : tidy({ ...task, done, doneAt: done ? new Date().toISOString() : undefined });
+
 const Id = z.string().min(1).max(40);
-const Values = z.object({ ...TaskValues, done: z.boolean() });
+const Values = z.object({
+  ...TaskValues,
+  done: z.boolean(),
+  /** Only given when a tick is brought back, with the time it had. */
+  doneAt: z.iso.datetime().or(z.literal("")).optional(),
+});
 const Whole = Values.partial({ done: true }).extend({
   id: Id,
   mine: z.boolean().optional(),
@@ -261,12 +274,14 @@ export function editPlan<T extends Content>(
       undo.unshift({ do: "remove task", id: task.id });
     } else if (edit.do === "set task") {
       const { stage, at, task } = find(edit.id);
+      const values = { ...edit.task };
+      if (values.done !== undefined) values.doneAt ??= ticked(task, values.done).doneAt ?? "";
       const old = Object.fromEntries(
-        Object.keys(edit.task).map((key) => [key, task[key as keyof Task] ?? ""]),
+        Object.keys(values).map((key) => [key, task[key as keyof Task] ?? ""]),
       ) as Partial<Task>;
       undo.unshift({ do: "set task", id: task.id, task: old, stage: stage.id, at });
-      const onlyTicked = Object.keys(edit.task).every((key) => key === "done");
-      const next = tidy({ ...task, ...edit.task, ...(mine && !onlyTicked && { mine }) });
+      const onlyTicked = !Object.keys(edit.task).some((key) => key !== "done" && key !== "doneAt");
+      const next = tidy({ ...task, ...values, ...(mine && !onlyTicked && { mine }) });
       const goal = edit.stage ? stageOf(edit.stage) : stage;
       stage.tasks.splice(at, 1);
       goal.tasks.splice(edit.at ?? (goal === stage ? at : goal.tasks.length), 0, next);

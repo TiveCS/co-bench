@@ -1,5 +1,5 @@
 import type { Practice } from "./exercises.ts";
-import type { Card } from "./cards.ts";
+import type { Card, SelfReview } from "./cards.ts";
 import type { Vacancy } from "./jobs.ts";
 import type { Schedule } from "./schedule.ts";
 import type { Plan, Stuck } from "./plans.ts";
@@ -106,7 +106,7 @@ export type Attachment = {
 
 /** Something the user points at to ask about it, so no screenshot is needed. */
 export type Subject = {
-  kind: "source" | "picture" | "step" | "text" | "job" | "answers";
+  kind: "source" | "picture" | "step" | "text" | "job" | "answers" | "self";
   /** What its tag says. */
   title: string;
   /** Null for a step or a passage that comes from the conversation. */
@@ -115,6 +115,8 @@ export type Subject = {
   picture: number | null;
   /** The step or the passage itself. For answers to exercises, the id of their card. */
   text: string;
+  /** What the user thinks of their own work, for the kind "self". The agent does not get it before it has judged. */
+  self?: SelfReview & { taskId: string };
 };
 export const MAX_SUBJECTS = 10;
 /** The longest passage that goes along. */

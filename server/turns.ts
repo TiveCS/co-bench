@@ -265,7 +265,10 @@ export class Turns {
             : turn.question,
         alone: !!turn.repeat,
         attachments,
-        about: await Promise.all(turn.about.map((subject) => tools.point(subject))),
+        about: await Promise.all(
+          // The agent judges on its own first. It gets what the user thought from review_work.
+          turn.about.filter((s) => s.kind !== "self").map((subject) => tools.point(subject)),
+        ),
         ...asked,
         skills: this.#skills,
         ...this.#store.session(space.id),

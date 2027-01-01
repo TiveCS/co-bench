@@ -75,6 +75,11 @@ export class JobTools {
     });
   }
 
+  /** The day and the time of day, for the conversation. */
+  now(): string {
+    return `${this.today().slice(0, 4)} ${this.#store.localTime(new Date().toISOString())}, the user's own time`;
+  }
+
   list(): string {
     const jobs = this.#store.jobs(this.#spaceId);
     if (!jobs.length) return "No jobs are saved yet.";
@@ -139,7 +144,7 @@ export class JobTools {
       : schedules.add(this.#spaceId, { ...input, choice: main });
     if (!saved) throw new Error("There is no schedule with that id.");
     this.#onStep({ kind: "schedule", detail: `${saved.title}, ${whenText(saved.when)}` });
-    return `${id ? "Changed" : "Set"}, with id ${saved.id}. ${whenText(saved.when)}, ${saved.zone} time. ${saved.nextAt ? `It runs next at ${saved.nextAt} UTC.` : "It is paused."} Offer to run it now when the user wants a result today.`;
+    return `${id ? "Changed" : "Set"}, with id ${saved.id}. ${whenText(saved.when)}, ${saved.zone} time. ${saved.nextAt ? `It runs next on ${this.#store.localTime(saved.nextAt)}.` : "It is paused."} Offer to run it now when the user wants a result today.`;
   }
 
   runNow(id: string): string {

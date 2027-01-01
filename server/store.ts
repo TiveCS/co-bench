@@ -39,13 +39,14 @@ import {
   type Stuck,
   type Task,
   tasksOf,
+  ticked,
 } from "../shared/plans.ts";
 import type { Teaching } from "../shared/teaching.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import { type JobInput, jobKey, type JobStatus, type Vacancy } from "../shared/jobs.ts";
 import type { Schedule, When } from "../shared/schedule.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
-import { asText, type Card, type CardOf, type KeptCard } from "../shared/cards.ts";
+import { asText, type Card, type CardOf, type KeptCard, type SelfReview } from "../shared/cards.ts";
 import {
   isDue,
   isUnderstood,
@@ -1159,8 +1160,11 @@ export class Store {
   tickTasks(spaceId: string, ids: string[], done: boolean): Task[] {
     return this.plans(spaceId).flatMap((plan) => {
       const found = tasksOf(plan).filter((t) => ids.includes(t.id));
-      for (const task of found) task.done = done;
-      if (found.length) this.savePlan(plan);
+      const stages = plan.stages.map((stage) => ({
+        ...stage,
+        tasks: stage.tasks.map((t) => (found.includes(t) ? ticked(t, done) : t)),
+      }));
+      if (found.length) this.savePlan({ ...plan, stages });
       return found;
     });
   }
@@ -1170,6 +1174,16 @@ export class Store {
     for (const turn of this.turns(spaceId).toReversed())
       for (const card of turn.cards.toReversed())
         if (card.kind === "review" && card.taskId === taskId) return { turn, review: card };
+    return null;
+  }
+
+  /** What the user thought of their work on this task, when no review answered it yet. */
+  selfReview(spaceId: string, taskId: string): SelfReview | null {
+    for (const turn of this.turns(spaceId).toReversed()) {
+      if (turn.cards.some((c) => c.kind === "review" && c.taskId === taskId)) return null;
+      const self = turn.about.findLast((s) => s.self?.taskId === taskId)?.self;
+      if (self) return { result: self.result, why: self.why };
+    }
     return null;
   }
 
@@ -1631,6 +1645,19 @@ export class Store {
       this.#db.query("DELETE FROM practice WHERE spaceId = ? AND skill = ?").run(spaceId, skill)
         .changes > 0
     );
+  }
+
+  /** A saved moment on the user's own clock, such as "Jan 1, 2027, 21:04". */
+  localTime(iso: string): string {
+    return new Date(iso).toLocaleString("en-US", {
+      timeZone: this.zone(),
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
   }
 
   /** The date on the user's own clock. */

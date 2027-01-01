@@ -66,6 +66,15 @@ async function open(url: URL, width: number, height: number) {
   return { tab, errors, shot };
 }
 
+/** Pictures without white paper behind them. Dark text in a see-through one cannot be read on a dark page. */
+const withoutPaper = (tab: Page) =>
+  tab.evaluate(() =>
+    [...document.querySelectorAll("img")]
+      .filter((img) => img.naturalWidth)
+      .filter((img) => getComputedStyle(img).backgroundColor !== "rgb(255, 255, 255)")
+      .map((img) => img.src.slice(0, 80)),
+  );
+
 /**
  * What sticks out sideways in the page, the chat and every open panel. This has to stay empty. Only tables, code and rows
  * of pictures or labels scroll sideways, each inside its own frame.
@@ -539,6 +548,7 @@ test.concurrent.each([
     await tab.getByText("I got goal.png").waitFor();
     await tab.getByRole("button", { name: /Goal: anime portrait/ }).click();
     await tab.getByRole("button", { name: "Open picture" }).waitFor();
+    expect(await withoutPaper(tab)).toEqual([]);
     await shot("26-kept-picture");
     expect(errors.filter((e) => !e.includes("400"))).toEqual([]);
     await tab.close();
@@ -566,6 +576,13 @@ test.concurrent.each([
     await tab.getByRole("button", { name: "I'm stuck here" }).first().waitFor();
     await open2.first().click();
     await shot("30-steps");
+    await steps.getByRole("button", { name: "View Add four short boxes" }).click();
+    await tab.getByRole("button", { name: "Zoom in" }).waitFor();
+    await tab.waitForTimeout(500);
+    expect(await withoutPaper(tab)).toEqual([]);
+    await shot("30-step-large");
+    await tab.keyboard.press("Escape");
+    await tab.getByRole("button", { name: "Zoom in" }).waitFor({ state: "detached" });
     // Where you were is still there after closing the page.
     await tab.reload();
     await steps.getByText("The middle one is the longest.").waitFor();
@@ -1871,10 +1888,29 @@ test.concurrent.each([
       await tab.getByRole("button", { name: /^Remove/ }).waitFor();
       await ask(tab, "Review my work: Draw 20 straight lines. Is it good?");
     };
-    await review("first.png");
+    // What the user thinks goes along, and stays through a reload.
+    await box.fill("Review my work: Draw 20 straight lines. Is it good?");
+    const own = tab.getByRole("region", { name: "Your own view" });
+    await own.getByRole("button", { name: "Partly there" }).click();
+    await own.getByRole("textbox").fill("The lines wobble");
+    await shot("129-own-view");
+    expect(await tooWide(tab)).toEqual([]);
+    await tab.reload();
+    await own.getByRole("button", { name: "Partly there", pressed: true }).waitFor();
+    expect(await own.getByRole("textbox").inputValue()).toBe("The lines wobble");
+    await tab
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles({ name: "first.png", ...picture });
+    await tab.getByRole("button", { name: /^Remove first/ }).waitFor();
+    await box.last().press("Enter");
+    await own.waitFor({ state: "detached" });
     const card = tab.locator('section[aria-label="Draw 20 straight lines"]');
-    await card.getByText("Not yet", { exact: true }).waitFor();
     await card.getByText("Nothing yet.").waitFor();
+    const both = card.getByRole("region", { name: "Both views" });
+    await both.getByText("The lines wobble").waitFor();
+    await both.getByText("You were kinder than the agent.").waitFor();
+    expect(await both.getByText("Not yet", { exact: true }).count()).toBe(1);
     await tab.getByText("The boxes look bent.").waitFor();
     expect(await card.getByRole("button", { name: "Tick this task" }).count()).toBe(0);
     await shot("130-not-yet");
@@ -1900,6 +1936,22 @@ test.concurrent.each([
     await card.last().getByRole("button", { name: "Tick this task" }).click();
     await card.last().getByText("Ticked on your plan.").waitFor();
     await tab.getByRole("button", { name: "Plans, 25%" }).waitFor();
+
+    // All of it is on one page, the newest first, with the time of this device.
+    await fromMenu(tab, "Feedback");
+    const feedback = tab.getByRole("dialog", { name: "Feedback" });
+    await feedback
+      .getByText(/^Today \d\d:\d\d · /)
+      .first()
+      .waitFor();
+    const lines = feedback.getByRole("listitem");
+    expect(await lines.count()).toBe(3);
+    await lines.first().getByText("Done", { exact: true }).waitFor();
+    await feedback.getByText("You were kinder").waitFor();
+    await lines.last().getByRole("button", { name: "See the reasons" }).click();
+    await lines.last().getByText("The lines wobble").waitFor();
+    await shot("134-feedback");
+    expect(await tooWide(tab)).toEqual([]);
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -3219,6 +3271,7 @@ test.each([320, 360])(
         kind: "review",
         title: word.repeat(2),
         result: "partly there",
+        mine: { result: "good enough", why: link },
         good: [{ what: link, where: word }],
         missing: [{ what: word.repeat(4), where: link }],
         next: link,
@@ -3538,6 +3591,13 @@ test.each([320, 360])(
       [
         "plan task",
         () => tab.getByRole("dialog").getByRole("button", { name: "Change", exact: true }).click(),
+      ],
+      [
+        "feedback",
+        async () => {
+          await fromMenu(tab, "Feedback");
+          await tab.getByRole("button", { name: "See the reasons" }).first().click();
+        },
       ],
       ["about you", () => fromMenu(tab, "About you")],
       ["rules", () => fromMenu(tab, "Rules")],

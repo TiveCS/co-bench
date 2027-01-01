@@ -34,6 +34,7 @@ import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/compo
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { STEP } from "./steps.ts";
+import { timeText } from "./time.ts";
 
 export type ScheduleActions = {
   onRun: (schedule: Schedule) => void;
@@ -42,17 +43,6 @@ export type ScheduleActions = {
   /** Rejects with what is wrong, such as a time that has passed. Without a schedule it makes a new one. */
   onSave: (input: ScheduleInput, schedule?: Schedule) => Promise<void>;
 };
-
-const day = (iso: string) =>
-  new Date(iso).toLocaleString("en", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    // The same clock as in "Every Monday at 19:00".
-    hourCycle: "h23",
-  });
 
 type Running = {
   workers: Worker[];
@@ -97,7 +87,7 @@ function stateOf({ paused, nextAt, waits }: Schedule, answering: boolean, worker
       : ""
     : Date.parse(nextAt) < Date.now()
       ? "Waits."
-      : `Next: ${day(nextAt)}`;
+      : `Next: ${timeText(nextAt)}`;
   return [waits && next && next !== "Waits." ? `${next}.` : next, waits].filter(Boolean).join(" ");
 }
 

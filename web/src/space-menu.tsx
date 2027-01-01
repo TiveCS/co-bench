@@ -5,6 +5,7 @@ import { ExamIcon } from "@phosphor-icons/react/dist/csr/Exam";
 import { RepeatIcon } from "@phosphor-icons/react/dist/csr/Repeat";
 import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
+import { ChatCenteredTextIcon } from "@phosphor-icons/react/dist/csr/ChatCenteredText";
 import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TableIcon } from "@phosphor-icons/react/dist/csr/Table";
 import { TargetIcon } from "@phosphor-icons/react/dist/csr/Target";
@@ -45,6 +46,7 @@ export function SpaceMenu({
   due,
   onPractice,
   onPlans,
+  onFeedback,
   onTables,
   onJobs,
   onOverview,
@@ -61,6 +63,7 @@ export function SpaceMenu({
   due: number;
   onPractice: () => void;
   onPlans: () => void;
+  onFeedback: () => void;
   onTables: () => void;
   /** Missing in a space that does not look for jobs. */
   onJobs?: () => void;
@@ -87,6 +90,9 @@ export function SpaceMenu({
           </DropdownMenuItem>
           <DropdownMenuItem icon={<PathIcon />} onClick={onPlans}>
             Plans
+          </DropdownMenuItem>
+          <DropdownMenuItem icon={<ChatCenteredTextIcon />} onClick={onFeedback}>
+            Feedback
           </DropdownMenuItem>
           <DropdownMenuItem icon={<TableIcon />} onClick={onTables}>
             Tables

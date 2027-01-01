@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { SPACE_PURPOSES } from "../shared/space-purpose.ts";
 import { z } from "zod";
+import { MAX_WHY, ReviewInput } from "../shared/cards.ts";
 import { judge, ReplyInput } from "../shared/exercises.ts";
 import { checkWriting, strokesOf } from "./strokes.ts";
 import {
@@ -115,11 +116,18 @@ const SubjectsInput = z
     z
       .array(
         z.object({
-          kind: z.enum(["source", "picture", "step", "text", "job", "answers"]),
+          kind: z.enum(["source", "picture", "step", "text", "job", "answers", "self"]),
           title: z.string().min(1).max(300),
           sourceId: z.string().nullable(),
           picture: z.number().int().min(0).nullable(),
           text: z.string().max(12_000),
+          self: z
+            .object({
+              taskId: z.string().max(60),
+              result: ReviewInput.result,
+              why: z.string().trim().max(MAX_WHY),
+            })
+            .optional(),
         }),
       )
       .max(MAX_SUBJECTS),
