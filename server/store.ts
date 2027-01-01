@@ -65,6 +65,7 @@ import { drawPage } from "./pdf.ts";
 import type { Read } from "./conversation.ts";
 import { readUpload, type Upload } from "./uploads.ts";
 import type { NewPicture } from "./reader.ts";
+import type { Said } from "./youtube.ts";
 import {
   applyEdits,
   type Edit,
@@ -92,6 +93,8 @@ export type NewSource = Pick<Source, "url" | "title" | "kind" | "reason" | "labe
   pages?: number;
   /** What tells one of the user's own files from another. */
   fileHash?: string;
+  /** Set when its words can still come through the user's PC. */
+  later?: Said["later"];
 };
 
 export type NewPrompt = Pick<Waiting, "question" | "about" | "skill" | "choice"> & {
@@ -100,7 +103,11 @@ export type NewPrompt = Pick<Waiting, "question" | "about" | "skill" | "choice">
 
 type About = Pick<Source, "reason" | "labels" | "folder">;
 
-type SourceRow = Omit<Source, "labels" | "here" | "hasCopy" | "hasImage" | "pictures"> & {
+type SourceRow = Omit<
+  Source,
+  "labels" | "here" | "hasCopy" | "waiting" | "hasImage" | "pictures"
+> & {
+  waiting: number | null;
   here: number;
   drawn: number;
   labels: string;
@@ -169,7 +176,7 @@ type TurnRow = Omit<
 };
 
 // `shelves` holds what is in each space's library. $space is the space that is looking.
-const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType, s.pictures,
+const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.waiting, s.imageType, s.pictures,
   s.original, s.pages, s.attachmentId, attachments.mime, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
   EXISTS (SELECT 1 FROM json_each(s.card, CASE s.kind WHEN 'steps' THEN '$.steps' ELSE '$.parts' END) AS part
     WHERE part.value ->> 'drawing' IS NOT NULL OR part.value ->> 'sourceId' IS NOT NULL) AS drawn,
@@ -192,6 +199,7 @@ const toSource = ({
   labels,
   here,
   hasCopy,
+  waiting,
   imageType,
   drawn,
   pictures,
@@ -201,6 +209,7 @@ const toSource = ({
   labels: JSON.parse(labels),
   here: !!here,
   hasCopy: !!hasCopy,
+  waiting: !!waiting,
   hasImage: imageType !== null || !!drawn,
   pictures: JSON.parse(pictures),
 });
@@ -610,6 +619,14 @@ export class Store {
           removed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (spaceId, fromId, toId)
         );
         PRAGMA user_version = 32;
+        COMMIT;
+      `);
+    // 1 waits for the user's PC, 0 was tried through it, and NULL never was.
+    if (version < 33)
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN waiting INTEGER;
+        PRAGMA user_version = 33;
         COMMIT;
       `);
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
@@ -1387,8 +1404,8 @@ export class Store {
     this.#db
       .query(
         `INSERT INTO sources (id, spaceId, url, title, kind, reason, labels, folder, hasCopy, imageType, attachmentId,
-           cardId, card, savedAt, body, pictures, original, pages, fileHash)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cardId, card, savedAt, body, pictures, original, pages, fileHash, waiting)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -1410,8 +1427,49 @@ export class Store {
         input.original?.name ?? null,
         input.pages ?? null,
         input.fileHash ?? null,
+        input.later ? 1 : null,
       );
     return this.source(spaceId, id)!;
+  }
+
+  /** Videos that were saved as a link only, before the PC was set up, get a try too. */
+  waitForTranscripts() {
+    this.#db.exec(
+      "UPDATE sources SET waiting = 1 WHERE kind = 'video' AND NOT hasCopy AND waiting IS NULL",
+    );
+  }
+
+  /** For when videos no longer go through a PC. */
+  stopWaiting() {
+    this.#db.exec("UPDATE sources SET waiting = NULL WHERE waiting = 1");
+  }
+
+  waitingVideos(): { id: string; videoId: string }[] {
+    const rows = this.#db
+      .query(
+        `SELECT s.id, s.url FROM sources s WHERE s.waiting = 1 AND ${ALIVE} ORDER BY s.savedAt DESC`,
+      )
+      .all() as { id: string; url: string }[];
+    return rows.flatMap(({ id, url }) => {
+      const videoId = youtubeId(new URL(url));
+      return videoId ? [{ id, videoId }] : [];
+    });
+  }
+
+  /** Null when the video has no words to read. */
+  endWait(id: string, text: string | null) {
+    const row = this.#db
+      .query("SELECT spaceId, title, url FROM sources WHERE id = ? AND waiting = 1")
+      .get(id) as { spaceId: string; title: string; url: string } | null;
+    if (!row) return;
+    if (text !== null)
+      this.files.write(
+        sourceKey(row.spaceId, id, "md"),
+        `${[`# ${row.title}`, row.url, text].join("\n\n")}\n`,
+      );
+    this.#db
+      .query("UPDATE sources SET waiting = 0, hasCopy = ?, body = ? WHERE id = ?")
+      .run(Number(text !== null), text ?? "", id);
   }
 
   /** Null takes them out of their folder. */

@@ -6,6 +6,7 @@
     "start": "bun server/main.ts",
     "stand-in": "bun server/main.ts --stand-in",
     "gemini": "bun server/gemini-login.ts",
+    "let-pc-in": "bun server/let-pc-in.ts",
     "doubt": "bun server/doubt.ts",
     "dev": "bun --hot server/main.ts --dev",
     "test": "bun test ./test",

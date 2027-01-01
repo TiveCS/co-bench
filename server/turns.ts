@@ -376,6 +376,11 @@ export class Turns {
     });
   }
 
+  /** To every space, because a source can be in several libraries. */
+  publishLibrary() {
+    for (const spaceId of this.#listeners.keys()) this.#tell(spaceId, { library: true });
+  }
+
   publishPlans(spaceId: string) {
     this.#tell(spaceId, {
       plans: this.#store.plans(spaceId),
