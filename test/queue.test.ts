@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type Ask, LimitError } from "../server/agent.ts";
+import { summary } from "../server/conversation.ts";
 import { Skills } from "../server/skills.ts";
 import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { type NewPrompt, Store } from "../server/store.ts";
@@ -248,4 +249,50 @@ test("every open page hears about the queue", async () => {
   expect(queues).toEqual([[], [], ["two"]]);
   expect(heard.some((e) => "turn" in e && e.turn.question === "one")).toBe(true);
   stop();
+});
+
+test("what the user thinks of their own work reaches the agent only after it has judged", async () => {
+  const plan = store.addPlan(space.id, {
+    goal: "Draw",
+    learning: true,
+    stages: [{ id: "s", name: "Lines", tasks: [{ id: "t", title: "Boxes", done: false }] }],
+  });
+  const self = { taskId: "t", result: "good enough", why: "They look neat" } as const;
+  const own = {
+    kind: "self" as const,
+    title: "You: Good enough",
+    sourceId: null,
+    picture: null,
+    text: "",
+    self,
+  };
+  // It also survives waiting in the queue.
+  turns.ask(space, prompt("one"));
+  turns.ask(space, prompt("Review my work: Boxes.", { about: [own] }));
+  await settle();
+  running().finish();
+  await settle();
+  // It did not judge yet. What it reads of this try later must not tell it either.
+  running().finish("Send me a sharper photo.");
+  await settle();
+  turns.ask(space, prompt("Review my work: Boxes.", { about: [own] }));
+  await settle();
+  const ask = running();
+  expect(summary(ask.history)).toContain("Review my work");
+  expect(summary(ask.history)).not.toContain("Good enough");
+  const { tools, ...given } = ask;
+  expect(given.about).toEqual([]);
+  expect(JSON.stringify({ ...given, history: [] })).not.toContain("neat");
+
+  const point = { what: "W", where: "P" };
+  const review = { title: "Boxes", taskId: "t", next: "N", good: [], missing: [point] };
+  expect(tools.review({ ...review, result: "not yet" })).toContain("They look neat");
+  // One view belongs to one review.
+  expect(tools.review({ ...review, result: "not yet" })).not.toContain("They look neat");
+  ask.finish();
+  await settle();
+  const [first, second] = store.turns(space.id).at(-1)!.cards;
+  expect(first).toMatchObject({ mine: { result: "good enough", why: "They look neat" } });
+  expect(second).not.toHaveProperty("mine");
+  expect(store.plan(space.id, plan.id)!.stages[0]!.tasks[0]!.done).toBe(false);
 });

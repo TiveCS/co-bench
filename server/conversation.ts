@@ -31,7 +31,8 @@ const asked = (t: Turn) =>
   [
     ...(t.workers.length ? [`Worker reported on ${t.workers.map((w) => w.title).join(", ")}`] : []),
     ...(t.repeat ? [`Asked by the schedule "${t.repeat.title}":`] : []),
-    ...t.about.map((a) => `[about "${a.title}"]`),
+    // What the user thought of their work stays out, so a second try at judging it is not colored by it.
+    ...t.about.filter((a) => a.kind !== "self").map((a) => `[about "${a.title}"]`),
     t.question,
     nameFiles(t.attachments),
   ]

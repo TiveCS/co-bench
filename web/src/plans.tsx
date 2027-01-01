@@ -24,6 +24,7 @@ import { KEEP_DELETED_DAYS, MAX_PASSAGE, type Source, type Subject } from "../..
 import { ResultBadge, type Reviewed, TaskReviews } from "./review.tsx";
 import { AskAboutButton } from "./subjects.tsx";
 import { Field } from "./tables.tsx";
+import { timeText } from "./time.ts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -270,7 +271,7 @@ function Tasks({ plan, stage, ...actions }: { stage: Stage } & OfPlan) {
         tasks={stage.tasks.map((task) => {
           const source = sources.find((s) => s.id === task.sourceId);
           const seen = reviews.get(task.id);
-          const when = task.day && whenText(task.day, today);
+          const when = !task.done && task.day && whenText(task.day, today);
           if (editing === task.id && !task.done)
             return {
               id: task.id,
@@ -288,9 +289,12 @@ function Tasks({ plan, stage, ...actions }: { stage: Stage } & OfPlan) {
           return {
             id: task.id,
             title: task.title,
-            description: (task.how || task.purpose || task.wait || when) && (
+            description: (task.how || task.purpose || task.wait || when || task.doneAt) && (
               <span className="[overflow-wrap:anywhere]">
-                {(task.wait || when) && (
+                {task.doneAt && (
+                  <span className="mb-1 block text-[14px]">Done {timeText(task.doneAt)}</span>
+                )}
+                {!task.done && (task.wait || when) && (
                   <span className="mb-1 block text-[14px]">
                     {[when && when.text, task.wait && `Waits until ${task.wait}`]
                       .filter(Boolean)

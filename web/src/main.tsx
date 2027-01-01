@@ -83,7 +83,9 @@ import { SkillIcon, SkillPalette, SkillsPanel, skillTitle } from "./skills.tsx";
 import type { CardOf } from "../../shared/cards.ts";
 import { editPlan, type Plan, type PlanEdit, tasksOf } from "../../shared/plans.ts";
 import { type PlanActions, PlansPanel, PlanStages, plansText, todayHere } from "./plans.tsx";
-import { reviewsByTask } from "./review.tsx";
+import { JudgeYourself, reviewsByTask } from "./review.tsx";
+import { FeedbackPanel } from "./feedback.tsx";
+import { timeText, timeTitle } from "./time.ts";
 import { StuckQuestion } from "./stuck.tsx";
 import { AllSpaces } from "./all-spaces.tsx";
 import { STEP } from "./steps.ts";
@@ -91,7 +93,7 @@ import { WorkerDock, WorkerReport, WorkersPanel } from "./workers.tsx";
 import { type Adding, useAdding } from "./adding.tsx";
 import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
 import { Gate } from "./gate.tsx";
-import { AnswerFacts, fullUntil, LimitsNow, resetTime, UsagePanel } from "./usage.tsx";
+import { AnswerFacts, fullUntil, LimitsNow, UsagePanel } from "./usage.tsx";
 
 /** About as much of the conversation as the prompt box covers. */
 const UNDER_PROMPT = "35%";
@@ -760,7 +762,7 @@ function SpaceScreen({
       turn.planLimit?.resetsAt ?? fullUntil(wantsGemini ? account?.limits : geminiLimits);
     onStandIn(other, until);
     toast.add({
-      title: until ? `${next} answers until ${resetTime(until)}` : `${next} answers now`,
+      title: until ? `${next} answers until ${timeText(until)}` : `${next} answers now`,
       description: until
         ? `Then ${later} is back by itself.`
         : `Pick ${later} again under the prompt when its limit has reset.`,
@@ -780,9 +782,9 @@ function SpaceScreen({
     const otherUntil = fullUntil(otherLimits);
     return {
       note: [
-        back && `${out} is back ${resetTime(back)}.`,
+        back && `${out} is back ${timeText(back)}.`,
         otherFull &&
-          `${other} is used up too${otherUntil ? `, until ${resetTime(otherUntil)}` : ""}.`,
+          `${other} is used up too${otherUntil ? `, until ${timeText(otherUntil)}` : ""}.`,
       ]
         .filter(Boolean)
         .join(" "),
@@ -967,11 +969,22 @@ function SpaceScreen({
   const [pointing, setPointing] = useState(false);
   /** Where the @ was typed that opened the list of sources. It comes back when nothing is picked. */
   const typedAt = useRef<number | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const reviews = reviewsByTask(turns);
+  /** The task of the work the user is about to send, read from the prompt box, so it is still there after a reload. */
+  const reviewed = view?.plans
+    .flatMap(tasksOf)
+    .find((t) => draft.startsWith(`${REVIEW_START}${t.title}. `));
+  const ownView = subjectsOf(attached).find((s) => s.self?.taskId === reviewed?.id);
+  const giveOwnView = (self: Subject | null) =>
+    setAttached([
+      ...attached.filter((a) => !subjectsOf([a]).some((s) => s.kind === "self")),
+      ...(self ? [tagOf(space.id, self)] : []),
+    ]);
   const reviewTask = (title: string) => {
     setPlanShown(null);
     questions?.onOpen(false);
-    setDraft(`Review my work: ${title}. ${draft.replace(/^Review my work: .*?\. /, "")}`);
+    setDraft(`${REVIEW_START}${title}. ${draft.replace(/^Review my work: .*?\. /, "")}`);
     toast.add({
       title: "Add your work",
       description: "Attach a photo, or paste your text or code. Then send it.",
@@ -1169,6 +1182,9 @@ function SpaceScreen({
         >
           See the next answer
         </Button>
+      )}
+      {reviewed && !answering && (
+        <JudgeYourself task={reviewed} given={ownView?.self} onGive={giveOwnView} />
       )}
       {stuck && (
         <StuckQuestion
@@ -1433,6 +1449,7 @@ function SpaceScreen({
               due={due.length}
               onPractice={() => setPracticing(true)}
               onPlans={() => setPlanShown("all")}
+              onFeedback={() => setFeedbackOpen(true)}
               onTables={() => setTableShown("all")}
               onJobs={hasJobs ? () => setJobsOpen(true) : undefined}
               onOverview={onOverview}
@@ -1510,6 +1527,11 @@ function SpaceScreen({
                         <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
                           {turn.question}
                         </p>
+                        {turn.startedAt && (
+                          <p className="mt-1 text-end text-[13px] text-fg-2 tabular">
+                            {timeTitle(turn.startedAt)}
+                          </p>
+                        )}
                       </Arrive>
                     )}
                     {turn.about.map(({ kind, text }) => {
@@ -1709,6 +1731,12 @@ function SpaceScreen({
             onSignOut={onSignOut}
           />
         )}
+        <FeedbackPanel
+          turns={turns}
+          plans={view?.plans ?? []}
+          open={feedbackOpen}
+          onOpenChange={setFeedbackOpen}
+        />
         <PlansPanel
           {...planActions}
           plans={view?.plans ?? []}
@@ -1767,6 +1795,9 @@ const grouped = (steps: Step[]) =>
   );
 
 /** The time, kept current only while something on the page depends on it. */
+/** How a message starts that asks for a review. */
+const REVIEW_START = "Review my work: ";
+
 function useNow(needed: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

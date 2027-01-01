@@ -1266,3 +1266,19 @@ test("coming up holds what is late or close, from accepted plans, the first day 
     ["a", 1],
   ]);
 });
+
+test("a tick keeps its time, also when it is taken back and undone", () => {
+  const plan = {
+    goal: "G",
+    learning: false,
+    stages: [{ id: "a", name: "A", tasks: [{ id: "1", title: "One", done: false }] }],
+  };
+  const tick = (done: boolean): PlanEdit => ({ do: "set task", id: "1", task: { done } });
+  const on = editPlan(plan, [tick(true)]);
+  const at = on.after.stages[0]!.tasks[0] as { doneAt?: string };
+  expect(Date.parse(at.doneAt!)).toBeGreaterThan(Date.now() - 5_000);
+  expect(editPlan(on.after, on.undo).after).toEqual(plan);
+  const off = editPlan(on.after, [tick(false)]);
+  expect(off.after).toEqual(plan);
+  expect(editPlan(off.after, off.undo).after).toEqual(on.after);
+});

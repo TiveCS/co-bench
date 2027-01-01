@@ -3,6 +3,7 @@ import { BriefcaseIcon } from "@phosphor-icons/react/dist/csr/Briefcase";
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { ChatCircleTextIcon } from "@phosphor-icons/react/dist/csr/ChatCircleText";
 import { ExamIcon } from "@phosphor-icons/react/dist/csr/Exam";
+import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
 import { ListNumbersIcon } from "@phosphor-icons/react/dist/csr/ListNumbers";
@@ -29,6 +30,7 @@ const KINDS: Record<Subject["kind"], { name: string; Icon: typeof AtIcon }> = {
   text: { name: "Passage", Icon: QuotesIcon },
   job: { name: "Job", Icon: BriefcaseIcon },
   answers: { name: "Exercises", Icon: ExamIcon },
+  self: { name: "Your own view", Icon: EyeIcon },
 };
 
 type Tag = PromptAttachment & { about: Subject };
@@ -43,7 +45,7 @@ export function tagOf(spaceId: string, about: Subject): Tag {
   const { name, Icon } = KINDS[about.kind];
   return {
     // The same thing never becomes two tags.
-    id: `about:${JSON.stringify([about.kind, about.sourceId, about.picture, about.text])}`,
+    id: `about:${JSON.stringify([about.kind, about.sourceId, about.picture, about.self?.taskId ?? about.text])}`,
     name: about.title,
     size: 0,
     type: "",

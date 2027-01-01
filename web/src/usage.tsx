@@ -20,6 +20,7 @@ import { ProgressRing } from "@/components/ui/progress-ring";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { UsageMeter } from "@/components/ui/usage-meter";
 import { api } from "./api.ts";
+import { timeText, timeTitle } from "./time.ts";
 import { cn } from "@/lib/cn";
 
 export const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
@@ -126,6 +127,7 @@ export function AnswerFacts({ turn }: { turn: Turn }) {
     modelAndEffort(turn.usage),
     tokens && tokenText(tokens),
     duration(turn),
+    turn.finishedAt && timeTitle(turn.finishedAt),
   ];
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -134,9 +136,6 @@ export function AnswerFacts({ turn }: { turn: Turn }) {
     </div>
   );
 }
-
-export const resetTime = (iso: string) =>
-  new Date(iso).toLocaleString("en", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -161,7 +160,7 @@ function Limits({ limits, provider }: { limits: PlanLimit[] | null; provider: st
         warnAt={NEAR / 100}
         style={usedPercent >= CLOSE ? RED : undefined}
       />
-      {resetsAt && <p className="text-[13px] text-fg-3">Resets {resetTime(resetsAt)}</p>}
+      {resetsAt && <p className="text-[13px] text-fg-3">Resets {timeText(resetsAt)}</p>}
     </div>
   ));
 }

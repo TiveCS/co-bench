@@ -164,13 +164,18 @@ export const ReviewInput = {
     .describe("What you could not judge, such as a blurry or dark part"),
 };
 
+/** The longest reason the user can give. */
+export const MAX_WHY = 300;
+/** What the user thought of their own work. They said it before the agent judged. */
+export type SelfReview = { result: Result; why: string };
+
 type Filled<T extends z.ZodRawShape> = z.infer<z.ZodObject<T>>;
 export type Card =
   | ({ kind: "steps" } & Filled<typeof StepsInput>)
   | ({ kind: "map" } & Filled<typeof MapInput>)
   | ({ kind: "comparison" } & Filled<typeof ComparisonInput>)
   | ({ kind: "questions" } & Filled<typeof QuestionsInput>)
-  | ({ kind: "review" } & Filled<typeof ReviewInput>)
+  | ({ kind: "review"; mine?: SelfReview } & Filled<typeof ReviewInput>)
   | ({ kind: "exercises" } & Exercises)
   /** What the agent did with a table, or a chart of it. The page draws it as it is now. */
   | ({ kind: "table" } & TableCard)

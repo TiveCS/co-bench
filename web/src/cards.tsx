@@ -32,7 +32,7 @@ import { Markdown } from "./markdown.tsx";
 import { ExerciseCard, type ExercisesPlace } from "./exercises.tsx";
 import { ClaimList, ClaimsBadge } from "./claims.tsx";
 import { TableCard, type TablesPlace } from "./tables.tsx";
-import { ResultBadge, ReviewPoints } from "./review.tsx";
+import { judgeOf, ResultBadge, ReviewPoints } from "./review.tsx";
 
 type Ask = ((question: string, about?: Subject[]) => void) | undefined;
 /** Gives the way to open a source, or nothing when it is not in this library anymore. */
@@ -120,7 +120,7 @@ export function Cards({
       return (
         <Arrive key={id} fresh={fresh}>
           <Panel title={card.title} action={<ResultBadge result={card.result} />}>
-            <ReviewPoints card={card} />
+            <ReviewPoints card={card} by={judgeOf(turn)} />
             {tick(card)}
           </Panel>
         </Arrive>
