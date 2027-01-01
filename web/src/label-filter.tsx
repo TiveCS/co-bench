@@ -156,22 +156,16 @@ function AllLabels({
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-/** The user's own way to label one source. What they add or remove here, the agent leaves alone. */
+/** The user's own way to label a source. What they add or remove here, the agent leaves alone. */
 export function LabelEditor({
   source,
   labels,
   onLabel,
 }: {
   source: Source;
-  /** Every label in the library. */
   labels: string[];
   onLabel: (label: string, on: boolean) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const written = query.trim();
-  const names = labels.toSorted((a, b) => a.localeCompare(b));
-  const found = names.filter((n) => hasWords(n, wordsOf(query)));
-  const isNew = written !== "" && !names.some((n) => same(n, written));
   return (
     <section aria-label="Labels" className="flex w-full flex-col items-start gap-2">
       <h3 className="text-[13px] font-medium">Labels</h3>
@@ -181,45 +175,78 @@ export function LabelEditor({
             <span className="truncate">{l}</span>
           </Badge>
         ))}
-        <Combobox.Root<string, true>
-          multiple
-          items={isNew ? [...names, written] : names}
-          filteredItems={isNew ? [...found, written] : found}
-          value={source.labels}
-          onValueChange={(next) => {
-            const on = next.find((l) => !source.labels.includes(l));
-            const off = source.labels.find((l) => !next.includes(l));
-            if (on) onLabel(on, true);
-            if (off) onLabel(off, false);
-            setQuery("");
-          }}
-          inputValue={query}
-          onInputValueChange={(next) => setQuery(next.slice(0, MAX_LABEL))}
-          onOpenChange={(open) => open && setQuery("")}
-          autoHighlight
-        >
-          <Combobox.Trigger aria-label="Edit labels" render={<Button size="sm" />}>
+        <LabelPicker sources={[source]} labels={labels} onLabel={onLabel}>
+          <Button size="sm" aria-label="Edit labels">
             {source.labels.length ? "Edit labels" : "Add a label"}
-          </Combobox.Trigger>
-          <SearchListPopup
-            label="Edit labels"
-            searchLabel="Find or name a label"
-            placeholder="Find or name a label"
-            side="bottom"
-            align="start"
-          >
-            <SearchListItems<string> empty="No labels yet. Type a name to make one.">
-              {(name) => (
-                <SearchListItem key={name} value={name}>
-                  <span className="block truncate text-[14px] font-medium">
-                    {isNew && name === written ? `Create “${name}”` : name}
-                  </span>
-                </SearchListItem>
-              )}
-            </SearchListItems>
-          </SearchListPopup>
-        </Combobox.Root>
+          </Button>
+        </LabelPicker>
       </div>
     </section>
+  );
+}
+
+/** Puts labels on all these sources at once, or takes them off. One that only some have goes on the rest first. */
+export function LabelPicker({
+  sources,
+  labels,
+  onLabel,
+  children,
+}: {
+  sources: Source[];
+  /** Every label in the library. */
+  labels: string[];
+  onLabel: (label: string, on: boolean) => void;
+  /** The button that opens it. */
+  children: React.ReactElement;
+}) {
+  const [query, setQuery] = useState("");
+  const have = (label: string) => sources.filter((s) => s.labels.includes(label)).length;
+  const onAll = labels.filter((l) => have(l) === sources.length);
+  const written = query.trim();
+  const names = labels.toSorted((a, b) => a.localeCompare(b));
+  const found = names.filter((n) => hasWords(n, wordsOf(query)));
+  const isNew = written !== "" && !names.some((n) => same(n, written));
+  return (
+    <Combobox.Root<string, true>
+      multiple
+      items={isNew ? [...names, written] : names}
+      filteredItems={isNew ? [...found, written] : found}
+      value={onAll}
+      onValueChange={(next) => {
+        const on = next.find((l) => !onAll.includes(l));
+        const off = onAll.find((l) => !next.includes(l));
+        if (on) onLabel(on, true);
+        if (off) onLabel(off, false);
+        setQuery("");
+      }}
+      inputValue={query}
+      onInputValueChange={(next) => setQuery(next.slice(0, MAX_LABEL))}
+      onOpenChange={(open) => open && setQuery("")}
+      autoHighlight
+    >
+      <Combobox.Trigger render={children} />
+      <SearchListPopup
+        label="Edit labels"
+        searchLabel="Find or name a label"
+        placeholder="Find or name a label"
+        side="bottom"
+        align="start"
+      >
+        <SearchListItems<string> empty="No labels yet. Type a name to make one.">
+          {(name) => (
+            <SearchListItem key={name} value={name}>
+              <span className="flex items-baseline justify-between gap-3 text-[14px]">
+                <span className="truncate font-medium">
+                  {isNew && name === written ? `Create “${name}”` : name}
+                </span>
+                {have(name) > 0 && !onAll.includes(name) && (
+                  <span className="shrink-0 text-fg-2">{`On ${have(name)} of ${sources.length}`}</span>
+                )}
+              </span>
+            </SearchListItem>
+          )}
+        </SearchListItems>
+      </SearchListPopup>
+    </Combobox.Root>
   );
 }

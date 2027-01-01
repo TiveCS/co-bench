@@ -76,7 +76,7 @@ three dots menu, shows what every space holds and searches all their libraries a
 
 You need no screenshot. "Ask about this" puts a tag in the prompt box, and then you write your question. It is on:
 
-- an opened source, and "Select to ask about" in the library takes several
+- an opened source, and "Select several" in the library takes more than one
 - a step of a tutorial
 - a picture or a PDF page
 - text you highlight, in a source or in the chat
@@ -100,6 +100,8 @@ about the next task when you open the space. That uses none of your Claude limit
 The library has one row of labels to swipe. When they do not fit, "All labels" opens a list with a search. To label a source
 yourself, open it and choose "Edit labels". The agent labels sources too, but it leaves yours alone unless you ask it to
 change them.
+
+To label many at once, press "Select several", tick them or take all, and press "Labels".
 
 ## Workers
 
@@ -132,6 +134,10 @@ effort for harder questions, and medium for a roadmap.
 
 Claude reads the conversation again at every step. What it still has ready from before costs much less to read. "Usage"
 shows how much was reused. It drops when you switch models in the middle of a conversation, or come back after an hour.
+
+When you come back to a long conversation after an hour, Claude would pay for all of it again. So it starts fresh from a
+short summary: your last 12 messages with the answers, and one line for each older one. Making it uses no Claude. The answer
+says so above it, and the chat you see stays whole. The agent can still search and open everything that was said.
 
 ## Gemini, when Claude runs out
 
@@ -173,6 +179,16 @@ the interviews, turn off the Interview skill in that same list.
 - The login is checked before each question is sent. Anything other than a Claude plan stops there.
 - At the plan's limit, the answer stops. It also stops if Claude reports paid extra usage. That report can come
   after a request has started, so keep extra usage off in your Claude settings.
+
+## Sound and video
+
+Attach a recording or a short video to a question. Gemini listens or watches, and gives the times of what it finds. When
+Claude answers, it asks Gemini and builds on what it heard, because Claude cannot hear. So this needs the Google sign-in
+above. Ask to keep the file, and it goes in the library with what Gemini heard as its text.
+
+One message can hold 14 MB, which is about 15 minutes of MP3 but often less than a minute of phone video. MP3, M4A, WAV, OGG,
+FLAC, MP4, MOV and WebM work. Gemini can mishear, so do not take its word on fine points of pronunciation. Every recording
+goes to Google.
 
 ## Work on it
 

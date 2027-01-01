@@ -1,13 +1,17 @@
 import mammoth from "mammoth";
 import { isPdf } from "./pdf.ts";
 import { htmlToMarkdown } from "./reader.ts";
+import { recordingType } from "./recordings.ts";
 
 /** A file the user attached, in the one form that is both kept and given to the agent. */
 export type Upload = { name: string; bytes: Uint8Array } & (
   | { kind: "image"; width: number; height: number }
   | { kind: "pdf" }
+  | { kind: "recording"; mime: string }
   | { kind: "text"; text: string }
 );
+
+export type Recording = Extract<Upload, { kind: "recording" }>;
 
 /** Its message tells the user what to do instead. */
 export class UploadError extends Error {}
@@ -15,6 +19,8 @@ export class UploadError extends Error {}
 export const MAX_FILES = 10;
 /** Claude takes 32 MB per message, and sending a file makes it a third larger. */
 export const MAX_BYTES = 20_000_000;
+/** Google takes 20 MB per message with everything in it, and sending a file makes it a third larger. */
+export const MAX_RECORDING = 14_000_000;
 const MAX_TEXT = 100_000;
 const MAX_SIDE = 2000;
 
@@ -29,10 +35,18 @@ export async function readUpload(file: File, maxText = MAX_TEXT): Promise<Upload
   const image = await readImage(name, bytes);
   if (image) return image;
   if (isPdf(bytes)) return { name, bytes, kind: "pdf" };
+  const mime = recordingType(bytes);
+  if (mime) {
+    if (bytes.length > MAX_RECORDING)
+      throw new UploadError(
+        `${name} is larger than ${MAX_RECORDING / 1e6} MB, which is the most Gemini takes. Send a shorter part of it.`,
+      );
+    return { name, bytes, kind: "recording", mime };
+  }
   const text = startsWith(bytes, "PK") ? await wordText(name, bytes) : plainText(bytes);
   if (text === null)
     throw new UploadError(
-      `${name} can't be read. Photos, PDF, Word (.docx) and text files work. Save others as PDF first.`,
+      `${name} can't be read. Photos, PDF, Word (.docx), text, sound (MP3, M4A, WAV) and video (MP4, WebM) work. Save other documents as PDF first.`,
     );
   if (!text.trim()) throw new UploadError(`${name} has no text in it.`);
   return { name, bytes, kind: "text", text: shortened(text, maxText) };

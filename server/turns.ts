@@ -250,6 +250,8 @@ export class Turns {
         },
         onSession: (id) => this.#store.setSession(space.id, id),
         onTold: (told) => this.#store.setTold(space.id, told),
+        onRead: (read) => this.#store.setRead(space.id, read),
+        listen: this.#agent.gemini.listen,
       });
       status = abort.signal.aborted ? "stopped" : "done";
     } catch (error) {

@@ -464,17 +464,17 @@ test("the agent leaves the user's own labels alone, until the user asks for a ch
   );
   const { id } = store.saveSource(space, source({ labels: ["Beginner"] }));
   const now = () => store.source(space, id)!;
-  store.editLabel(space, now(), "Practice", true);
-  store.editLabel(space, now(), "beginner", false);
+  store.editLabel(space, [now().id], "Practice", true);
+  store.editLabel(space, [now().id], "beginner", false);
   expect(now().labels).toEqual(["Practice"]);
   // Tapping twice changes nothing.
-  store.editLabel(space, now(), "practice", true);
+  store.editLabel(space, [now().id], "practice", true);
   expect(now().labels).toEqual(["Practice"]);
 
   expect(tools.setLabels([{ ids: [id], labels: ["Beginner", "Video"] }])).toContain("userAsked");
   expect(now().labels).toEqual(["Practice", "Video"]);
   // Nothing of the user's was in the way.
-  store.editLabel(space, now(), "Beginner", true);
+  store.editLabel(space, [now().id], "Beginner", true);
   expect(tools.setLabels([{ ids: [id], labels: ["Practice", "Beginner"] }])).not.toContain(
     "userAsked",
   );
@@ -484,6 +484,24 @@ test("the agent leaves the user's own labels alone, until the user asks for a ch
   // What the user asked for is theirs now, too.
   tools.setLabels([{ ids: [id], labels: ["Practice", "Video"] }]);
   expect(now().labels).toEqual(["Drills", "Video"]);
+});
+
+test("one label goes on many sources at once, and only on those in this library", () => {
+  const ids = ["a", "b"].map(
+    (u) =>
+      store.saveSource(space, source({ url: `https://example.com/${u}`, labels: ["Video"] })).id,
+  );
+  const other = store.createSpace("Other", "learn").id;
+  const theirs = store.saveSource(other, source({ url: "https://example.com/c" })).id;
+  const before = store.source(other, theirs)!.labels;
+  expect(store.editLabel(space, [...ids, theirs, "gone"], "Hands", true)).toBe(2);
+  expect(store.sources(space).map((s) => s.labels)).toEqual([
+    ["Video", "Hands"],
+    ["Video", "Hands"],
+  ]);
+  expect(store.source(other, theirs)!.labels).toEqual(before);
+  store.editLabel(space, ids, "video", false);
+  expect(store.sources(space).map((s) => s.labels)).toEqual([["Hands"], ["Hands"]]);
 });
 
 test("a renamed picture keeps its file, labels and folder, and is found by its new name", async () => {
@@ -769,7 +787,7 @@ test("a space made before purposes existed is for learning", () => {
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();
@@ -797,7 +815,7 @@ test("Gemini answers from before its reused tokens were counted right are put ri
   store.close();
   const db = new Database(join(dir, "library.db"));
   db.exec(
-    "DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; PRAGMA user_version = 23",
+    "DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; PRAGMA user_version = 23",
   );
   db.close();
   const read = () => store.turns(space).map((t) => t.usage!.tokens!.read);

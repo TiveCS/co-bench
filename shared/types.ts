@@ -37,6 +37,8 @@ export type Source = {
   pages: number | null;
   /** The attached file it was made from, when it is one of the user's own. */
   attachmentId: string | null;
+  /** What a recording is, such as audio/mpeg. Null for everything else. */
+  mime: string | null;
   /** The card in the conversation it was made from. */
   cardId: string | null;
   savedAt: string;
@@ -73,7 +75,9 @@ export type StepKind =
   | "worker"
   | "jobs"
   | "schedule"
-  | "shorten";
+  | "shorten"
+  | "summary"
+  | "listen";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused because each step reads the conversation again. */
@@ -90,6 +94,8 @@ export type Attachment = {
   name: string;
   size: number;
   image: { width: number; height: number } | null;
+  /** What a recording is, such as audio/mpeg or video/mp4. Null for everything else. */
+  mime: string | null;
 };
 
 /** Something the user points at to ask about it, so no screenshot is needed. */

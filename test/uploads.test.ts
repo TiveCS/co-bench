@@ -34,6 +34,20 @@ test("says so when a text file is cut", async () => {
   expect(await textOf(file("long.txt", "a".repeat(150_000)))).toEndWith("so say so.]");
 });
 
+test("knows sound and video by their content", async () => {
+  const typeOf = async (name: string) => {
+    const bytes = await Bun.file(join(import.meta.dir, "fixtures", name)).bytes();
+    const upload = await readUpload(file("recording", bytes));
+    return upload.kind === "recording" ? upload.mime : upload.kind;
+  };
+  expect(await typeOf("tone.mp3")).toBe("audio/mpeg");
+  expect(await typeOf("tone.m4a")).toBe("audio/m4a");
+  expect(await typeOf("clip.mp4")).toBe("video/mp4");
+  expect(await typeOf("tone.webm")).toBe("audio/webm");
+  const large = file("talk.mp3", "ID3", new Uint8Array(14_000_000));
+  expect(readUpload(large)).rejects.toThrow("talk.mp3 is larger than 14 MB");
+});
+
 test("refuses what it cannot read, by name", async () => {
   const zip = new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]);
   for (const bad of [

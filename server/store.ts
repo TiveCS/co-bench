@@ -43,6 +43,7 @@ import { asText, type Card, type CardOf, type KeptCard } from "../shared/cards.t
 import type { Bucket } from "./bucket.ts";
 import { Files } from "./files.ts";
 import { drawPage } from "./pdf.ts";
+import type { Read } from "./conversation.ts";
 import { readUpload, type Upload } from "./uploads.ts";
 import type { NewPicture } from "./reader.ts";
 import type { Job } from "./workers.ts";
@@ -112,9 +113,10 @@ type TurnRow = Omit<
 
 // `shelves` holds what is in each space's library. $space is the space that is looking.
 const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType, s.pictures,
-  s.original, s.pages, s.attachmentId, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
+  s.original, s.pages, s.attachmentId, attachments.mime, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
   CASE WHEN s.spaceId <> $space THEN COALESCE(spaces.deletedName, spaces.name) END AS "from"`;
 const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
+  LEFT JOIN attachments ON attachments.id = s.attachmentId
   LEFT JOIN shelves ON shelves.sourceId = s.id AND shelves.spaceId = $space`;
 // A deleted source, or one from a deleted space, lives on for as long as another space has it.
 const DELETED_SPACES = "(SELECT id FROM spaces WHERE deletedAt IS NOT NULL)";
@@ -448,6 +450,15 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 26) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE attachments ADD COLUMN mime TEXT;
+        ALTER TABLE spaces ADD COLUMN read TEXT;
+        PRAGMA user_version = 26;
+        COMMIT;
+      `);
+    }
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -684,22 +695,28 @@ export class Store {
     );
   }
 
-  session(spaceId: string): { sessionId: string | null; told: Told } {
-    const { sessionId, told } = this.#db
-      .query("SELECT sessionId, told FROM spaces WHERE id = ?")
-      .get(spaceId) as { sessionId: string | null; told: string };
-    return { sessionId, told: JSON.parse(told) };
+  session(spaceId: string): { sessionId: string | null; told: Told; read: Read | null } {
+    const { sessionId, told, read } = this.#db
+      .query("SELECT sessionId, told, read FROM spaces WHERE id = ?")
+      .get(spaceId) as { sessionId: string | null; told: string; read: string | null };
+    return { sessionId, told: JSON.parse(told), read: read === null ? null : JSON.parse(read) };
   }
 
   /** Another conversation has been told nothing yet. */
   setSession(spaceId: string, sessionId: string | null) {
     this.#db
-      .query("UPDATE spaces SET sessionId = ?, told = '{}' WHERE id = ? AND sessionId IS NOT ?")
+      .query(
+        "UPDATE spaces SET sessionId = ?, told = '{}', read = NULL WHERE id = ? AND sessionId IS NOT ?",
+      )
       .run(sessionId, spaceId, sessionId);
   }
 
   setTold(spaceId: string, told: Told) {
     this.#db.query("UPDATE spaces SET told = ? WHERE id = ?").run(JSON.stringify(told), spaceId);
+  }
+
+  setRead(spaceId: string, read: Read) {
+    this.#db.query("UPDATE spaces SET read = ? WHERE id = ?").run(JSON.stringify(read), spaceId);
   }
 
   #find(space: string, where: string, value?: string): Source[] {
@@ -1039,17 +1056,23 @@ export class Store {
       const { labels: before } = this.source(spaceId, id)!;
       const missing = (from: string[], other: string[]) =>
         from.filter((l) => !other.some((o) => sameLabel(o, l)));
-      for (const l of missing(before, wanted))
-        this.editLabel(spaceId, this.source(spaceId, id)!, l, false);
-      for (const l of missing(wanted, before))
-        this.editLabel(spaceId, this.source(spaceId, id)!, l, true);
+      for (const l of missing(before, wanted)) this.editLabel(spaceId, [id], l, false);
+      for (const l of missing(wanted, before)) this.editLabel(spaceId, [id], l, true);
     }
   }
 
-  /** The user puts one label on a source, or takes it off. */
-  editLabel(spaceId: string, source: Source, wanted: string, on: boolean) {
+  /** The user puts one label on sources of this library, or takes it off. Returns how many it found. */
+  editLabel(spaceId: string, ids: string[], wanted: string, on: boolean): number {
     const [label] = this.#labelNames(spaceId, [wanted]);
-    if (!label) return;
+    const sources = ids.flatMap((id) => this.source(spaceId, id) ?? []).filter((s) => s.here);
+    if (!label) return 0;
+    this.#db.transaction(() => {
+      for (const source of sources) this.#editOne(source, label, on);
+    })();
+    return sources.length;
+  }
+
+  #editOne(source: Source, label: string, on: boolean) {
     const without = (labels: string[]) => labels.filter((l) => !sameLabel(l, label));
     const edits = this.#labelEdits(source.id);
     const added = without(edits.added);
@@ -1256,7 +1279,7 @@ export class Store {
   #attachments(turnId: string): Attachment[] {
     const rows = this.#db
       .query(
-        "SELECT id, name, size, width, height FROM attachments WHERE turnId = ? ORDER BY rowid",
+        "SELECT id, name, size, width, height, mime FROM attachments WHERE turnId = ? ORDER BY rowid",
       )
       .all(turnId) as AttachmentRow[];
     return rows.map(({ width, height, ...row }) => ({
@@ -1265,14 +1288,22 @@ export class Store {
     }));
   }
 
-  attachment(spaceId: string, id: string): { name: string; isImage: boolean; key: string } | null {
+  attachment(
+    spaceId: string,
+    id: string,
+  ): { name: string; isImage: boolean; mime: string | null; key: string } | null {
     const row = this.#db
-      .query("SELECT name, width FROM attachments WHERE id = ? AND spaceId = ?")
-      .get(id, spaceId) as { name: string; width: number | null } | null;
+      .query("SELECT name, width, mime FROM attachments WHERE id = ? AND spaceId = ?")
+      .get(id, spaceId) as {
+      name: string;
+      width: number | null;
+      mime: string | null;
+    } | null;
     return (
       row && {
         name: row.name,
         isImage: row.width !== null,
+        mime: row.mime,
         key: attachmentKey(spaceId, id),
       }
     );
@@ -1284,9 +1315,18 @@ export class Store {
     const [width, height] = upload.kind === "image" ? [upload.width, upload.height] : [null, null];
     this.#db
       .query(
-        "INSERT INTO attachments (id, turnId, spaceId, name, size, width, height) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO attachments (id, turnId, spaceId, name, size, width, height, mime) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(id, turnId, spaceId, upload.name, upload.bytes.length, width, height);
+      .run(
+        id,
+        turnId,
+        spaceId,
+        upload.name,
+        upload.bytes.length,
+        width,
+        height,
+        upload.kind === "recording" ? upload.mime : null,
+      );
   }
 
   /** What waits in this space, first in line first. */

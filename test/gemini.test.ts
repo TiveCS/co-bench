@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Ask, LimitError } from "../server/agent.ts";
 import type { WorkerDesk } from "../server/workers.ts";
-import { missed } from "../server/claude.ts";
+import { missed } from "../server/conversation.ts";
 import { gemini, whyEmpty } from "../server/gemini.ts";
 import { findAntigravity, geminiEnv } from "../server/gemini-home.ts";
 import { JobTools } from "../server/job-tools.ts";
@@ -107,6 +107,8 @@ function ask(more: Partial<Ask> = {}) {
     history: [],
     sessionId: null,
     told: {},
+    read: null,
+    listen: null,
     tools: new LibraryTools(store, standInReader, space.id, onStep),
     profile: new ProfileTools(store, space.id, onStep),
     jobs: new JobTools(store, standInLook, space.id, onStep, () => {}, null),
@@ -117,6 +119,7 @@ function ask(more: Partial<Ask> = {}) {
     onUsage: (u) => void usage.push(u),
     onSession: () => {},
     onTold: () => {},
+    onRead: () => {},
     ...more,
   };
   return { full, steps, usage, store, space };
@@ -258,6 +261,36 @@ withAntigravity(
     expect(answer).rejects.toThrow();
     await answer.catch(() => {});
     expect(Date.now() - from).toBeLessThan(2000);
+    expect(runs()).toEqual([]);
+  },
+  40_000,
+);
+
+withAntigravity(
+  "Gemini hears and watches files, in its own turn and for Claude",
+  async () => {
+    const recording = async (name: string) => {
+      const file = new File([Bun.file(new URL(`fixtures/${name}`, import.meta.url))], name);
+      const upload = await readUpload(file);
+      if (upload.kind !== "recording") throw new Error(upload.kind);
+      return upload;
+    };
+    const types = (body: Body) =>
+      body.contents.flatMap((c) => c.parts).flatMap((p) => p.inlineData?.mimeType ?? []);
+    const files = await Promise.all(
+      ["tone.mp3", "tone.m4a", "tone.webm", "clip.mp4"].map(recording),
+    );
+    const attachments = files.map((f, i) => ({ ...f, id: `f${i}` }));
+    await open().ask(ask({ attachments }).full);
+    expect(types(asked[0]!)).toEqual(["audio/mpeg", "audio/m4a", "audio/webm", "video/mp4"]);
+
+    says = [{ text: "One note, at 0:00." }];
+    const { signal } = new AbortController();
+    expect(await open().listen(files[0]!, "What do you hear?", signal)).toBe("One note, at 0:00.");
+    const sent = asked.at(-1)!;
+    expect(types(sent)).toEqual(["audio/mpeg"]);
+    expect(JSON.stringify(sent.contents)).toContain("What do you hear?");
+    expect(JSON.stringify(sent.tools)).not.toContain("mcp_library_");
     expect(runs()).toEqual([]);
   },
   40_000,

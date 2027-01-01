@@ -46,9 +46,26 @@ function PictureGroup({ names }: { names: string[] }) {
   );
 }
 
+function Recording({ name, mime, src }: { name: string; mime: string; src: string }) {
+  const Player = mime.startsWith("video/") ? "video" : "audio";
+  return (
+    <figure className="flex w-[340px] max-w-[85%] min-w-0 flex-col gap-1.5 self-end">
+      <Player
+        controls
+        preload="metadata"
+        src={src}
+        aria-label={name}
+        className={Player === "video" ? "max-h-72 w-full rounded-xl bg-black" : "w-full"}
+      />
+      <figcaption className="truncate text-end text-[14px] text-fg-2">{name}</figcaption>
+    </figure>
+  );
+}
+
 export function Attachments({ turn }: { turn: Turn }) {
   const images = turn.attachments.filter(hasImage);
-  const files = turn.attachments.filter((a) => !hasImage(a));
+  const recordings = turn.attachments.filter((a) => a.mime);
+  const files = turn.attachments.filter((a) => !hasImage(a) && !a.mime);
   return (
     <>
       {!!images.length && (
@@ -66,6 +83,9 @@ export function Attachments({ turn }: { turn: Turn }) {
           )}
         </Lightbox>
       )}
+      {recordings.map((a) => (
+        <Recording key={a.id} name={a.name} mime={a.mime!} src={api.attachment(turn, a)} />
+      ))}
       {files.map((a) => (
         <FileThumbnail
           key={a.id}

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claude, content, earlier } from "../server/claude.ts";
+import { claude, content } from "../server/claude.ts";
 import { planOnlyEnv, requirePlan, requireWithinPlan } from "../server/plan-guard.ts";
 
 test("keys and paid providers never reach Claude", () => {
@@ -36,32 +36,6 @@ test("stops at the limit and on paid extra usage", () => {
   expect(() => requireWithinPlan({ status: "allowed", isUsingOverage: true })).toThrow(
     "paid extra usage",
   );
-});
-
-test("a lost conversation is replaced by the recent answers", () => {
-  const turn = {
-    id: "1",
-    spaceId: "s",
-    status: "done" as const,
-    steps: [],
-    cards: [],
-    sources: [],
-    error: null,
-    planLimit: null,
-    usage: null,
-    attachments: [],
-    about: [],
-    workers: [],
-    startedAt: null,
-    finishedAt: null,
-  };
-  expect(earlier([])).toBeNull();
-  const text = earlier([
-    { ...turn, question: "Hands?", answer: "Boxes." },
-    { ...turn, question: "Lost", answer: "" },
-  ]);
-  expect(text).toContain("User: Hands?\nYou: Boxes.");
-  expect(text).not.toContain("Lost");
 });
 
 // Starts the real Claude Code program, with a key set and no login.

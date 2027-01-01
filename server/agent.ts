@@ -9,12 +9,13 @@ import type {
   Step,
   Turn,
 } from "../shared/types.ts";
+import type { Read } from "./conversation.ts";
 import type { JobTools } from "./job-tools.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
 import type { Image } from "./store.ts";
 import type { Skills } from "./skills.ts";
-import type { Upload } from "./uploads.ts";
+import type { Recording, Upload } from "./uploads.ts";
 import type { WorkerDesk } from "./workers.ts";
 
 export type Ask = {
@@ -35,9 +36,13 @@ export type Ask = {
   sessionId: string | null;
   /** What that conversation already holds about the space, so only changes are sent. */
   told: Told;
+  /** How much that conversation holds, and when Claude last read it. */
+  read: Read | null;
   tools: LibraryTools;
   profile: ProfileTools;
   jobs: JobTools;
+  /** Lets Gemini hear or watch a file and answer one question about it. Null for a worker. */
+  listen: GeminiAccount["listen"] | null;
   /** Hands work to workers. Null for a worker itself, and when the user turned them off. */
   desk: WorkerDesk | null;
   signal: AbortSignal;
@@ -49,6 +54,7 @@ export type Ask = {
   /** A new conversation has been told nothing yet. */
   onSession: (id: string | null) => void;
   onTold: (told: Told) => void;
+  onRead: (read: Read) => void;
 };
 
 export type Pointed = { title: string; text: string; image: Image | null };
@@ -68,6 +74,7 @@ export type GeminiAccount = {
   startSignIn: () => Promise<string>;
   finishSignIn: (code: string) => Promise<void>;
   signOut: () => Promise<void>;
+  listen: (file: Recording, question: string, signal: AbortSignal) => Promise<string>;
 };
 
 /** Whatever answers questions: Claude and Gemini, or the stand-in that tests use. */

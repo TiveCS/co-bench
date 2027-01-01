@@ -454,6 +454,10 @@ function pretendGoogle(): GeminiAccount {
       signedIn
         ? { state: "ok", canSignOut: true, models: GEMINI_MODELS }
         : { state: "signed-out", reason: "Gemini is not signed in to Google." },
+    listen: async (file, question) => {
+      if (!signedIn) throw new AgentError("Gemini is not signed in to Google.");
+      return `At 0:01 I hear one steady note in ${file.name}. You asked: ${question}`;
+    },
     limits: async () =>
       signedIn
         ? [
@@ -538,6 +542,7 @@ export const standIn = (pause = 700): Agent => ({
     role,
     desk,
     jobs,
+    listen,
     question,
     skill,
     space,
@@ -803,6 +808,20 @@ export const standIn = (pause = 700): Agent => ({
     onUsage({ ...usage, tokens: null });
     if (attachments.length) {
       await step();
+      const recording = attachments.find((a) => a.kind === "recording");
+      if (recording && listen) {
+        const heard = await listen(await tools.recording(recording.id), question, signal);
+        if (/keep/i.test(question))
+          await tools.saveFile({
+            id: recording.id,
+            title: "My work: speaking 1",
+            reason: "Compare your next recording with it.",
+            labels: ["Speaking"],
+            folder: "My work",
+            text: heard,
+          });
+        return write(heard);
+      }
       const goal = /goal/i.test(question) && attachments.find((a) => a.kind === "image");
       if (goal)
         await tools.saveFile({

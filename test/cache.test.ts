@@ -11,6 +11,8 @@ import { ProfileTools } from "../server/profile-tools.ts";
 import { Skills } from "../server/skills.ts";
 import { standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
+import { readUpload } from "../server/uploads.ts";
+import { startTurn } from "./start-turn.ts";
 
 type Block = { type: string; text?: string; id?: string; name?: string; input?: object };
 type Body = {
@@ -127,7 +129,7 @@ const pretend = ((args: Parameters<typeof query>[0]) => {
 
 const ask = (question: string, more: Partial<Ask> = {}) => {
   const nothing = () => {};
-  const { sessionId, told } = store.session(spaceId);
+  const { sessionId, told, read } = store.session(spaceId);
   return claude(dir, pretend).ask({
     role: "main",
     space: store.space(spaceId)!,
@@ -140,6 +142,8 @@ const ask = (question: string, more: Partial<Ask> = {}) => {
     history: [],
     sessionId,
     told,
+    read,
+    listen: null,
     tools: new LibraryTools(store, standInReader, spaceId, nothing),
     profile: new ProfileTools(store, spaceId, nothing),
     jobs: new JobTools(store, standInLook, spaceId, nothing, () => {}, null),
@@ -150,6 +154,7 @@ const ask = (question: string, more: Partial<Ask> = {}) => {
     onUsage: nothing,
     onSession: (id) => store.setSession(spaceId, id),
     onTold: (now) => store.setTold(spaceId, now),
+    onRead: (now) => store.setRead(spaceId, now),
     ...more,
   });
 };
@@ -222,6 +227,70 @@ test("a lost conversation starts over with everything", async () => {
   store.setTold(spaceId, { user: "- Nothing yet." });
   await ask("And a thumb?");
   expect(parts(asked.at(-1)!)).toEqual(["today", "user", "roadmap", "library"]);
+}, 60_000);
+
+test("after an hour away a long conversation goes on from a summary, a short one as it was", async () => {
+  const steps: string[] = [];
+  const onStep = (s: { kind: string }) => void steps.push(s.kind);
+  const later = () => {
+    const { read } = store.session(spaceId);
+    store.setRead(spaceId, { ...read!, at: new Date(Date.now() - 3_700_000).toISOString() });
+  };
+  const say = async (question: string, more: Partial<Ask> = {}) => {
+    const history = store.turns(spaceId);
+    const turn = startTurn(store, spaceId, question);
+    const answer = await ask(question, { history, onStep, ...more });
+    store.finishTurn({ ...turn, status: "done", answer, finishedAt: new Date().toISOString() });
+  };
+  await say("How do I draw hands?");
+  const { sessionId } = store.session(spaceId);
+  later();
+  tokens = 60_000;
+  await say("And a thumb?");
+  expect(store.session(spaceId)).toMatchObject({ sessionId, read: { tokens: 60_000 } });
+  tokens = 10;
+  // Still within the hour.
+  await say("And a nail?");
+  store.setRead(spaceId, { tokens: 60_000, at: new Date().toISOString() });
+  later();
+  expect(steps).toEqual([]);
+
+  calls = [[{ name: "mcp__library__read_conversation", input: { words: "thumb" } }]];
+  await say("And a palm?");
+  expect(steps).toEqual(["summary"]);
+  expect(store.session(spaceId).sessionId).not.toBe(sessionId);
+  const [first, second] = asked.slice(-2);
+  expect(first!.messages.filter((m) => m.role === "assistant")).toEqual([]);
+  expect(JSON.stringify(first!.messages)).toContain("(2) User: And a thumb?");
+  expect(parts(first!)).toEqual(["today", "user", "roadmap", "library"]);
+  expect(JSON.stringify(second!.messages)).toContain("Message 2:");
+}, 60_000);
+
+test("Claude gets a recording by name, and hears it through Gemini", async () => {
+  const bytes = await Bun.file(new URL("fixtures/tone.mp3", import.meta.url)).bytes();
+  const upload = await readUpload(new File([bytes], "talk.mp3"));
+  const id = store.addWaiting(spaceId, {
+    question: "How do I sound?",
+    attachments: [upload],
+    about: [],
+    skill: null,
+    choice: { model: null, effort: null },
+  });
+  const { turn } = store.startWaiting(spaceId, id);
+  const attachments = await store.uploads(turn);
+  const heard: string[] = [];
+  const input = { id: attachments[0]!.id, question: "Which words?" };
+  calls = [[{ name: "mcp__library__listen", input }]];
+  await ask(turn.question, {
+    attachments,
+    listen: async (file, question) => {
+      heard.push(`${file.name} ${file.mime} ${file.bytes.length === bytes.length} ${question}`);
+      return "At 0:01 you say hello.";
+    },
+  });
+  expect(heard).toEqual(["talk.mp3 audio/mpeg true Which words?"]);
+  expect(JSON.stringify(asked[0]!.messages)).toContain('attached audio \\"talk.mp3\\"');
+  expect(JSON.stringify(asked[1]!.messages)).toContain("At 0:01 you say hello.");
 }, 60_000);
 
 test("a skill still runs when something changed", async () => {
