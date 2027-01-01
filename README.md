@@ -130,6 +130,14 @@ How the characters are written comes from [KanjiVG](https://kanjivg.tagaini.net)
 Every open task in a learning plan has an "I'm stuck" button. When you tick nothing for seven days, Co-Bench also asks once
 about the next task when you open the space. That uses none of your Claude limit until you pick an answer.
 
+## Sources that go together
+
+Some explanations are clear and some are not, so an opened source shows what else you saved about the same thing under **Goes with this**: what to read first, the steps for it, or another explanation, with one sentence on how the two differ. The agent links two sources only after reading both. It does so when it saves something new, and for older sources when you press **Look in my library**. **Made from** and **Used in** are facts, worked out from what a saved card was built on. Press the cross to remove a wrong link, and the agent does not add it again by itself.
+
+**Find another one** looks for an explanation that is different from this one.
+
+**Still unclear** is for when something is wrong and you can't say what. The agent asks one question at a time, which you answer by looking at pictures, by trying something small or with a photo of your own work. Then it says what it thinks the problem is, and you confirm it before it picks something that helps.
+
 ## Plans
 
 A plan is steps to something you want to reach: a skill, a move, a trip, a job search. A space can have several. Ask for one,

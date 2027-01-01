@@ -66,6 +66,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const FactKey = z.object({ topic: z.string().min(1), everywhere: z.boolean() });
 const FactInput = FactKey.extend({ text: z.string().trim().min(1).max(MAX_FACT) });
 
+const LinkEdit = z.object({ other: z.string(), removed: z.boolean() });
 const LabelInput = z.object({
   ids: z.array(z.string()).min(1).max(10_000),
   label: z.string().trim().min(1).max(MAX_LABEL),
@@ -968,6 +969,21 @@ export function serve({
         GET: inSpace((space, req) =>
           Response.json(store.search(space.id, new URL(req.url).searchParams.get("q") ?? "", 50)),
         ),
+      },
+      // The space here is the one that is looking, because each space has its own links.
+      "/api/spaces/:id/sources/:source/links": {
+        GET: inSpace((space, _req, params) => {
+          const source = store.source(space.id, params.source);
+          return source ? Response.json(store.links(space.id, source)) : notFound();
+        }),
+        POST: inSpace(async (space, req, params) => {
+          const edit = LinkEdit.safeParse(await req.json().catch(() => null));
+          const { other, removed } = edit.data ?? {};
+          if (!other || removed === undefined) return notFound();
+          return store.removeLink(space.id, params.source, other, removed)
+            ? new Response(null, { status: 204 })
+            : notFound();
+        }),
       },
       "/api/spaces/:id/sources/:source/claims": {
         GET: inSpace((space, _req, params) => {

@@ -61,6 +61,7 @@ import { CardView } from "./cards.tsx";
 import { PageChapters } from "./chapters.tsx";
 import { WhereButton } from "./go-to-source.tsx";
 import { FolderPicker } from "./folder-picker.tsx";
+import { Links, StillUnclearButton } from "./links.tsx";
 import { Inbox } from "./inbox.tsx";
 import { hasLabels, LabelEditor, LabelFilter } from "./label-filter.tsx";
 import type { Claim } from "../../shared/claims.ts";
@@ -143,8 +144,11 @@ export function SourceCard({
   mover?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const link = opens(source);
-  const pictures = picturesOf(source);
+  /** Linked sources opened from here, one after the other. */
+  const [path, setPath] = useState<Source[]>([]);
+  const at = path.at(-1) ?? source;
+  /** Opened again while it still closes, it would show what it knew before. */
+  const [visit, setVisit] = useState(0);
   const [broken, setBroken] = useState(false);
   const image = source.hasImage && !broken && (
     <MorphDialogImage aspect="8 / 5">
@@ -159,7 +163,15 @@ export function SourceCard({
   );
   return (
     <AskAboutFrom onLeave={() => setOpen(false)}>
-      <MorphDialog open={open} onOpenChange={setOpen}>
+      <MorphDialog
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) return;
+          setPath([]);
+          setVisit((n) => n + 1);
+        }}
+      >
         <MorphDialogTrigger className="w-full">
           {image}
           <span className="relative block px-2 pt-2.5 pb-2">
@@ -172,73 +184,129 @@ export function SourceCard({
           </span>
         </MorphDialogTrigger>
         <MorphDialogContent width={520}>
-          {!!pictures.length && !broken && (
-            <MorphDialogImage aspect="8 / 5">
-              <PictureCarousel
-                label={`Pictures of ${source.title}`}
-                pictures={pictures}
-                cover={
-                  source.hasImage && !source.pages && !source.cardId ? "object-cover" : undefined
-                }
-              />
-            </MorphDialogImage>
-          )}
-          <div className="flex flex-col gap-3 p-4">
-            <div>
-              <MorphDialogTitle className="text-[22px] leading-7 font-medium">
-                {source.title}
-              </MorphDialogTitle>
-              <MorphDialogSubtitle className="text-[15px] text-fg-2">
-                <Subtitle source={source} />
-              </MorphDialogSubtitle>
-            </div>
-            <MorphDialogFade className="flex flex-col items-start gap-4">
-              <p className="text-[17px] leading-6">{source.reason}</p>
-              {!source.hasCopy && NO_COPY[source.kind] && (
-                <Callout tone="note">{NO_COPY[source.kind]}</Callout>
-              )}
-              <div className="flex flex-wrap gap-2">
-                {link && (
-                  <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
-                    {kindOf(source).open}
-                  </Button>
-                )}
-                {source.hasCopy && (
-                  <Button
-                    variant={link ? "secondary" : "primary"}
-                    onClick={() => {
-                      setOpen(false);
-                      onRead(source);
-                    }}
-                  >
-                    {kindOf(source).read}
-                  </Button>
-                )}
-                <AskAboutButton size="md" subjects={[sourceSubject(source)]} />
-                {onShelve && (
-                  <Button
-                    variant={source.here ? "ghost" : "secondary"}
-                    leadingIcon={source.here && !source.from && <TrashIcon size={16} />}
-                    onClick={() => {
-                      setOpen(false);
-                      onShelve(source, !source.here);
-                    }}
-                  >
-                    {!source.here
-                      ? "Add to this library"
-                      : source.from
-                        ? "Take out of this library"
-                        : "Delete"}
-                  </Button>
-                )}
-              </div>
-              {source.here &&
-                (mover ?? <WhereButton source={source} onGo={() => setOpen(false)} />)}
-            </MorphDialogFade>
-          </div>
+          <SourceDetails
+            key={`${at.id} ${visit}`}
+            source={at}
+            back={path.length ? (path.at(-2) ?? source) : null}
+            onBack={() => setPath(path.slice(0, -1))}
+            onOpen={(next) => setPath([...path, next])}
+            onLeave={() => setOpen(false)}
+            onRead={onRead}
+            onShelve={onShelve}
+            mover={at === source ? mover : undefined}
+          />
         </MorphDialogContent>
       </MorphDialog>
     </AskAboutFrom>
+  );
+}
+
+/** One source in full, inside the open card. A linked source takes the place of the one before. */
+function SourceDetails({
+  source,
+  back,
+  onBack,
+  onOpen,
+  onLeave,
+  onRead,
+  onShelve,
+  mover,
+}: {
+  source: Source;
+  /** The source it was opened from. */
+  back: Source | null;
+  onBack: () => void;
+  onOpen: (source: Source) => void;
+  onLeave: () => void;
+} & Pick<React.ComponentProps<typeof SourceCard>, "onRead" | "onShelve" | "mover">) {
+  const link = opens(source);
+  const pictures = picturesOf(source);
+  const top = useRef<HTMLDivElement>(null);
+  // The one before was scrolled down to its links.
+  useEffect(() => {
+    if (back) top.current?.scrollIntoView({ block: "start" });
+  }, [back]);
+  return (
+    <div ref={top}>
+      {back && (
+        <div className="p-2 pr-11">
+          <Button
+            variant="ghost"
+            className="max-w-full min-w-0"
+            leadingIcon={<ArrowLeftIcon size={16} />}
+            onClick={onBack}
+          >
+            <span className="block truncate">{`Back to ${back.title}`}</span>
+          </Button>
+        </div>
+      )}
+      {!!pictures.length && (
+        <MorphDialogImage aspect="8 / 5">
+          <PictureCarousel
+            label={`Pictures of ${source.title}`}
+            pictures={pictures}
+            cover={source.hasImage && !source.pages && !source.cardId ? "object-cover" : undefined}
+          />
+        </MorphDialogImage>
+      )}
+      <div className="flex flex-col gap-3 p-4">
+        <div>
+          {/* Without a picture or a way back above it, the title shares its line with the close button. */}
+          <MorphDialogTitle
+            className={`text-[22px] leading-7 font-medium ${back || pictures.length ? "" : "pr-6"}`}
+          >
+            {source.title}
+          </MorphDialogTitle>
+          <MorphDialogSubtitle className="text-[15px] text-fg-2">
+            <Subtitle source={source} />
+          </MorphDialogSubtitle>
+        </div>
+        <MorphDialogFade className="flex flex-col items-start gap-4">
+          <p className="text-[17px] leading-6">{source.reason}</p>
+          {!source.hasCopy && NO_COPY[source.kind] && (
+            <Callout tone="note">{NO_COPY[source.kind]}</Callout>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {link && (
+              <Button variant="primary" onClick={() => window.open(link, "_blank", "noopener")}>
+                {kindOf(source).open}
+              </Button>
+            )}
+            {source.hasCopy && (
+              <Button
+                variant={link ? "secondary" : "primary"}
+                onClick={() => {
+                  onLeave();
+                  onRead(source);
+                }}
+              >
+                {kindOf(source).read}
+              </Button>
+            )}
+            <AskAboutButton size="md" subjects={[sourceSubject(source)]} />
+            <StillUnclearButton source={source} onLeave={onLeave} />
+            {onShelve && (
+              <Button
+                variant={source.here ? "ghost" : "secondary"}
+                leadingIcon={source.here && !source.from && <TrashIcon size={16} />}
+                onClick={() => {
+                  onLeave();
+                  onShelve(source, !source.here);
+                }}
+              >
+                {!source.here
+                  ? "Add to this library"
+                  : source.from
+                    ? "Take out of this library"
+                    : "Delete"}
+              </Button>
+            )}
+          </div>
+          {source.here && (mover ?? <WhereButton source={source} onGo={onLeave} />)}
+          <Links source={source} onOpen={onOpen} onLeave={onLeave} />
+        </MorphDialogFade>
+      </div>
+    </div>
   );
 }
 

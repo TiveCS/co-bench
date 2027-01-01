@@ -3,7 +3,7 @@ Stealth UI (https://www.stealth.pm), used under the MIT License. They are unmodi
 
 - `prompt-input.tsx`: text is 16px on every screen, with matching line heights. It says so when Firefox passes on only one pasted file, and it can send while an answer is running. An attachment can also be a tag, which is something to ask about and not a file. It takes buttons of ours beside the paperclip.
 - `onboarding-checklist.tsx`: only the task rows, so the card around them can be any other component.
-- `morph-dialog.tsx`: the hidden copy that a card leaves while it is open is a block like the card itself. As inline text it was wider than a phone.
+- `morph-dialog.tsx`: the hidden copy that a card leaves while it is open is a block like the card itself. As inline text it was wider than a phone. What is taller than the screen scrolls, and the close button stays in view.
 - `two-step-confirm.tsx`: the hidden copies that measure its labels no longer stick out of the button.
 - `sheet.tsx`: its body never scrolls sideways.
 - `button.tsx`: a long label can be cut short when there is no room for it.
