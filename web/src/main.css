@@ -63,3 +63,10 @@ body {
 .react-flow__attribution a {
   color: var(--fg-3) !important;
 }
+
+/* Most drawings and charts are made for white paper. Without it, a see-through one has dark text on a dark page. */
+@layer base {
+  img[data-arrived] {
+    background-color: white;
+  }
+}

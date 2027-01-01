@@ -2003,6 +2003,15 @@ const japanese = (
   <link rel="stylesheet" href="/fonts/noto-sans-jp/index.css" precedence="default" />
 );
 
+// A picture gets its white paper once it is there, so an empty place does not flash white. See main.css.
+document.addEventListener(
+  "load",
+  ({ target }) => {
+    if (target instanceof HTMLImageElement) target.dataset.arrived = "";
+  },
+  true,
+);
+
 createRoot(document.getElementById("root")!).render(
   <>
     {japanese}

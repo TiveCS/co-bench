@@ -66,6 +66,15 @@ async function open(url: URL, width: number, height: number) {
   return { tab, errors, shot };
 }
 
+/** Pictures without white paper behind them. Dark text in a see-through one cannot be read on a dark page. */
+const withoutPaper = (tab: Page) =>
+  tab.evaluate(() =>
+    [...document.querySelectorAll("img")]
+      .filter((img) => img.naturalWidth)
+      .filter((img) => getComputedStyle(img).backgroundColor !== "rgb(255, 255, 255)")
+      .map((img) => img.src.slice(0, 80)),
+  );
+
 /**
  * What sticks out sideways in the page, the chat and every open panel. This has to stay empty. Only tables, code and rows
  * of pictures or labels scroll sideways, each inside its own frame.
@@ -539,6 +548,7 @@ test.concurrent.each([
     await tab.getByText("I got goal.png").waitFor();
     await tab.getByRole("button", { name: /Goal: anime portrait/ }).click();
     await tab.getByRole("button", { name: "Open picture" }).waitFor();
+    expect(await withoutPaper(tab)).toEqual([]);
     await shot("26-kept-picture");
     expect(errors.filter((e) => !e.includes("400"))).toEqual([]);
     await tab.close();
@@ -566,6 +576,13 @@ test.concurrent.each([
     await tab.getByRole("button", { name: "I'm stuck here" }).first().waitFor();
     await open2.first().click();
     await shot("30-steps");
+    await steps.getByRole("button", { name: "View Add four short boxes" }).click();
+    await tab.getByRole("button", { name: "Zoom in" }).waitFor();
+    await tab.waitForTimeout(500);
+    expect(await withoutPaper(tab)).toEqual([]);
+    await shot("30-step-large");
+    await tab.keyboard.press("Escape");
+    await tab.getByRole("button", { name: "Zoom in" }).waitFor({ state: "detached" });
     // Where you were is still there after closing the page.
     await tab.reload();
     await steps.getByText("The middle one is the longest.").waitFor();
