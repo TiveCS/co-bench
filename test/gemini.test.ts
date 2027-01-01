@@ -201,7 +201,7 @@ withAntigravity(
     expect(store.sources(space.id).map((s) => s.title)).toEqual(["Palm"]);
     const rules = asked[0]!.systemInstruction!.parts.map((p) => p.text).join("");
     expect(rules).toContain("## Check, do not guess");
-    expect(rules).toContain("call use_skill");
+    expect(rules).toContain("call mcp_library_use_skill");
     expect(usage.at(-1)).toMatchObject({
       model: "gemini-4-neon",
       effort: "low",
@@ -211,6 +211,49 @@ withAntigravity(
   },
   40_000,
 );
+
+const card = {
+  title: "Copy it",
+  steps: ["Open", "Click"].map((title) => ({ title, text: title })),
+};
+const show = (args: object, name = "mcp_library_show_steps") => ({
+  functionCall: { name, args: { ...args, toolSummary: "Showing" } },
+});
+for (const [why, call] of [
+  ["a title that is too long", show({ ...card, title: "x".repeat(70) })],
+  ["a name that is not complete", show(card, "show_steps")],
+  [
+    "a picture that is not there",
+    show({ ...card, steps: card.steps.map((s) => ({ ...s, sourceId: "gone" })) }),
+  ],
+] as const)
+  withAntigravity(
+    `steps that were refused for ${why} still come`,
+    async () => {
+      const promise = { text: "Here are the steps." };
+      says = [call, promise, show(card), { text: "Follow these." }];
+      const shown: string[] = [];
+      const { full, store, space, usage } = ask();
+      const tools = new LibraryTools(
+        store,
+        standInReader,
+        space.id,
+        () => {},
+        (c) => {
+          shown.push(c.kind);
+          return "c1";
+        },
+      );
+      expect((await open().ask({ ...full, tools })).trim()).toBe("Follow these.");
+      expect(shown).toEqual(["steps"]);
+      expect(JSON.stringify(asked.at(-1)!.contents)).toContain("the user sees nothing of it");
+      expect(usage.at(-1)!.tokens).toEqual({ read: 4000, cached: 3600, written: 80 });
+      const rules = asked[0]!.systemInstruction!.parts.map((p) => p.text).join("");
+      expect(rules).toContain("- mcp_library_show_steps: something to do in order");
+      expect(rules).not.toContain("mcp_library_mcp_library_");
+    },
+    40_000,
+  );
 
 withAntigravity(
   "Gemini can start workers, and a worker of its own gets only the research tools",
