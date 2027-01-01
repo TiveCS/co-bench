@@ -8,6 +8,8 @@ import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
+import { RepeatIcon } from "@phosphor-icons/react/dist/csr/Repeat";
+import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
@@ -49,7 +51,8 @@ import { WorkspaceSwitcher } from "@/components/ui/workspace-switcher";
 import { JOB_RESEARCH } from "../../shared/jobs.ts";
 import { api, message } from "./api.ts";
 import { JobsPanel, placeOf } from "./jobs.tsx";
-import { type ScheduleActions, Schedules } from "./schedules.tsx";
+import { RulesPanel } from "./rules.tsx";
+import { RepeatsPanel, type ScheduleActions } from "./schedules.tsx";
 import { Arrive } from "./arrive.tsx";
 import { GrowingMarkdown, Markdown } from "./markdown.tsx";
 import { Attachments } from "./attachments.tsx";
@@ -535,6 +538,8 @@ function SpaceScreen({
   const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
   const [jobsOpen, setJobsOpen] = useState(false);
+  const [repeatsOpen, setRepeatsOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const toast = useToast();
   const last = useRef<HTMLElement>(null);
   /** Prompts that waited here. They start by themselves, maybe while the user still reads. */
@@ -611,6 +616,15 @@ function SpaceScreen({
   );
 
   const turns = view?.turns ?? [];
+  // What ran while nobody looked counts as seen once it is on the screen.
+  const ran = turns.findLast((t) => t.repeat && t.status !== "running")?.id;
+  useEffect(() => {
+    if (!ran) return;
+    const see = () => void (document.hidden || api.seen(space.id).catch(() => {}));
+    see();
+    document.addEventListener("visibilitychange", see);
+    return () => document.removeEventListener("visibilitychange", see);
+  }, [space.id, ran]);
   const busy = turns.at(-1)?.status === "running";
   // What was here when the space opened. Only what comes after that moves in.
   const [before, setBefore] = useState<Set<string> | null>(null);
@@ -775,15 +789,34 @@ function SpaceScreen({
     toast.add({ tone: "error", title: "That did not work", description: message(e) });
   /** Changes the library, then shows it as it is now. */
   const change = (done: Promise<void>) => void done.then(load, complain);
-  const shelve = (source: Source, on: boolean) => {
+  const nameOf = (sources: Source[]) =>
+    sources.length > 1 ? `${sources.length} sources` : sources[0]?.title;
+  const shelve = (sources: Source[], on: boolean) => {
     const move = async () => {
-      await api.shelve(space.id, source, on);
+      await api.shelve(space.id, sources, on);
       if (on) return;
       toast.add({
-        title: source.from ? "Taken out of this library" : "Deleted",
-        description: source.title,
-        action: { label: "Undo", onClick: () => shelve(source, true) },
+        title: sources.every((s) => s.from) ? "Taken out of this library" : "Deleted",
+        description: nameOf(sources),
+        action: { label: "Undo", onClick: () => shelve(sources, true) },
       });
+    };
+    change(move());
+  };
+  const moveTo = (sources: Source[], folder: string | null) => {
+    const back = async () => {
+      for (const [from, inside] of Map.groupBy(sources, (s) => s.folder))
+        await api.move(space.id, inside, from);
+    };
+    const move = async () => {
+      await api.move(space.id, sources, folder);
+      // One source shows where it is, right where it was moved.
+      if (sources.length > 1)
+        toast.add({
+          title: `Moved to ${folder}`,
+          description: nameOf(sources),
+          action: { label: "Undo", onClick: () => change(back()) },
+        });
     };
     change(move());
   };
@@ -836,17 +869,36 @@ function SpaceScreen({
   };
   const scheduleActions: ScheduleActions = {
     onRun: (s) => change(api.schedule(space.id, s, "run")),
-    onChange: (s, to) => change(api.changeSchedule(space.id, s, to)),
+    onPause: (s, paused) => change(api.changeSchedule(space.id, s, { paused })),
+    onSave: async (input, s) => {
+      await (s
+        ? api.changeSchedule(space.id, s, { ...input, choice })
+        : api.addSchedule(space.id, input, choice));
+      await load();
+    },
     onDelete: (s) => {
       const move = async () => {
         await api.schedule(space.id, s, "delete");
-        toast.add({ title: "It does not repeat anymore", description: s.title });
+        toast.add({
+          title: "Deleted",
+          description: s.title,
+          action: {
+            label: "Undo",
+            onClick: () => change(api.addSchedule(space.id, s, choice)),
+          },
+        });
       };
       change(move());
     },
-    onRewrite: (s) => suggest(`Change what "${s.title}" looks for: `),
   };
+  const answeringRepeat = busy ? (turns.at(-1)?.repeat?.id ?? null) : null;
   const jobSearches = view?.schedules.filter((s) => s.skill === JOB_RESEARCH) ?? [];
+  const setsUp = (turn: Turn, title: string) =>
+    turn.steps.some((s) => s.kind === "schedule" && s.detail.startsWith(title));
+  const tellsOf = (turn: Turn, schedule: string) =>
+    turn.workers.some((w) =>
+      view?.workers.some((it) => it.id === w.id && it.schedule === schedule),
+    );
   const hasJobs = !!view?.jobs.length || !!jobSearches.length;
   const [pointing, setPointing] = useState(false);
   /** Where the @ was typed that opened the list of sources. It comes back when nothing is picked. */
@@ -1215,6 +1267,8 @@ function SpaceScreen({
                 change(move());
               }}
               onProfile={() => setProfile(true)}
+              onRules={() => setRulesOpen(true)}
+              onRepeats={() => setRepeatsOpen(true)}
               onJobs={() => setJobsOpen(true)}
               onOverview={onOverview}
               onDelete={onDelete}
@@ -1268,10 +1322,20 @@ function SpaceScreen({
                         leadingIcon={<UsersThreeIcon size={16} />}
                         onClick={() => setReport(w)}
                       >
-                        <span className="truncate">{`Research done: ${w.title}`}</span>
+                        <span className="truncate">{`Done: ${w.title}`}</span>
                       </Button>
                     ))}
-                    {turn.question && (
+                    {turn.repeat && (
+                      <Button
+                        size="sm"
+                        className="max-w-full self-start"
+                        leadingIcon={<RepeatIcon size={16} />}
+                        onClick={() => setRepeatsOpen(true)}
+                      >
+                        <span className="truncate">{turn.repeat.title}</span>
+                      </Button>
+                    )}
+                    {turn.question && !turn.repeat && (
                       <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
                         <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
                           {turn.question}
@@ -1282,7 +1346,7 @@ function SpaceScreen({
                       turn={turn}
                       fresh={!before?.has(turn.id)}
                       onRead={setReading}
-                      onShelve={shelve}
+                      onShelve={(s, on) => shelve([s], on)}
                       kept={kept}
                       onKeep={(at) => change(api.keepCard(turn, at))}
                       onProfile={() => setProfile(true)}
@@ -1299,13 +1363,21 @@ function SpaceScreen({
                       onInbox={() => setLibrary("inbox")}
                       onJobs={
                         hasJobs &&
-                        (turn.steps.some((s) => s.kind === "jobs" || s.kind === "schedule") ||
-                          turn.workers.some((w) =>
-                            view?.workers.some((it) => it.id === w.id && it.schedule),
+                        (turn.steps.some((s) => s.kind === "jobs") ||
+                          jobSearches.some(
+                            ({ id, title }) => setsUp(turn, title) || tellsOf(turn, id),
                           ))
                           ? () => setJobsOpen(true)
                           : undefined
                       }
+                      onRepeats={
+                        view?.schedules.some(
+                          (s) => s.skill !== JOB_RESEARCH && setsUp(turn, s.title),
+                        )
+                          ? () => setRepeatsOpen(true)
+                          : undefined
+                      }
+                      onRules={() => setRulesOpen(true)}
                       tick={tickReviewed}
                       onAsk={(question, about = []) =>
                         void ask(
@@ -1354,12 +1426,33 @@ function SpaceScreen({
               setView({ ...view, workerSettings });
               change(api.setWorkers(workerSettings));
             }}
-            repeats={
-              !!view.schedules.length && (
-                <Schedules schedules={view.schedules} workers={view.workers} {...scheduleActions} />
-              )
-            }
             {...workerActions}
+          />
+        )}
+        {view && (
+          <RepeatsPanel
+            open={repeatsOpen}
+            onOpenChange={setRepeatsOpen}
+            schedules={view.schedules}
+            workers={view.workers}
+            answering={answeringRepeat}
+            {...scheduleActions}
+          />
+        )}
+        {view && (
+          <RulesPanel
+            space={space}
+            rules={view.rules}
+            teaching={purpose === "learn" ? view.teaching : null}
+            open={rulesOpen}
+            onOpenChange={setRulesOpen}
+            onSave={(rules) => {
+              const save = async () => {
+                await api.setRules(space.id, rules);
+                toast.add({ title: "Saved", description: "It counts from your next question." });
+              };
+              change(save());
+            }}
           />
         )}
         {view && (
@@ -1367,6 +1460,7 @@ function SpaceScreen({
             jobs={view.jobs}
             schedules={jobSearches}
             workers={view.workers}
+            answering={answeringRepeat}
             open={jobsOpen}
             onOpenChange={setJobsOpen}
             onDecide={(job, status, note) => change(api.decideJob(space.id, job, status, note))}
@@ -1385,7 +1479,7 @@ function SpaceScreen({
             spaceId={space.id}
             sources={view.sources}
             deleted={view.deleted}
-            onMove={(source, folder) => change(api.move(space.id, source, folder))}
+            onMove={moveTo}
             onLabel={(chosen, label, on) => change(api.label(space.id, chosen, label, on))}
             onShelve={shelve}
             inbox={view.inbox}
@@ -1403,7 +1497,6 @@ function SpaceScreen({
           <ProfilePanel
             space={space}
             facts={view.facts}
-            teaching={purpose === "learn" ? view.teaching : null}
             open={profile}
             onOpenChange={setProfile}
             onChange={() => void load()}
@@ -1508,6 +1601,8 @@ function Reply({
   onProfile,
   onInbox,
   onJobs,
+  onRepeats,
+  onRules,
   onRoadmap,
   roadmap,
   tick,
@@ -1527,6 +1622,8 @@ function Reply({
   onInbox: () => void;
   /** Only when this answer has to do with them. */
   onJobs?: () => void;
+  onRepeats?: () => void;
+  onRules: () => void;
   onRoadmap: () => void;
   roadmap: React.ReactNode;
   tick: (card: CardOf<"review">) => React.ReactNode;
@@ -1634,6 +1731,28 @@ function Reply({
           onClick={onJobs}
         >
           See the jobs
+        </Button>
+      )}
+      {onRepeats && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="self-start"
+          leadingIcon={<RepeatIcon size={16} />}
+          onClick={onRepeats}
+        >
+          See what repeats
+        </Button>
+      )}
+      {turn.steps.some((s) => s.kind === "rules") && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="self-start"
+          leadingIcon={<ScalesIcon size={16} />}
+          onClick={onRules}
+        >
+          Rule kept
         </Button>
       )}
       {!!more && (

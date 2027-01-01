@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { BriefcaseIcon } from "@phosphor-icons/react/dist/csr/Briefcase";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { RepeatIcon } from "@phosphor-icons/react/dist/csr/Repeat";
+import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { TargetIcon } from "@phosphor-icons/react/dist/csr/Target";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
@@ -35,6 +37,8 @@ export function SpaceMenu({
   purpose,
   onPurpose,
   onProfile,
+  onRules,
+  onRepeats,
   onJobs,
   onOverview,
   onDelete,
@@ -44,6 +48,8 @@ export function SpaceMenu({
   purpose: SpacePurpose;
   onPurpose: (purpose: SpacePurpose) => void;
   onProfile: () => void;
+  onRules: () => void;
+  onRepeats: () => void;
   onJobs: () => void;
   onOverview: () => void;
   onDelete: () => Promise<void>;
@@ -60,11 +66,17 @@ export function SpaceMenu({
           <DropdownMenuItem icon={<SquaresFourIcon />} onClick={onOverview}>
             All spaces
           </DropdownMenuItem>
+          <DropdownMenuItem icon={<RepeatIcon />} onClick={onRepeats}>
+            Repeats
+          </DropdownMenuItem>
           <DropdownMenuItem icon={<BriefcaseIcon />} onClick={onJobs}>
             Jobs
           </DropdownMenuItem>
           <DropdownMenuItem icon={<UserCircleIcon />} onClick={onProfile}>
             About you
+          </DropdownMenuItem>
+          <DropdownMenuItem icon={<ScalesIcon />} onClick={onRules}>
+            Rules
           </DropdownMenuItem>
           <DropdownMenuSub>
             <DropdownMenuSubTrigger icon={<TargetIcon />} label="Purpose">

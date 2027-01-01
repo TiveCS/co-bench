@@ -26,7 +26,7 @@ export type Job = {
 export type WorkerModel = keyof typeof MODEL_JOBS;
 
 /**
- * Research runs on the plan that answers the chat. A Claude model never runs while Gemini answers, because then the
+ * A worker runs on the plan that answers the chat. A Claude model never runs while Gemini answers, because then the
  * Claude plan may be used up. A Gemini model the user set for workers always does.
  */
 export function workerChoice(
@@ -41,7 +41,7 @@ export function workerChoice(
   return pick ? { model: pick, effort: pick === "haiku" ? null : "medium" } : { model, effort };
 }
 
-/** Runs research beside the conversations, a few at a time for the whole program, to spare the plan. */
+/** Runs jobs beside the conversations, a few at a time for the whole program, to spare the plan. */
 export class Workers {
   #running = new Map<string, AbortController>();
   #store: Store;
@@ -119,7 +119,7 @@ export class Workers {
     const { spaceId } = worker;
     this.#store.beginWorker(worker);
     this.#onChange(spaceId);
-    const { brief, skill, choice } = this.#store.workerJob(worker.id);
+    const { brief, skill, schedule, choice } = this.#store.workerJob(worker.id);
     const onStep = (step: Step) => {
       worker.steps.push(step);
       this.#store.saveWorkerSteps(worker);
@@ -139,7 +139,10 @@ export class Workers {
       report = await this.#agent.ask({
         role: "worker",
         space: this.#store.space(spaceId) as Space,
-        question: brief,
+        question: schedule
+          ? sinceLastTime(brief, this.#store.lastReport(schedule, NOTHING_NEW))
+          : brief,
+        alone: true,
         attachments: [],
         about: [],
         skill: skill && this.#skills.enabled().includes(skill) ? skill : null,
@@ -182,7 +185,7 @@ export class Workers {
       report === null ? null : saved ? `${report}\n\nSaved in the library:\n${saved}` : report,
     );
     // Nobody wants to read every week that there is nothing new, and telling it costs an answer.
-    if (worker.schedule && !tools.shown.size && !jobs.added)
+    if (worker.schedule && report?.trim().startsWith(NOTHING_NEW))
       this.#store.setTell([worker.id], "told");
     this.#running.delete(worker.id);
     this.#onChange(spaceId);
@@ -224,7 +227,7 @@ export class WorkerDesk {
   start({ model, ...job }: Job & { model?: WorkerModel }): string {
     const settings = this.#store.workerSettings();
     if (!settings.max)
-      throw new Error("The user turned workers off. Do the research yourself, in this answer.");
+      throw new Error("The user turned workers off. Do the job yourself, in this answer.");
     if (job.skill && !this.#skills.enabled().includes(job.skill))
       throw new Error(`There is no skill "${job.skill}" that is turned on.`);
     const twin = this.#store
@@ -235,7 +238,7 @@ export class WorkerDesk {
     this.#onStep({ kind: "worker", detail: job.title });
     const { id } = this.#workers.add(this.#spaceId, job, choice, this.#main);
     const waits = this.#store.worker(this.#spaceId, id)?.status === "waiting";
-    return `${waits ? "It waits in line and starts by itself" : "Started"}, with id ${id}. The user sees it above the prompt box. You get its report in a new message when it is done, so do not wait for it and do not guess what it will find.`;
+    return `${waits ? "It waits in line and starts by itself" : "Started"}, with id ${id}. The user sees it above the prompt box. You get its report in a new message when it is done, so do not wait for it and do not guess what comes out.`;
   }
 
   stop(id: string): string {
@@ -262,16 +265,32 @@ export class WorkerDesk {
 
 const isLive = (w: Worker) => w.status === "waiting" || w.status === "running";
 
+const NOTHING_NEW = "Nothing new.";
+
+/** What a worker reads when a schedule starts it. */
+const sinceLastTime = (brief: string, last: string | null) =>
+  [
+    brief,
+    "This job runs by itself at the times the user set.",
+    ...(last ? [`The last run reported:\n\n${last.slice(0, MAX_LAST_REPORT)}`] : []),
+    `Report what is new or different since then. When there is nothing the user would want to hear, make the whole report "${NOTHING_NEW}"`,
+  ].join("\n\n");
+const MAX_LAST_REPORT = 6_000;
+
+/** What the agent reads when a schedule asks it something in the conversation. */
+export const scheduledText = (title: string, brief: string) =>
+  `This message is from Co-Bench, not from the user. It is time for "${title}", which the user set to run by itself:\n\n${brief}\n\nDo it now, as if they had just asked. They may read it only later, so finish what you can without them, and do not ask whether to begin. Build on how the last time went, and do not repeat it. Nothing can be deleted while they are away. When something should be, suggest it.`;
+
 /** What the agent reads when workers are done. Only the program writes this, so it never looks like the user's words. */
 export const reportText = (jobs: (Job & { report: string })[]) =>
   [
-    "This message is from Co-Bench, not from the user. Research you handed to a worker is done:",
+    "This message is from Co-Bench, not from the user. A job you handed to a worker is done:",
     ...jobs.map((j) => `## ${j.title}\n\nYou asked for: ${j.brief}\n\nIts report:\n\n${j.report}`),
     ...(jobs.every((j) => j.schedule)
       ? [
-          "The user set this to repeat, and did not ask for it just now. Tell them in at most four short sentences what is new since the last time: the one to three best finds with the reason each fits them, and anything that changed. New jobs are on the Jobs page already, so do not list them, and do not open pages again unless something looks wrong. Do not talk about workers or reports.",
+          "The user set this to run by itself, and did not ask for it just now. Tell them in at most four short sentences what came out: what is new since the last time, and for finds the best one to three with the reason each fits them. Vacancies are on the Jobs page already, so do not list them. Do not open pages again unless something looks wrong. Do not talk about workers or reports.",
         ]
       : [
-          "Check the report before you pass it on. Open the sources that carry the main points, and look for gaps, weak sources and claims without one. Then tell the user the result, as the answer to what they wanted: the conclusion first, what it means for them, and how sure you are. Show the best sources with show_sources. If the report falls short, say what is missing. If this was one part of something bigger, such as a roadmap, go on with that now. Do not talk about workers or reports, only about what was found.",
+          "Check the report before you pass it on. For research, open the sources that carry the main points, and look for gaps, weak sources and claims without one. For something it made or changed, look at the result itself. Then tell the user the result, as the answer to what they wanted: the conclusion first, what it means for them, and how sure you are. Show the best sources with show_sources, also a note it wrote for them. If it falls short, say what is missing. If this was one part of something bigger, such as a roadmap, go on with that now. Do not talk about workers or reports, only about the result.",
         ]),
   ].join("\n\n");

@@ -30,6 +30,7 @@ const cut = (text: string, max: number, more: string) =>
 const asked = (t: Turn) =>
   [
     ...(t.workers.length ? [`Worker reported on ${t.workers.map((w) => w.title).join(", ")}`] : []),
+    ...(t.repeat ? [`Asked by the schedule "${t.repeat.title}":`] : []),
     ...t.about.map((a) => `[about "${a.title}"]`),
     t.question,
     nameFiles(t.attachments),
@@ -38,7 +39,7 @@ const asked = (t: Turn) =>
     .join(" ");
 
 const exchange = (t: Turn, answer: string) =>
-  `${t.workers.length ? "" : "User: "}${asked(t)}\nYou: ${[answer, ...t.cards.map((c) => `[card: ${"title" in c ? c.title : c.questions.map((q) => q.text).join(" ")}]`)].join(" ")}`;
+  `${t.workers.length || t.repeat ? "" : "User: "}${asked(t)}\nYou: ${[answer, ...t.cards.map((c) => `[card: ${"title" in c ? c.title : c.questions.map((q) => q.text).join(" ")}]`)].join(" ")}`;
 
 /** What Gemini answered since Claude last did. Claude's own conversation does not hold it. */
 export function missed(history: Turn[]): Turn[] {

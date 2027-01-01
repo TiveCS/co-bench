@@ -96,6 +96,7 @@ const sampleJob = (
   visa: true,
   skills: ["TypeScript", "SQL"],
   fit: "strong",
+  experience: "2+ years of building web services",
   gaps: [],
   why,
   ...more,
@@ -110,7 +111,10 @@ const JOBS = [
   sampleJob(
     ["backend-hoshi", "Backend developer", "Hoshi Pay"],
     "You know everything they require, and they hire from abroad.",
-    { pay: yen(6, 8), gaps: [{ name: "AWS", required: false, learn: true }] },
+    {
+      pay: yen(6, 8),
+      gaps: [{ name: "AWS", asks: "Some work with AWS", has: null, required: false, learn: true }],
+    },
   ),
   sampleJob(
     ["platform-kumo", "Platform engineer", "Kumo Cloud"],
@@ -118,7 +122,15 @@ const JOBS = [
     {
       pay: yen(7, 9),
       remote: "remote",
-      gaps: [{ name: "Kubernetes", required: false, learn: true }],
+      gaps: [
+        {
+          name: "Kubernetes",
+          asks: "Kubernetes or another container platform",
+          has: null,
+          required: false,
+          learn: true,
+        },
+      ],
     },
   ),
   sampleJob(
@@ -129,7 +141,19 @@ const JOBS = [
   sampleJob(
     ["go-sora", "Go developer", "Sora Games"],
     "They want Go, but accept people who know another typed language well.",
-    { fit: "try", pay: yen(5, null), gaps: [{ name: "Go", required: true, learn: true }] },
+    {
+      fit: "try",
+      pay: yen(5, null),
+      gaps: [
+        {
+          name: "Go",
+          asks: "1+ year of Go, or 3+ of another typed language",
+          has: "Python, about 3 years",
+          required: true,
+          learn: true,
+        },
+      ],
+    },
   ),
   sampleJob(
     ["cloud-tetsu", "Cloud developer for a very old railway booking system", "Tetsu Rail Systems"],
@@ -140,8 +164,14 @@ const JOBS = [
       language: "Japanese N2",
       visa: null,
       gaps: [
-        { name: "AWS", required: true, learn: true },
-        { name: "Japanese N2", required: true, learn: true },
+        { name: "AWS", asks: "2+ years with AWS", has: null, required: true, learn: true },
+        {
+          name: "Japanese N2",
+          asks: "N2, for talks with the railway",
+          has: "About N4",
+          required: true,
+          learn: true,
+        },
       ],
     },
   ),
@@ -152,8 +182,14 @@ const JOBS = [
       fit: "no",
       pay: yen(12, 15),
       gaps: [
-        { name: "AWS", required: true, learn: true },
-        { name: "10 years of work", required: true, learn: false },
+        { name: "AWS", asks: "2+ years with AWS", has: null, required: true, learn: true },
+        {
+          name: "Years of work",
+          asks: "10+ years, 5 of them leading a team",
+          has: "About 3 years",
+          required: true,
+          learn: false,
+        },
       ],
     },
   ),
@@ -540,6 +576,7 @@ export const standIn = (pause = 700): Agent => ({
   gemini: pretendGoogle(),
   async ask({
     role,
+    alone,
     desk,
     jobs,
     listen,
@@ -606,6 +643,11 @@ export const standIn = (pause = 700): Agent => ({
     }
     if (question.startsWith("This message is from Co-Bench")) {
       await step();
+      if (alone) {
+        if (question.includes("fails")) throw new AgentError("Claude did not answer in time.");
+        if (question.includes("asks back")) tools.card(CHECK);
+        return write("Your practice for today: **draw five boxes**, about 5 minutes.");
+      }
       if (question.includes("Six jobs"))
         return write(
           "Six new jobs. Start with **Backend developer at Hoshi Pay**, because you know everything they require.",
@@ -613,14 +655,30 @@ export const standIn = (pause = 700): Agent => ({
       tools.show([JSON.parse(tools.search("hand"))[0].id]);
       return write("Most teachers start with **one flat box**. I would do the same.");
     }
+    if (question.startsWith("From now on ")) {
+      const rule = question.slice(12);
+      profile.setRules([profile.rules(), rule].filter(Boolean).join("\n"));
+      return write(`I will ${rule}`);
+    }
+    if (question === "Practice with me every morning") {
+      jobs.schedule({
+        title: "Morning practice",
+        brief: "Give me one short drawing practice. Build on the last one.",
+        skill: null,
+        when: { every: "week", days: [1, 2, 3, 4, 5, 6, 7], time: "08:00" },
+        background: false,
+        paused: false,
+      });
+      return write("Done. It is here every morning at 08:00.");
+    }
     if (/jobs/i.test(question) && /every/i.test(question)) {
       await step();
       jobs.schedule({
         title: "Backend jobs in Japan",
         brief: "Find backend jobs in Japan for someone with three years of work.",
         skill: "job-research",
-        days: [1],
-        time: "07:00",
+        when: { every: "week", days: [1], time: "07:00" },
+        background: true,
         paused: false,
       });
       return write("I look every Monday at 07:00. Press **Run now** to start today.");
@@ -658,7 +716,7 @@ export const standIn = (pause = 700): Agent => ({
     }
     if (question === "How will you teach me?") {
       tools.useReadyTeaching("drawing");
-      return write("By rules for drawing. You can read them under About you.");
+      return write("By rules for drawing. You can read them under Rules.");
     }
     if (question === "Make this a Build space") {
       tools.setPurpose("build");

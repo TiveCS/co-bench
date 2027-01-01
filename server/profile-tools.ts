@@ -17,6 +17,16 @@ export class ProfileTools {
     return this.#store.facts(this.#spaceId);
   }
 
+  rules(): string {
+    return this.#store.rules(this.#spaceId);
+  }
+
+  setRules(rules: string): string {
+    this.#store.setRules(this.#spaceId, rules.trim());
+    this.#onStep({ kind: "rules", detail: rules.trim().split("\n").at(-1) ?? "" });
+    return "Kept. The user can see and change them under Rules.";
+  }
+
   remember(fact: Pick<Fact, "topic" | "text" | "everywhere">): string {
     this.#store.saveFact(this.#spaceId, fact);
     this.#onStep({ kind: "remember", detail: `${fact.topic}: ${fact.text}` });

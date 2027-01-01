@@ -2,14 +2,18 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Agent, Ask } from "../server/agent.ts";
+import { libraryServer } from "../server/claude.ts";
 import { JobTools } from "../server/job-tools.ts";
 import { Gone } from "../server/reader.ts";
 import { Skills } from "../server/skills.ts";
 import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 import { Turns } from "../server/turns.ts";
-import type { JobInput } from "../shared/jobs.ts";
+import type { ScheduleChange } from "../server/schedules.ts";
+import { JOB_RESEARCH, type JobInput } from "../shared/jobs.ts";
 import { nextRun } from "../shared/schedule.ts";
 import type { PlanLimit, Space } from "../shared/types.ts";
 
@@ -54,6 +58,13 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+const prompt = (question: string) => ({
+  question,
+  attachments: [],
+  about: [],
+  skill: null,
+  choice: main,
+});
 const settle = () => Bun.sleep(15);
 const job = (slug: string, more: Partial<JobInput> = {}): JobInput => ({
   url: `https://hoshi.example/${slug}`,
@@ -64,6 +75,7 @@ const job = (slug: string, more: Partial<JobInput> = {}): JobInput => ({
   pay: null,
   language: null,
   visa: null,
+  experience: null,
   skills: [],
   fit: "strong",
   why: "It fits.",
@@ -79,20 +91,17 @@ const tools = () =>
     () => {},
     { schedules: turns.schedules, main },
   );
-const add = (more = {}) =>
-  turns.schedules.save(
-    space.id,
-    {
-      title: "Jobs",
-      brief: "Find jobs",
-      skill: null,
-      days: [1],
-      time: "07:00",
-      paused: false,
-      ...more,
-    },
-    main,
-  );
+const add = (more: ScheduleChange = {}) =>
+  turns.schedules.add(space.id, {
+    title: "Jobs",
+    brief: "Find jobs",
+    when: { every: "week", days: [1], time: "07:00" },
+    background: true,
+    choice: main,
+    ...more,
+  });
+const daily = (more: ScheduleChange = {}) =>
+  add({ title: "Practice", brief: "Quiz me", background: false, ...more });
 const one = () => store.schedules(space.id)[0]!;
 const later = (iso: string, ms = 1000) => new Date(Date.parse(iso) + ms);
 
@@ -153,7 +162,7 @@ test("a schedule runs when its time comes, once, and in the user's time zone", a
   expect(asked).toHaveLength(1);
   expect(one()).toMatchObject({
     lastAt: now.toISOString(),
-    nextAt: nextRun(one(), "Asia/Tokyo", now),
+    nextAt: nextRun(one().when, "Asia/Tokyo", now),
   });
 });
 
@@ -197,7 +206,7 @@ test("a run closes ads that are gone, and leaves applied ones where they are", a
   const b = store.jobs(space.id).find((j) => j.title === "b")!;
   store.markJobs(space.id, [b.id], { status: "applied" });
   gone.add(job("b").url);
-  turns.schedules.run(space.id, add().id);
+  turns.schedules.run(space.id, add({ skill: JOB_RESEARCH }).id);
   await settle();
   expect(store.jobs(space.id).find((j) => j.title === "a")!.closedAt).toBeNull();
   expect(store.jobs(space.id).find((j) => j.title === "b")).toMatchObject({
@@ -206,7 +215,7 @@ test("a run closes ads that are gone, and leaves applied ones where they are", a
   });
 });
 
-test("only a run that found something new is told", async () => {
+test("a run with nothing new stays quiet, and the next one knows what the last one said", async () => {
   const { id } = add();
   turns.schedules.run(space.id, id);
   asked[0]!.finish("Nothing new.");
@@ -219,12 +228,18 @@ test("only a run that found something new is told", async () => {
   await settle();
   expect(asked[2]).toMatchObject({ role: "main" });
   expect(asked[2]!.question).toContain("at most four short sentences");
+  turns.schedules.run(space.id, id);
+  expect(asked[3]!.question).toContain("The last run reported:\n\nOne new job.");
 });
 
 test("the agent sees jobs and schedules, and a worker cannot start more", async () => {
-  await tools().save([job("api", { gaps: [{ name: "AWS", required: true, learn: true }] })]);
+  await tools().save([
+    job("api", { gaps: [{ name: "AWS", asks: "", has: null, required: true, learn: true }] }),
+  ]);
   const { id } = add();
   expect(tools().list()).toContain("AWS (1)");
+  // One that an earlier version saved gets its numbers in the next run.
+  expect(tools().list()).toContain("numbers missing");
   expect(tools().outline()).toContain(id);
   const worker = new JobTools(
     store,
@@ -237,4 +252,103 @@ test("the agent sees jobs and schedules, and a worker cannot start more", async 
   expect(() => worker.runNow(id)).toThrow();
   tools().unschedule(id);
   expect(store.schedules(space.id)).toHaveLength(0);
+});
+
+test("a repeat can ask anything in the conversation, where nothing gets lost while the user is away", async () => {
+  const { id } = daily();
+  const file = store.saveSource(space.id, {
+    url: "https://example.com/a",
+    title: "A",
+    kind: "page",
+    reason: "Useful",
+    labels: [],
+    folder: null,
+    text: "Box.",
+    image: null,
+  }).id;
+  turns.schedules.run(space.id, id);
+  await settle();
+  expect(asked[0]).toMatchObject({ role: "main", alone: true, choice: main });
+  expect(asked[0]!.question).toContain("Quiz me");
+  const agentTools = new Client({ name: "test", version: "1" });
+  const [near, far] = InMemoryTransport.createLinkedPair();
+  await libraryServer(asked[0]!).instance.connect(far);
+  await agentTools.connect(near);
+  const said = await agentTools.callTool({ name: "delete_sources", arguments: { ids: [file] } });
+  expect(JSON.stringify(said)).toContain("The user is not here");
+  expect(store.source(space.id, file)!.here).toBeTrue();
+  asked[0]!.finish("Five questions.");
+  await settle();
+  expect(store.turns(space.id)).toMatchObject([
+    { question: "Quiz me", answer: "Five questions.", repeat: { id, title: "Practice" } },
+  ]);
+  expect(store.workers(space.id)).toHaveLength(0);
+});
+
+test("a repeat waits for the answer before it, and starts right after", async () => {
+  const { id } = daily();
+  turns.ask(space, prompt("Hello"));
+  await settle();
+  expect(turns.schedules.run(space.id, id)).toBeTrue();
+  await turns.schedules.tick();
+  await settle();
+  expect(asked).toHaveLength(1);
+  expect(one().waits).toContain("after the answer before it");
+  asked[0]!.finish();
+  await settle();
+  expect(asked).toHaveLength(2);
+  expect(one().waits).toBeNull();
+});
+
+test("nothing piles up while the user is away", async () => {
+  daily({ when: { every: "week", days: [1, 2, 3, 4, 5, 6, 7], time: "07:00" } });
+  await turns.schedules.tick(later(one().nextAt!));
+  await settle();
+  asked[0]!.finish();
+  await settle();
+  const due = one().nextAt!;
+  await turns.schedules.tick(later(due));
+  await settle();
+  expect(asked).toHaveLength(1);
+  expect(one().waits).toContain("have not seen");
+  expect(Date.parse(one().nextAt!)).toBeGreaterThan(Date.parse(due));
+  store.setSeen(space.id);
+  await turns.schedules.tick(later(one().nextAt!));
+  await settle();
+  expect(asked).toHaveLength(2);
+});
+
+test("a question the agent asked is not closed by a repeat", async () => {
+  daily();
+  turns.ask(space, prompt("Plan my week"));
+  await settle();
+  asked[0]!.tools.card({
+    kind: "questions",
+    questions: [{ text: "How many hours?", options: [{ label: "One" }, { label: "Two" }] }],
+  } as never);
+  asked[0]!.finish();
+  await settle();
+  const due = later(one().nextAt!);
+  await turns.schedules.tick(new Date());
+  // Only what is due waits, and only for a day.
+  const { id } = one();
+  store.holdSchedule(id, new Date(), "");
+  await turns.schedules.tick(new Date());
+  await settle();
+  expect(asked).toHaveLength(1);
+  expect(one().waits).toContain("asked you something");
+  await turns.schedules.tick(later(due.toISOString(), 86_400_000));
+  await settle();
+  expect(asked).toHaveLength(2);
+});
+
+test("something for one time runs once and is gone", async () => {
+  daily({ when: { every: "once", date: "2099-01-02", time: "08:00" } });
+  await turns.schedules.tick(later(one().nextAt!));
+  await settle();
+  expect(asked).toHaveLength(1);
+  expect(store.schedules(space.id)).toHaveLength(0);
+  expect(() => daily({ when: { every: "once", date: "2020-01-02", time: "08:00" } })).toThrow(
+    "already passed",
+  );
 });

@@ -59,6 +59,14 @@ export const JobInput = z.object({
     .boolean()
     .nullable()
     .describe("Whether they sponsor one or hire from abroad. Null when unclear"),
+  experience: z
+    .string()
+    .trim()
+    .max(160)
+    .nullable()
+    .describe(
+      'What the ad says about years and level, with its numbers, such as "5+ years of backend, 2+ with AWS". Null when it says nothing',
+    ),
   skills: z.array(z.string().trim().min(1).max(40)).max(12),
   fit: z.enum(FITS),
   why: z
@@ -76,6 +84,22 @@ export const JobInput = z.object({
           .min(1)
           .max(40)
           .describe('Reuse the exact name list_jobs shows, such as "AWS"'),
+        asks: z
+          .string()
+          .trim()
+          .min(1)
+          .max(160)
+          .describe(
+            'How much this ad asks, with its number or level, such as "5+ years of backend" or "Business level, TOEIC 800". When it gives none, its own words',
+          ),
+        has: z
+          .string()
+          .trim()
+          .max(160)
+          .nullable()
+          .describe(
+            'What the user has of it, as far as they told, such as "about 3 years". Null when they told nothing',
+          ),
         required: z.boolean().describe("False when the ad calls it a plus or nice to have"),
         learn: z
           .boolean()
@@ -128,7 +152,21 @@ export const recommended = (jobs: Vacancy[], most = 3) =>
     )
     .slice(0, most);
 
-export type Gap = { name: string; jobs: number; required: number; learn: boolean };
+export type Gap = {
+  name: string;
+  jobs: number;
+  required: number;
+  learn: boolean;
+  /** What those ads ask in their own words, each once. */
+  asks: string[];
+};
+
+/** One line that says how much is asked, such as "Years of work: 5+ years of backend". */
+export const gapText = ({ name, asks, required }: JobInput["gaps"][number]) =>
+  `${name}${asks ? `: ${asks}` : ""}${required ? "" : " (a plus)"}`;
+
+/** Saved before Co-Bench kept what an ad asks exactly. */
+export const lacksNumbers = (job: Pick<Vacancy, "gaps">) => job.gaps.some((g) => !g.asks);
 
 /** What open vacancies ask for that the user lacks, the one that stands in the way most often first. */
 export function gapsOf(jobs: Vacancy[]): Gap[] {
@@ -139,10 +177,11 @@ export function gapsOf(jobs: Vacancy[]): Gap[] {
       const key = gap.name.toLowerCase();
       own.set(key, { ...gap, required: gap.required || !!own.get(key)?.required });
     }
-    for (const [key, { name, required, learn }] of own) {
-      const gap = found.get(key) ?? { name, jobs: 0, required: 0, learn };
+    for (const [key, { name, required, learn, asks }] of own) {
+      const gap = found.get(key) ?? { name, jobs: 0, required: 0, learn, asks: [] };
       gap.jobs++;
       gap.required += Number(required);
+      if (asks && !gap.asks.includes(asks)) gap.asks.push(asks);
       found.set(key, gap);
     }
   }

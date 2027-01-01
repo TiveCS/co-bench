@@ -23,6 +23,7 @@ const turn = (question: string, answer: string, more: Partial<Turn> = {}): Turn 
   planLimit: null,
   usage: null,
   workers: [],
+  repeat: null,
   startedAt: null,
   finishedAt: null,
   ...more,

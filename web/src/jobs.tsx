@@ -7,6 +7,8 @@ import {
   type Fit,
   type Gap,
   gapsOf,
+  gapText,
+  lacksNumbers,
   isOpen,
   JOB_STATUS_TEXT,
   JOB_STATUSES,
@@ -79,8 +81,9 @@ export const jobSubject = (job: Vacancy): Subject => ({
     job.pay && payText(job.pay),
     job.language,
     `${FIT_TEXT[job.fit]}: ${job.why}`,
+    job.experience && `Experience: ${job.experience}`,
     `Asks for: ${job.skills.join(", ")}`,
-    `Missing: ${job.gaps.map((g) => `${g.name}${g.required ? "" : " (a plus)"}`).join(", ") || "nothing"}`,
+    `Missing: ${job.gaps.map(gapText).join("; ") || "nothing"}`,
     `Now: ${JOB_STATUS_TEXT[job.status]}`,
   ]
     .filter(Boolean)
@@ -93,6 +96,7 @@ export function JobsPanel({
   jobs,
   schedules,
   workers,
+  answering,
   open,
   onOpenChange,
   onDecide,
@@ -103,6 +107,7 @@ export function JobsPanel({
   jobs: Vacancy[];
   schedules: Schedule[];
   workers: Worker[];
+  answering: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDecide: Decide;
@@ -134,7 +139,12 @@ export function JobsPanel({
                 </EmptyState>
               ) : (
                 <>
-                  <Schedules schedules={schedules} workers={workers} {...actions} />
+                  <Schedules
+                    schedules={schedules}
+                    workers={workers}
+                    answering={answering}
+                    {...actions}
+                  />
                   {!schedules.length && (
                     <Button className="self-start" onClick={onSetUp}>
                       Look again every week
@@ -182,6 +192,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 const MOST_GAPS = 5;
+const MOST_ASKS = 3;
 
 function Found({
   jobs,
@@ -255,6 +266,11 @@ function Found({
                         .join(", ")
                         .replace(/^a/, "A")}
                     </p>
+                    {!!g.asks.length && (
+                      <p className="text-[14px] leading-5 break-words">
+                        {`They ask: ${g.asks.slice(0, MOST_ASKS).join("; ")}${g.asks.length > MOST_ASKS ? `, and ${g.asks.length - MOST_ASKS} more` : ""}`}
+                      </p>
+                    )}
                   </div>
                   <div className="flex gap-2">
                     <Button
@@ -438,9 +454,7 @@ const FACTS: SortableColumn<Vacancy>[] = [
     header: "Gaps",
     sortValue: (job) => job.gaps.filter((g) => g.required).length,
     cell: (job) => (
-      <span className="whitespace-normal">
-        {job.gaps.map((g) => `${g.name}${g.required ? "" : " (a plus)"}`).join(", ") || "None"}
-      </span>
+      <span className="whitespace-normal">{job.gaps.map(gapText).join("; ") || "None"}</span>
     ),
   },
 ];
@@ -551,15 +565,37 @@ function Details({ job, onDecide }: { job: Vacancy; onDecide: Decide }) {
             <PathIcon size={16} />
             What you lack for it
           </h3>
-          <ul className="flex flex-wrap gap-1.5">
+          <ul className="flex flex-col">
             {job.gaps.map((g) => (
-              <li key={g.name}>
-                <Badge size="lg" tone={g.required ? "warning" : "neutral"}>
-                  {`${g.name}, ${g.required ? "required" : "a plus"}`}
-                </Badge>
+              <li
+                key={g.name}
+                className="flex flex-col gap-1 border-b border-line py-3 first:pt-1 last:border-0"
+              >
+                <span className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 text-[15px] leading-6 font-medium break-words">
+                    {g.asks || g.name}
+                  </span>
+                  <Badge size="lg" tone={g.required ? "warning" : "neutral"} className="shrink-0">
+                    {g.required ? "Required" : "A plus"}
+                  </Badge>
+                </span>
+                <span className="text-[14px] leading-5 break-words text-fg-2">
+                  {[
+                    g.asks && g.name,
+                    g.has ? `You have: ${g.has}` : "You did not say that you have this",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
               </li>
             ))}
           </ul>
+          {lacksNumbers(job) && (
+            <p className="text-[14px] leading-5 text-fg-2">
+              This one was saved without the exact numbers. The next run opens the ad again and adds
+              them.
+            </p>
+          )}
         </section>
       )}
       <KeyValueList className="[&_dd]:text-[15px] [&_dt]:text-[15px] [&_dt]:text-fg-2!">
@@ -569,6 +605,9 @@ function Details({ job, onDecide }: { job: Vacancy; onDecide: Decide }) {
         <KeyValue label="Language">{job.language ?? "The ad does not say"}</KeyValue>
         <KeyValue label="Visa">
           {job.visa === null ? "The ad does not say" : job.visa ? "They help with it" : "No help"}
+        </KeyValue>
+        <KeyValue label="Experience" truncate="none">
+          {job.experience ?? "The ad does not say"}
         </KeyValue>
         <KeyValue label="Asks for" truncate="none">
           {job.skills.join(", ") || "The ad does not say"}

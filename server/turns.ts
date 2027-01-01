@@ -16,7 +16,7 @@ import { Schedules } from "./schedules.ts";
 import type { Skills } from "./skills.ts";
 import type { NewPrompt, Store } from "./store.ts";
 import type { Upload } from "./uploads.ts";
-import { reportText, workerChoice, WorkerDesk, Workers } from "./workers.ts";
+import { reportText, scheduledText, workerChoice, WorkerDesk, Workers } from "./workers.ts";
 
 type Running = { turn: Turn; abort: AbortController };
 /** Words arrive faster than anyone can see, so the page hears about them in small batches. */
@@ -50,8 +50,17 @@ export class Turns {
       done: (spaceId) => this.#next(spaceId),
       jobs: (spaceId) => this.publishJobs(spaceId),
     });
-    this.schedules = new Schedules(store, agent, look, this.workers, (spaceId) =>
-      this.publishJobs(spaceId),
+    this.schedules = new Schedules(
+      store,
+      agent,
+      look,
+      this.workers,
+      {
+        isBusy: (spaceId) => this.#running.has(spaceId),
+        start: (schedule, choice) =>
+          void this.#start(schedule.spaceId, this.#store.addRepeat(schedule, choice)),
+      },
+      (spaceId) => this.publishJobs(spaceId),
     );
   }
 
@@ -131,7 +140,8 @@ export class Turns {
     if (this.#report(spaceId, asked)) return;
     const { waiting, paused } = this.#store.queue(spaceId);
     const first = waiting[0];
-    if (!first || paused) return;
+    // What waits for the user does not hold back what runs by itself.
+    if (!first || paused) return this.schedules.look();
     if (this.#held.get(spaceId)?.id === first.id) return;
     this.#start(spaceId, first.id);
   }
@@ -226,7 +236,10 @@ export class Turns {
                 return { ...job, report: report ?? "" };
               }),
             )
-          : turn.question,
+          : turn.repeat
+            ? scheduledText(turn.repeat.title, turn.question)
+            : turn.question,
+        alone: !!turn.repeat,
         attachments,
         about: await Promise.all(turn.about.map((subject) => tools.point(subject))),
         ...asked,
