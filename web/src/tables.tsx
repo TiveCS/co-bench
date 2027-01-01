@@ -428,9 +428,9 @@ function OneTable({
   return (
     <div ref={box} className="@container flex min-w-0 flex-col gap-5 pb-8">
       <div className="flex flex-wrap items-center gap-2">
-        <IconButton label="All tables" onClick={onBack}>
-          <ArrowLeftIcon size={18} />
-        </IconButton>
+        <Button variant="ghost" leadingIcon={<ArrowLeftIcon size={16} />} onClick={onBack}>
+          All tables
+        </Button>
         <Button variant="primary" leadingIcon={<PlusIcon size={16} />} onClick={addRow}>
           Add a row
         </Button>

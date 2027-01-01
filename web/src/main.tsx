@@ -16,7 +16,7 @@ import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   type Account,
@@ -75,7 +75,8 @@ import { chapterOf, Chapters, DayStart } from "./chapters.tsx";
 import { FromHere, WhereButton } from "./go-to-source.tsx";
 import { ModelChoice, useChoice, withGemini } from "./choice.tsx";
 import { GeminiSignIn, useSigningIn } from "./gemini-sign-in.tsx";
-import { useDraft } from "./draft.ts";
+import { FromDraft, useDraft } from "./draft.ts";
+import { KeptTurn, useSettled, useSteady } from "./kept-turn.tsx";
 import { Questions, useQuestions } from "./questions.tsx";
 import { Queue } from "./queue.tsx";
 import { ProfilePanel } from "./profile.tsx";
@@ -545,7 +546,7 @@ function SpaceScreen({
   const [settingUpGemini, setSettingUpGemini] = useSigningIn();
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(true);
-  const { draft, setDraft, attached, setAttached } = useDraft(space.id);
+  const { draft, attached, setAttached } = useDraft(space.id);
   const [picked, setPicked] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
   const [managing, setManaging] = useState(false);
@@ -712,12 +713,12 @@ function SpaceScreen({
     model: Choice = choice,
   ) => {
     if (!question.trim() && !attachments.length && !use) return;
-    setDraft("");
+    draft.set("");
     setPicked(null);
     try {
       await send(question, attachments, use, model);
     } catch (e) {
-      setDraft(question);
+      draft.set(question);
       setPicked(use);
       setAttached(attachments);
       setError(message(e));
@@ -729,12 +730,12 @@ function SpaceScreen({
   /** Everything in the box belongs to the answer, however it is sent. */
   const answer = async (own: string, files: PromptAttachment[], options: string[]) => {
     if (!questions) return;
-    setDraft("");
+    draft.set("");
     setAttached([]);
     try {
       await questions.onAnswer({ picked: options, own }, files);
     } catch (e) {
-      setDraft(own);
+      draft.set(own);
       setError(message(e));
     }
   };
@@ -865,7 +866,7 @@ function SpaceScreen({
   const writeAboutPlans = (start: string) => {
     setPlanShown(null);
     questions?.onOpen(false);
-    setDraft(`${start}${draft}`);
+    draft.set(`${start}${draft.get()}`);
     setTimeout(() => box.current?.focus(), 300);
   };
   const askAbout = (subjects: Subject[]) => {
@@ -893,7 +894,7 @@ function SpaceScreen({
     setTableShown(null);
     setManagingWorkers(false);
     questions?.onOpen(false);
-    setDraft([question, draft].filter(Boolean).join("\n\n"));
+    draft.set([question, draft.get()].filter(Boolean).join("\n\n"));
     focusWhenClosed(box);
   };
   const scheduleActions: ScheduleActions = {
@@ -988,10 +989,8 @@ function SpaceScreen({
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const reviews = reviewsByTask(turns);
   /** The task of the work the user is about to send, read from the prompt box, so it is still there after a reload. */
-  const reviewed = view?.plans
-    .flatMap(tasksOf)
-    .find((t) => draft.startsWith(`${REVIEW_START}${t.title}. `));
-  const ownView = subjectsOf(attached).find((s) => s.self?.taskId === reviewed?.id);
+  const reviewed = (text: string) =>
+    view?.plans.flatMap(tasksOf).find((t) => text.startsWith(`${REVIEW_START}${t.title}. `));
   const giveOwnView = (self: Subject | null) =>
     setAttached([
       ...attached.filter((a) => !subjectsOf([a]).some((s) => s.kind === "self")),
@@ -1000,7 +999,7 @@ function SpaceScreen({
   const reviewTask = (title: string) => {
     setPlanShown(null);
     questions?.onOpen(false);
-    setDraft(`${REVIEW_START}${title}. ${draft.replace(/^Review my work: .*?\. /, "")}`);
+    draft.set(`${REVIEW_START}${title}. ${draft.get().replace(/^Review my work: .*?\. /, "")}`);
     toast.add({
       title: "Add your work",
       description: "Attach a photo, or paste your text or code. Then send it.",
@@ -1180,26 +1179,42 @@ function SpaceScreen({
     onDismiss: (w: Worker) => change(api.worker(space.id, w.id, "dismiss")),
     onReport: setReport,
   };
-  const fromHere = {
-    spaceId: space.id,
-    goTo: goToSource,
-    onAsk: (question: string, about: Subject[], use?: string) => {
-      setLibrary(null);
-      setReading(null);
-      const on = skills.skills.find((s) => s.enabled && s.name === use)?.name ?? null;
-      void ask(
-        question,
-        about.map((s) => tagOf(space.id, s)),
-        on,
-      );
-    },
-  };
+  const askFromHere = useSteady((question: string, about: Subject[], use?: string) => {
+    setLibrary(null);
+    setReading(null);
+    const on = skills.skills.find((s) => s.enabled && s.name === use)?.name ?? null;
+    void ask(
+      question,
+      about.map((s) => tagOf(space.id, s)),
+      on,
+    );
+  });
+  const fromHere = useMemo(
+    () => ({ spaceId: space.id, goTo: goToSource, onAsk: askFromHere }),
+    [space.id, goToSource, askFromHere],
+  );
+  const askAboutThese = useSteady(askAbout);
   const openSource: OpenSource = (id) => {
     const source = view?.sources.find((s) => s.id === id);
     if (source?.hasCopy) return () => setReading(source);
     const link = source && opens(source);
     return link ? () => window.open(link, "_blank", "noopener") : undefined;
   };
+
+  const settled = useSettled(turns);
+  const writing = turns.findLast((t) => t.status === "running");
+  const { turns: _, ...rest } = view ?? { turns };
+  const usedByTurns = [
+    ...Object.values(rest),
+    settled,
+    // A card it already shows can change what an older one offers.
+    writing?.id,
+    writing?.cards.length,
+    before,
+    choice,
+    skills,
+    today,
+  ];
 
   const prompt = (
     <div className="flex w-full flex-col gap-2 *:pointer-events-auto">
@@ -1215,8 +1230,14 @@ function SpaceScreen({
       {/* The chat scrolls behind these, so together they are one solid surface. */}
       <div className="flex flex-col gap-2 rounded-2xl bg-page empty:hidden">
         {problem}
-        {reviewed && !answering && (
-          <JudgeYourself task={reviewed} given={ownView?.self} onGive={giveOwnView} />
+        {!answering && (
+          <FromDraft draft={draft} read={(text) => reviewed(text)?.id}>
+            {() => {
+              const task = reviewed(draft.get());
+              const own = subjectsOf(attached).find((s) => s.self?.taskId === task?.id);
+              return task && <JudgeYourself task={task} given={own?.self} onGive={giveOwnView} />;
+            }}
+          </FromDraft>
         )}
         {stuck && (
           <StuckQuestion
@@ -1253,120 +1274,133 @@ function SpaceScreen({
           />
         )}
       </div>
-      <PromptInput
-        value={draft}
-        onValueChange={(text) => {
-          const caret = box.current?.selectionStart ?? text.length;
-          const typed = text.slice(0, caret);
-          if (text.length === draft.length + 1 && /(^|\s)@$/.test(typed) && view?.sources.length) {
-            typedAt.current = caret - 1;
-            setDraft(typed.slice(0, -1) + text.slice(caret));
-            return setPointing(true);
-          }
-          if (text !== "/") return setDraft(text);
-          setDraft("");
-          setPalette(true);
-        }}
-        textareaRef={box}
-        onSend={(m) =>
-          answering
-            ? m.text
-              ? void answer(m.text, m.attachments ?? [], answering.picked)
-              : answering.onHold(m.attachments ?? [])
-            : void ask(m.text, m.attachments, skill)
-        }
-        tools={
-          skill
-            ? [
-                {
-                  id: skill,
-                  label: skillTitle(skill),
-                  icon: <SkillIcon name={skill} />,
-                  description: "Press to leave this skill out",
-                },
-              ]
-            : []
-        }
-        activeTools={skill ? [skill] : []}
-        onActiveToolsChange={() => setPicked(null)}
-        attachments={attached}
-        onAttachmentsChange={setAttached}
-        generating={busy}
-        queues
-        sendLabel={busy ? "Add to the queue" : undefined}
-        onStop={() => void api.stop(space.id).catch(complain)}
-        placeholder={
-          skill
-            ? "What about?"
-            : answering
-              ? "Type your own answer"
-              : busy
-                ? "Type what comes next"
-                : "Ask, or type / for skills and @ for sources"
-        }
-        minRows={turns.length ? 1 : 3}
-        controls={
-          <ModelChoice
-            models={models}
-            choice={choice}
-            gemini={gemini}
-            onCheckGemini={() => void onCheckGemini()}
-            onSetUpGemini={() => setSettingUpGemini(true)}
-            onPick={onPick}
-          >
-            <DropdownMenu>
-              <DropdownMenuTrigger variant="ghost" iconOnly aria-label="Add" className="sm:hidden">
-                <PlusIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="top">
-                <DropdownMenuItem icon={<LightningIcon />} onClick={() => setPalette(true)}>
+      <FromDraft draft={draft} read={(text) => text}>
+        {(text) => (
+          <PromptInput
+            value={text}
+            onValueChange={(next) => {
+              const caret = box.current?.selectionStart ?? next.length;
+              const typed = next.slice(0, caret);
+              if (
+                next.length === text.length + 1 &&
+                /(^|\s)@$/.test(typed) &&
+                view?.sources.length
+              ) {
+                typedAt.current = caret - 1;
+                draft.set(typed.slice(0, -1) + next.slice(caret));
+                return setPointing(true);
+              }
+              if (next !== "/") return draft.set(next);
+              draft.set("");
+              setPalette(true);
+            }}
+            textareaRef={box}
+            onSend={(m) =>
+              answering
+                ? m.text
+                  ? void answer(m.text, m.attachments ?? [], answering.picked)
+                  : answering.onHold(m.attachments ?? [])
+                : void ask(m.text, m.attachments, skill)
+            }
+            tools={
+              skill
+                ? [
+                    {
+                      id: skill,
+                      label: skillTitle(skill),
+                      icon: <SkillIcon name={skill} />,
+                      description: "Press to leave this skill out",
+                    },
+                  ]
+                : []
+            }
+            activeTools={skill ? [skill] : []}
+            onActiveToolsChange={() => setPicked(null)}
+            attachments={attached}
+            onAttachmentsChange={setAttached}
+            generating={busy}
+            queues
+            sendLabel={busy ? "Add to the queue" : undefined}
+            onStop={() => void api.stop(space.id).catch(complain)}
+            placeholder={
+              skill
+                ? "What about?"
+                : answering
+                  ? "Type your own answer"
+                  : busy
+                    ? "Type what comes next"
+                    : "Ask, or type / for skills and @ for sources"
+            }
+            minRows={turns.length ? 1 : 3}
+            controls={
+              <ModelChoice
+                models={models}
+                choice={choice}
+                gemini={gemini}
+                onCheckGemini={() => void onCheckGemini()}
+                onSetUpGemini={() => setSettingUpGemini(true)}
+                onPick={onPick}
+              >
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    variant="ghost"
+                    iconOnly
+                    aria-label="Add"
+                    className="sm:hidden"
+                  >
+                    <PlusIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent side="top">
+                    <DropdownMenuItem icon={<LightningIcon />} onClick={() => setPalette(true)}>
+                      Skills
+                    </DropdownMenuItem>
+                    {!!view?.sources.length && (
+                      <DropdownMenuItem icon={<AtIcon />} onClick={() => setPointing(true)}>
+                        Sources
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem
+                      icon={<UsersThreeIcon />}
+                      onClick={() => setManagingWorkers(true)}
+                    >
+                      Workers
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 text-[13px] text-fg-2 max-sm:hidden"
+                  leadingIcon={<LightningIcon size={16} />}
+                  onClick={() => setPalette(true)}
+                >
                   Skills
-                </DropdownMenuItem>
+                </Button>
                 {!!view?.sources.length && (
-                  <DropdownMenuItem icon={<AtIcon />} onClick={() => setPointing(true)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 text-[13px] text-fg-2 max-sm:hidden"
+                    leadingIcon={<AtIcon size={16} />}
+                    onClick={() => setPointing(true)}
+                  >
                     Sources
-                  </DropdownMenuItem>
+                  </Button>
                 )}
-                <DropdownMenuItem
-                  icon={<UsersThreeIcon />}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 text-[13px] text-fg-2 max-sm:hidden"
+                  leadingIcon={<UsersThreeIcon size={16} />}
                   onClick={() => setManagingWorkers(true)}
                 >
                   Workers
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 text-[13px] text-fg-2 max-sm:hidden"
-              leadingIcon={<LightningIcon size={16} />}
-              onClick={() => setPalette(true)}
-            >
-              Skills
-            </Button>
-            {!!view?.sources.length && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 text-[13px] text-fg-2 max-sm:hidden"
-                leadingIcon={<AtIcon size={16} />}
-                onClick={() => setPointing(true)}
-              >
-                Sources
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 text-[13px] text-fg-2 max-sm:hidden"
-              leadingIcon={<UsersThreeIcon size={16} />}
-              onClick={() => setManagingWorkers(true)}
-            >
-              Workers
-            </Button>
-          </ModelChoice>
-        }
-      />
+                </Button>
+              </ModelChoice>
+            }
+          />
+        )}
+      </FromDraft>
       <SkillPalette
         skills={skills.skills}
         open={palette}
@@ -1385,7 +1419,7 @@ function SpaceScreen({
           setTimeout(() => {
             if (typedAt.current === null) return;
             typedAt.current = null;
-            setDraft(`${draft.slice(0, at)}@${draft.slice(at)}`);
+            draft.set(`${draft.get().slice(0, at)}@${draft.get().slice(at)}`);
             box.current?.focus();
           });
         }}
@@ -1417,7 +1451,7 @@ function SpaceScreen({
 
   return (
     <FromHere value={fromHere}>
-      <AskAbout value={askAbout}>
+      <AskAbout value={askAboutThese}>
         <div className="flex h-dvh flex-col bg-page text-fg">
           <header className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="flex min-w-0 max-w-72 flex-1 items-center gap-1">
@@ -1545,159 +1579,181 @@ function SpaceScreen({
                 <main className="px-4 [&_:focus-visible]:scroll-mb-(--dock)">
                   <AskSelection className="mx-auto flex max-w-[680px] flex-col gap-8 pt-4">
                     {turns.map((turn, i) => (
-                      <section
+                      <KeptTurn
                         key={turn.id}
-                        {...chapterOf(turn)}
-                        ref={i === turns.length - 1 ? last : undefined}
-                        // The newest question fills the screen, so it stays at the top while its answer grows.
-                        className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
+                        turn={turn}
+                        live={i === turns.length - 1}
+                        uses={usedByTurns}
                       >
-                        <DayStart turn={turn} before={turns[i - 1]} />
-                        {/* A drawn answer is on its exercise already. */}
-                        {!turn.about.some((s) => s.kind === "answers") && (
-                          <Attachments turn={turn} />
-                        )}
-                        <SentSubjects
-                          spaceId={space.id}
-                          about={turn.about}
-                          open={({ kind, sourceId, text }) =>
-                            kind === "answers" && exerciseCards.has(text)
-                              ? () => document.getElementById(cardElement(text))?.scrollIntoView()
-                              : sourceId === null
-                                ? undefined
-                                : openSource(sourceId)
-                          }
-                        />
-                        {turn.steps[0]?.kind === "skill" && (
-                          <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
-                            <SkillIcon name={turn.steps[0].detail} />
-                            {skillTitle(turn.steps[0].detail)}
-                          </p>
-                        )}
-                        {turn.workers.map((w) => (
-                          <Button
-                            key={w.id}
-                            size="sm"
-                            className="max-w-full self-start"
-                            leadingIcon={<UsersThreeIcon size={16} />}
-                            onClick={() => setReport(w)}
+                        {() => (
+                          <section
+                            {...chapterOf(turn)}
+                            ref={i === turns.length - 1 ? last : undefined}
+                            // The newest question fills the screen, so it stays at the top while its answer grows.
+                            className="flex scroll-mt-4 flex-col gap-4 pb-4 last:min-h-[calc(100cqh-var(--dock)-16px)]"
                           >
-                            <span className="truncate">{`Done: ${w.title}`}</span>
-                          </Button>
-                        ))}
-                        {turn.repeat && (
-                          <Button
-                            size="sm"
-                            className="max-w-full self-start"
-                            leadingIcon={<RepeatIcon size={16} />}
-                            onClick={() => setRepeatsOpen(true)}
-                          >
-                            <span className="truncate">{turn.repeat.title}</span>
-                          </Button>
-                        )}
-                        {turn.question && !turn.repeat && (
-                          <Arrive fresh={!before?.has(turn.id)} className="max-w-[85%] self-end">
-                            <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
-                              {turn.question}
-                            </p>
-                            {turn.startedAt && (
-                              <p className="mt-1 text-end text-[13px] text-fg-2 tabular">
-                                {timeTitle(turn.startedAt)}
-                              </p>
+                            <DayStart turn={turn} before={turns[i - 1]} />
+                            {/* A drawn answer is on its exercise already. */}
+                            {!turn.about.some((s) => s.kind === "answers") && (
+                              <Attachments turn={turn} />
                             )}
-                          </Arrive>
-                        )}
-                        {turn.about.map(({ kind, text }) => {
-                          const card = kind === "answers" && exerciseCards.get(text);
-                          return (
-                            card && (
-                              <Results
-                                key={text}
-                                id={text}
-                                card={card}
-                                judging={turn.status === "running"}
-                                withReasons
-                              />
-                            )
-                          );
-                        })}
-                        <Reply
-                          exercises={exercises}
-                          turn={turn}
-                          fresh={!before?.has(turn.id)}
-                          onRead={setReading}
-                          onShelve={(s, on) => shelve([s], on)}
-                          kept={kept}
-                          onKeep={(at) => change(api.keepCard(turn, at))}
-                          onProfile={() => setProfile(true)}
-                          onPlan={(goal) =>
-                            setPlanShown(view?.plans.find((p) => p.goal === goal)?.id ?? "all")
-                          }
-                          planOf={planOf}
-                          onInbox={() => setLibrary("inbox")}
-                          onJobs={
-                            hasJobs &&
-                            (turn.steps.some((s) => s.kind === "jobs") ||
-                              jobSearches.some(
-                                ({ id, title }) => setsUp(turn, title) || tellsOf(turn, id),
-                              ))
-                              ? () => setJobsOpen(true)
-                              : undefined
-                          }
-                          onRepeats={
-                            view?.schedules.some(
-                              (s) => s.skill !== JOB_RESEARCH && setsUp(turn, s.title),
-                            )
-                              ? () => setRepeatsOpen(true)
-                              : undefined
-                          }
-                          onRules={() => setRulesOpen(true)}
-                          tick={tickReviewed}
-                          onAsk={(question, about = []) =>
-                            void ask(
-                              question,
-                              about.map((s) => tagOf(space.id, s)),
-                            )
-                          }
-                          tables={{
-                            all: view?.tables ?? [],
-                            onOpen: setTableShown,
-                            onUndo: undoTable,
-                          }}
-                          openSource={openSource}
-                          onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
-                          wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
-                        />
-                        {i === turns.length - 1 && questions && (
-                          <Arrive fresh={!before?.has(turn.id)}>
-                            <Questions
-                              {...questions}
-                              typed={!!draft.trim()}
-                              onType={() => setTimeout(() => box.current?.focus())}
-                              onNext={() => void answer(draft.trim(), attached, questions.picked)}
-                              onSkip={() => void answer("", attached, [])}
-                              onBack={() => setDraft(questions.onBack())}
+                            <SentSubjects
                               spaceId={space.id}
-                              onPhoto={(files) =>
-                                void answer(
-                                  [draft.trim(), "Look at my photo"].filter(Boolean).join(", "),
-                                  [
-                                    ...attached,
-                                    ...files.map((file) => ({
-                                      id: `photo-${file.name}-${file.lastModified}`,
-                                      name: file.name,
-                                      size: file.size,
-                                      type: file.type,
-                                      file,
-                                    })),
-                                  ],
-                                  questions.picked,
-                                )
+                              about={turn.about}
+                              open={({ kind, sourceId, text }) =>
+                                kind === "answers" && exerciseCards.has(text)
+                                  ? () =>
+                                      document.getElementById(cardElement(text))?.scrollIntoView()
+                                  : sourceId === null
+                                    ? undefined
+                                    : openSource(sourceId)
                               }
                             />
-                          </Arrive>
+                            {turn.steps[0]?.kind === "skill" && (
+                              <p className="-mb-2 flex items-center gap-1.5 self-end text-[14px] text-fg-2">
+                                <SkillIcon name={turn.steps[0].detail} />
+                                {skillTitle(turn.steps[0].detail)}
+                              </p>
+                            )}
+                            {turn.workers.map((w) => (
+                              <Button
+                                key={w.id}
+                                size="sm"
+                                className="max-w-full self-start"
+                                leadingIcon={<UsersThreeIcon size={16} />}
+                                onClick={() => setReport(w)}
+                              >
+                                <span className="truncate">{`Done: ${w.title}`}</span>
+                              </Button>
+                            ))}
+                            {turn.repeat && (
+                              <Button
+                                size="sm"
+                                className="max-w-full self-start"
+                                leadingIcon={<RepeatIcon size={16} />}
+                                onClick={() => setRepeatsOpen(true)}
+                              >
+                                <span className="truncate">{turn.repeat.title}</span>
+                              </Button>
+                            )}
+                            {turn.question && !turn.repeat && (
+                              <Arrive
+                                fresh={!before?.has(turn.id)}
+                                className="max-w-[85%] self-end"
+                              >
+                                <p className="rounded-2xl bg-line-2 px-4 py-2.5 text-[16px] break-words whitespace-pre-wrap text-fg">
+                                  {turn.question}
+                                </p>
+                                {turn.startedAt && (
+                                  <p className="mt-1 text-end text-[13px] text-fg-2 tabular">
+                                    {timeTitle(turn.startedAt)}
+                                  </p>
+                                )}
+                              </Arrive>
+                            )}
+                            {turn.about.map(({ kind, text }) => {
+                              const card = kind === "answers" && exerciseCards.get(text);
+                              return (
+                                card && (
+                                  <Results
+                                    key={text}
+                                    id={text}
+                                    card={card}
+                                    judging={turn.status === "running"}
+                                    withReasons
+                                  />
+                                )
+                              );
+                            })}
+                            <Reply
+                              exercises={exercises}
+                              turn={turn}
+                              fresh={!before?.has(turn.id)}
+                              onRead={setReading}
+                              onShelve={(s, on) => shelve([s], on)}
+                              kept={kept}
+                              onKeep={(at) => change(api.keepCard(turn, at))}
+                              onProfile={() => setProfile(true)}
+                              onPlan={(goal) =>
+                                setPlanShown(view?.plans.find((p) => p.goal === goal)?.id ?? "all")
+                              }
+                              planOf={planOf}
+                              onInbox={() => setLibrary("inbox")}
+                              onJobs={
+                                hasJobs &&
+                                (turn.steps.some((s) => s.kind === "jobs") ||
+                                  jobSearches.some(
+                                    ({ id, title }) => setsUp(turn, title) || tellsOf(turn, id),
+                                  ))
+                                  ? () => setJobsOpen(true)
+                                  : undefined
+                              }
+                              onRepeats={
+                                view?.schedules.some(
+                                  (s) => s.skill !== JOB_RESEARCH && setsUp(turn, s.title),
+                                )
+                                  ? () => setRepeatsOpen(true)
+                                  : undefined
+                              }
+                              onRules={() => setRulesOpen(true)}
+                              tick={tickReviewed}
+                              onAsk={(question, about = []) =>
+                                void ask(
+                                  question,
+                                  about.map((s) => tagOf(space.id, s)),
+                                )
+                              }
+                              tables={{
+                                all: view?.tables ?? [],
+                                onOpen: setTableShown,
+                                onUndo: undoTable,
+                              }}
+                              openSource={openSource}
+                              onRetry={
+                                i === turns.length - 1 ? () => void askAgain(turn) : undefined
+                              }
+                              wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
+                            />
+                            {i === turns.length - 1 && questions && (
+                              <Arrive fresh={!before?.has(turn.id)}>
+                                <FromDraft draft={draft} read={(text) => !!text.trim()}>
+                                  {(typed) => (
+                                    <Questions
+                                      {...questions}
+                                      typed={typed}
+                                      onType={() => setTimeout(() => box.current?.focus())}
+                                      onNext={() =>
+                                        void answer(draft.get().trim(), attached, questions.picked)
+                                      }
+                                      onSkip={() => void answer("", attached, [])}
+                                      onBack={() => draft.set(questions.onBack())}
+                                      spaceId={space.id}
+                                      onPhoto={(files) =>
+                                        void answer(
+                                          [draft.get().trim(), "Look at my photo"]
+                                            .filter(Boolean)
+                                            .join(", "),
+                                          [
+                                            ...attached,
+                                            ...files.map((file) => ({
+                                              id: `photo-${file.name}-${file.lastModified}`,
+                                              name: file.name,
+                                              size: file.size,
+                                              type: file.type,
+                                              file,
+                                            })),
+                                          ],
+                                          questions.picked,
+                                        )
+                                      }
+                                    />
+                                  )}
+                                </FromDraft>
+                              </Arrive>
+                            )}
+                          </section>
                         )}
-                      </section>
+                      </KeptTurn>
                     ))}
                   </AskSelection>
                 </main>

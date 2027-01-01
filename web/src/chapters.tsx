@@ -110,7 +110,8 @@ function useChapters(scroller: React.RefObject<HTMLElement | null>) {
       changed = true;
       schedule();
     });
-    changes.observe(el, { childList: true, subtree: true });
+    // The prompt box is in here too, and it changes with every key.
+    changes.observe(el.querySelector("main") ?? el, { childList: true, subtree: true });
     const size = new ResizeObserver(schedule);
     size.observe(el);
     el.addEventListener("scroll", schedule, { passive: true });

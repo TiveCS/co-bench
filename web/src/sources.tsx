@@ -39,7 +39,6 @@ import { Callout } from "@/components/ui/callout";
 import { Combobox } from "@/components/ui/combobox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { HighlightMatch } from "@/components/ui/highlight-match";
-import { IconButton } from "@/components/ui/icon-button";
 import { LightboxTrigger } from "@/components/ui/lightbox";
 import {
   MorphDialog,
@@ -53,6 +52,7 @@ import {
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
 import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { BackTitle } from "./back-title.tsx";
 import { folderName, isInFolder, tidyFolder, topFolder } from "../../shared/folders.ts";
 import { splitPages } from "../../shared/pdf-pages.ts";
 import { type Adding, AddSources } from "./adding.tsx";
@@ -673,19 +673,18 @@ export function Library({
                 )}
               </div>
               {!searching && folder && (
-                <div className="flex items-center gap-1">
-                  <IconButton
-                    label={
+                <h3 className="flex min-w-0">
+                  <BackTitle
+                    to={
                       folder === topFolder(folder) ? "All folders" : `Back to ${topFolder(folder)}`
                     }
-                    onClick={() =>
+                    onBack={() =>
                       setOpened(folder === topFolder(folder) ? null : topFolder(folder))
                     }
                   >
-                    <ArrowLeftIcon size={18} />
-                  </IconButton>
-                  <h3 className="text-[17px] font-medium">{folder}</h3>
-                </div>
+                    {folder}
+                  </BackTitle>
+                </h3>
               )}
               {browsing && !!folders.length && (
                 <Masonry items={folders} height={(f) => (f.inside.some((s) => s.hasImage) ? 3 : 1)}>

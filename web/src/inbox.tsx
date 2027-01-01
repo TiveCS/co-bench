@@ -1,10 +1,9 @@
-import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { useState } from "react";
 import { type Find, KEEP_FINDS_DAYS } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { EmptyState } from "@/components/ui/empty-state";
-import { IconButton } from "@/components/ui/icon-button";
+import { BackTitle } from "./back-title.tsx";
 
 export function Inbox({
   finds,
@@ -20,10 +19,11 @@ export function Inbox({
   return (
     <div className="flex flex-col gap-4 pb-6">
       <div className="flex items-center gap-1">
-        <IconButton label="Library" onClick={onBack}>
-          <ArrowLeftIcon size={18} />
-        </IconButton>
-        <h3 className="flex-1 text-[17px] font-medium">Inbox</h3>
+        <h3 className="flex min-w-0 flex-1">
+          <BackTitle to="Back to the library" onBack={onBack}>
+            Inbox
+          </BackTitle>
+        </h3>
         {finds.length > 1 && (
           <Button variant="ghost" onClick={() => onDismiss(finds)}>
             Dismiss all

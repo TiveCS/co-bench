@@ -1,12 +1,11 @@
-import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { useEffect, useRef, useState } from "react";
 import { type Added, MAX_ADDED } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Dropzone } from "@/components/ui/dropzone";
-import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { UploadList, useUploads } from "@/components/ui/upload-list";
+import { BackTitle } from "./back-title.tsx";
 import { api } from "./api.ts";
 
 /** Files on their way to a library. It lives above the spaces, so going to another one does not stop them. */
@@ -64,12 +63,11 @@ export function AddSources({
   };
   return (
     <div className="flex flex-col gap-5 pb-6">
-      <div className="flex items-center gap-1">
-        <IconButton label="Back to the library" onClick={onBack}>
-          <ArrowLeftIcon size={18} />
-        </IconButton>
-        <h3 className="text-[17px] font-medium">Add to the library</h3>
-      </div>
+      <h3 className="flex min-w-0">
+        <BackTitle to="Back to the library" onBack={onBack}>
+          Add to the library
+        </BackTitle>
+      </h3>
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {
