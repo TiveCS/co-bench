@@ -25,7 +25,7 @@ Claude Desktop is not needed, only Claude Code in the terminal. Follow the same 
 in, press `c` to copy the link and open it in the browser on your own computer. Start Co-Bench inside `tmux`, so it keeps
 running after you disconnect.
 
-Co-Bench only answers the computer it runs on. YouTube may refuse requests from a server. There are two ways to open it from
+Co-Bench only answers the computer it runs on. For YouTube, see below. There are two ways to open it from
 your own computer or phone. Never open port 4747 itself to the internet.
 
 - **Without a password:** run `ssh -L 4747:localhost:4747 you@your-server`, then open http://localhost:4747.
@@ -44,6 +44,27 @@ your own computer or phone. Never open port 4747 itself to the internet.
 
 You stay signed in for 30 days on each device. Sign out under "About you". A new password signs every device out. After five
 wrong passwords, that visitor has to wait.
+
+### YouTube on a server
+
+YouTube refuses transcripts to servers in data centers, but not to your PC at home. Your PC can fetch them for the server:
+
+1. On your PC with Windows, open PowerShell and run this. It asks how you sign in to your server:
+
+   ```
+   irm https://raw.githubusercontent.com/TiveCS/co-bench/main/scripts/youtube-pc.ps1 -OutFile "$env:TEMP\youtube-pc.ps1"
+   powershell -ExecutionPolicy Bypass -File "$env:TEMP\youtube-pc.ps1"
+   ```
+
+2. It shows one command. Run that on the server in the folder of Co-Bench, as the user you sign in with.
+3. Press Enter on the PC, and start Co-Bench again on the server.
+
+The PC then connects by itself when you sign in to Windows. While it is off, a new video shows "Waiting for your PC" and
+gets its transcript later. So do videos that were saved as a link only. Videos without English or Japanese captions stay a
+link.
+
+Through the PC, the server reaches `www.youtube.com` and nothing else at home. The PC's key cannot open a terminal on the
+server. To undo it, run the second line again with `-Remove` at the end.
 
 ## Where your files are
 

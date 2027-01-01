@@ -40,6 +40,8 @@ import { findVideos } from "./youtube.ts";
 const PAGE = 8_000;
 /** A page is read once and not kept, so it comes in larger parts than a saved source. */
 const OPEN_PAGE = 30_000;
+const WAITS =
+  "Transcripts come through the user's PC. It is off now, or YouTube wants a pause. Co-Bench adds the transcript by itself later.";
 const LIST_PAGE = 40;
 /** This many of the best matches come with the paragraphs that match. The rest get one line. */
 const IN_FULL = 3;
@@ -162,6 +164,8 @@ export class LibraryTools {
     if (text === null && source.kind === "image") return "The user's own picture.";
     if (text === null && source.pages)
       return `This PDF has ${source.pages} pages, and they are pictures without text. Look at one with picture set to its page number.`;
+    if (text === null && source.waiting)
+      return `The transcript of this video is not here yet. ${WAITS} You have not read it, so do not describe what is inside.`;
     if (text === null)
       return "Only the link was saved for this source. You have not read it, so do not describe what is inside.";
     this.#opened.add(id);
@@ -180,7 +184,9 @@ export class LibraryTools {
   /** Reads a page to judge it. Saving is a separate decision. */
   async openPage(url: string, start: number): Promise<string> {
     this.#onStep({ kind: "open", detail: URL.parse(url)?.hostname ?? "" });
-    const { text, title, missing } = await this.#reader(url);
+    const { text, title, missing, later } = await this.#reader(url);
+    if (!text && later)
+      return `This video cannot be read now. ${WAITS} That is only for videos that are saved.`;
     if (!text) return missing ?? "This page has no text that can be read.";
     const part = text.slice(start, start + OPEN_PAGE);
     const end = start + part.length;
@@ -204,6 +210,8 @@ export class LibraryTools {
     this.shown.set(source.id, source);
     if (source.pages && !source.hasCopy)
       return `Saved with id ${source.id}. ${this.read(source.id)} Look before you say what is inside.`;
+    if (source.waiting)
+      return `Saved with id ${source.id}, without its transcript. ${WAITS} You only know its title and description, so do not say what is inside.`;
     return source.hasCopy
       ? `Saved with id ${source.id}. ${source.pages ? `It has ${source.pages} pages, marked in its text as [Page 1] and so on. ` : ""}${source.pictures.length ? `It has ${source.pictures.length} pictures inside, marked in its text as picture:1 and so on. ` : ""}It starts: ${page.text!.slice(0, 600)}`
       : `Saved the link only, with id ${source.id}. Its words could not be read: ${page.missing ?? "nothing was found."} You only know its title and description, so do not say what is inside.`;

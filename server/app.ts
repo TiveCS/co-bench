@@ -37,6 +37,7 @@ import {
   type Upload,
   UploadError,
 } from "./uploads.ts";
+import { type Pc, Transcripts } from "./transcripts.ts";
 import { Turns } from "./turns.ts";
 
 type Config = {
@@ -45,6 +46,8 @@ type Config = {
   reader: Reader;
   look: Look;
   skills: Skills;
+  /** Set when videos are read through the user's PC. */
+  pc?: Pc;
   page: HTMLBundle;
   port: number;
   access?: Access;
@@ -267,6 +270,7 @@ export function serve({
   reader,
   look,
   skills,
+  pc,
   page,
   port,
   access = { address: null, password: null },
@@ -275,6 +279,8 @@ export function serve({
   const lock = new Lock(store, access.password);
   const turns = new Turns(store, agent, reader, look, skills);
   turns.schedules.start();
+  if (pc) new Transcripts(store, pc, () => turns.publishLibrary()).start();
+  else store.stopWaiting();
 
   /** Other websites open in the same browser must not reach this program, by any name for this computer. */
   const ours =

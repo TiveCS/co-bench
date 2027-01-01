@@ -8,12 +8,14 @@ import { claude } from "./claude.ts";
 import { gemini } from "./gemini.ts";
 import { both } from "./agent.ts";
 import { type Access, AccessError, accessFrom } from "./lock.ts";
+import { PcError, pcPort, reachesYouTube } from "./pc.ts";
 import { lookAtWeb, readWeb } from "./reader.ts";
 import { fromGitHub, Skills } from "./skills.ts";
 import { standIn, standInFetcher, standInLook, standInReader } from "./stand-in.ts";
 import { keepBackups, restore } from "./backup.ts";
 import { type Bucket, bucketFrom, StorageError } from "./bucket.ts";
 import { Store } from "./store.ts";
+import { readTranscript } from "./youtube.ts";
 
 const { values } = parseArgs({
   options: {
@@ -28,14 +30,17 @@ const { values } = parseArgs({
 // Sample answers never mix with the real library.
 const data = values["stand-in"] ? join(values.data, "stand-in") : values.data;
 const fail = (error: unknown): never => {
-  if (!(error instanceof StorageError || error instanceof AccessError)) throw error;
+  if (!(error instanceof StorageError || error instanceof AccessError || error instanceof PcError))
+    throw error;
   console.error(error.message);
   process.exit(1);
 };
 let bucket: Bucket | null = null;
 let access: Access | undefined;
+let port: number | null = null;
 try {
   access = accessFrom(process.env);
+  port = pcPort(process.env);
   if (!values["stand-in"]) bucket = bucketFrom(process.env);
   if (values.restore) {
     if (!bucket) throw new StorageError("Set up S3 in your .env file before you restore.");
@@ -63,6 +68,7 @@ const server = serve({
         agent: both(claude(agentFolder), gemini(join(data, "gemini"))),
         reader: readWeb,
         look: lookAtWeb,
+        ...(port && { pc: { connected: () => reachesYouTube(port), read: readTranscript } }),
       }),
 });
 if (bucket) {

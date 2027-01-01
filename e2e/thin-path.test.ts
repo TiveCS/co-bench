@@ -9,6 +9,7 @@ import { StorageError } from "../server/bucket.ts";
 import { Skills } from "../server/skills.ts";
 import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
+import type { Pc } from "../server/transcripts.ts";
 import { readUpload } from "../server/uploads.ts";
 import type { Card } from "../shared/cards.ts";
 import { strokesOf } from "../server/strokes.ts";
@@ -33,7 +34,13 @@ afterAll(async () => {
 });
 
 /** A new space stays quiet here unless the test is about the interview. */
-const start = (name: string, pause = 60, interview = false, password: string | null = null) => {
+const start = (
+  name: string,
+  pause = 60,
+  interview = false,
+  password: string | null = null,
+  pc?: Pc,
+) => {
   const skills = new Skills(join(dir, name, "skills"), standInFetcher);
   skills.enable("interview", interview);
   return serve({
@@ -45,6 +52,7 @@ const start = (name: string, pause = 60, interview = false, password: string | n
     page,
     port: 0,
     access: { address: null, password },
+    pc,
   });
 };
 
@@ -3545,6 +3553,17 @@ test.each([320, 360])(
       text,
       image: null,
     });
+    store.saveSource(id, {
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      title: `Later ${word.repeat(3)}`,
+      kind: "video",
+      reason: link,
+      labels: [word, "Japan"],
+      folder: null,
+      text: null,
+      image: null,
+      later: "away",
+    });
     store.addWaiting(id, {
       question: "",
       attachments: await Promise.all(
@@ -3668,6 +3687,18 @@ test.each([320, 360])(
             .getByRole("button", { name: /^Super/ })
             .last()
             .click(),
+      ],
+      [
+        "waiting video",
+        async () => {
+          await tab.getByRole("button", { name: /^Library/ }).click();
+          await tab
+            .getByRole("dialog")
+            .getByRole("button", { name: /^Later/ })
+            .last()
+            .click();
+          await tab.getByText("Its transcript comes through your PC.").waitFor();
+        },
       ],
       [
         "linked source",
@@ -4541,3 +4572,42 @@ test("a long chat and a long text do not make typing slow", async () => {
   await tab.close();
   await server.stop(true);
 }, 60_000);
+
+test.each([360, 1280])(
+  "a video waits for the PC, and its transcript then shows up by itself (%i wide)",
+  async (width) => {
+    const name = `pc-${width}`;
+    const store = new Store(join(dir, name));
+    const { id } = store.createSpace("Drawing", "learn");
+    // As videos were saved before the PC was set up.
+    store.saveSource(id, {
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      title: "How to draw hands",
+      kind: "video",
+      reason: "Starts from boxes.",
+      labels: ["Hands"],
+      folder: null,
+      text: null,
+      image: null,
+    });
+    const on = Promise.withResolvers<boolean>();
+    const server = start(name, 60, false, null, {
+      connected: () => on.promise,
+      read: async () => ({ text: "[0:00] The palm is a box." }),
+    });
+    const { tab, errors, shot } = await open(server.url, width, 740);
+    await tab.getByRole("button", { name: "Library, 1" }).click();
+    const library = tab.getByRole("dialog", { name: "Library" });
+    await library.getByText(/Waiting for your PC/).waitFor();
+    expect(await tooWide(tab)).toEqual([]);
+    await shot(`${name}-1`);
+    on.resolve(true);
+    await library.getByText(/Waiting for your PC/).waitFor({ state: "detached" });
+    await library.getByRole("button", { name: /^How to draw hands/ }).click();
+    await tab.getByRole("button", { name: "Read transcript" }).click();
+    await tab.getByText("The palm is a box.").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+);

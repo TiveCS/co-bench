@@ -6,7 +6,7 @@ import TurndownService from "turndown";
 import { MAX_ADDED, type Picture, type Source } from "../shared/types.ts";
 import { isPdf, readPdf } from "./pdf.ts";
 import { type Image, type Original, youtubeId } from "./store.ts";
-import { readTranscript } from "./youtube.ts";
+import { readTranscript, type Said } from "./youtube.ts";
 
 /** Everything a source needs except what the agent writes about it. */
 export type NewPicture = Picture & { bytes: Uint8Array };
@@ -22,6 +22,8 @@ export type ReadPage = {
   pages?: number;
   /** Why there is no text. */
   missing?: string;
+  /** Set when its words can still come through the user's PC. */
+  later?: Said["later"];
 };
 export type Reader = (url: string) => Promise<ReadPage>;
 /** The words on a page, or null when it has none to read. Cheaper than a Reader, which also gets the pictures. */

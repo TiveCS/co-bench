@@ -1,13 +1,22 @@
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pcPort, reachesYouTube } from "./pc.ts";
 
 // yt-dlp reads YouTube the way a browser does, so no key or paid service is needed.
 const INSTALL =
   "yt-dlp is not installed on this computer. The user can add it with: winget install yt-dlp";
 
-async function ytDlp(args: string[], seconds: number) {
-  const run = Bun.spawn(["yt-dlp", "--ignore-config", ...args], {
+/** The PC lets only www.youtube.com through, and the video itself is not needed. */
+const through = (port: number) => [
+  "--proxy",
+  `socks5h://127.0.0.1:${port}`,
+  "--extractor-args",
+  "youtube:skip=hls,dash",
+];
+
+async function ytDlp(args: string[], seconds: number, pc: number | null) {
+  const run = Bun.spawn(["yt-dlp", "--ignore-config", ...(pc ? through(pc) : []), ...args], {
     stdout: "pipe",
     stderr: "pipe",
     timeout: seconds * 1000,
@@ -65,9 +74,11 @@ export const videosFrom = (json: string): Video[] =>
 export async function findVideos(query: string): Promise<Video[]> {
   if (!Bun.which("yt-dlp"))
     throw new Error(`${INSTALL}. Until then, use WebSearch with site:youtube.com in the query.`);
+  const port = pcPort(process.env);
   const { out, problems, failed } = await ytDlp(
     ["--flat-playlist", "--dump-single-json", "--", `ytsearch12:${query}`],
     40,
+    port && (await reachesYouTube(port)) ? port : null,
   );
   if (failed || !out.trim())
     throw new Error(
@@ -105,14 +116,23 @@ export function transcript(vtt: string): string {
   return lines.join(" ").trim();
 }
 
+export type Said = {
+  text: string | null;
+  /** Why there is no text. */
+  missing?: string;
+  /** Set when it goes through the user's PC and is worth another try: the PC is off, YouTube refuses, or it broke. */
+  later?: "away" | "refused" | "failed";
+};
+
 /** What is said in a video, or why that could not be read. */
-export async function readTranscript(
-  id: string,
-): Promise<{ text: string | null; missing?: string }> {
+export async function readTranscript(id: string): Promise<Said> {
+  const pc = pcPort(process.env);
   if (!Bun.which("yt-dlp")) return { text: null, missing: INSTALL };
+  if (pc && !(await reachesYouTube(pc)))
+    return { text: null, missing: "The user's PC is not connected.", later: "away" };
   const dir = await mkdtemp(join(tmpdir(), "co-bench-"));
   try {
-    const { problems } = await ytDlp(
+    const { problems, failed } = await ytDlp(
       [
         "--no-playlist",
         "--skip-download",
@@ -128,16 +148,24 @@ export async function readTranscript(
         `https://www.youtube.com/watch?v=${id}`,
       ],
       60,
+      pc,
     );
     const files = (await readdir(dir)).filter((f) => f.endsWith(".vtt"));
     // "-orig" is the language that is actually spoken in the video.
     const best = files.find((f) => f.includes("-orig")) ?? files[0];
     const text = best && transcript(await Bun.file(join(dir, best)).text());
     if (text) return { text };
-    return {
-      text: null,
-      missing: refused(problems) ? REFUSED : "This video has no English or Japanese captions.",
-    };
+    if (refused(problems))
+      return { text: null, missing: REFUSED, ...(pc && { later: "refused" as const }) };
+    if (failed) {
+      console.error(`The transcript of ${id} did not come: ${problems.trim().slice(-500)}`);
+      return {
+        text: null,
+        missing: "The transcript could not be fetched.",
+        ...(pc && { later: "failed" as const }),
+      };
+    }
+    return { text: null, missing: "This video has no English or Japanese captions." };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

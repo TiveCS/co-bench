@@ -107,7 +107,7 @@ function Subtitle({ source }: { source: Source }) {
     <>
       <Icon size={16} className="me-1.5 inline-block align-[-3px]" aria-hidden />
       {[
-        name,
+        source.waiting ? "Waiting for your PC" : name,
         ...(pages ? [pages] : []),
         ...source.labels,
         ...(source.from ? [`From ${source.from}`] : []),
@@ -122,6 +122,9 @@ export function opens(source: Source): string | null {
   if (source.attachmentId) return api.file(source.spaceId, source.attachmentId);
   return source.kind === "image" ? api.image(source) : null;
 }
+
+const WAITING =
+  "Its transcript comes through your PC. Co-Bench fetches it by itself once your PC is on and YouTube lets it.";
 
 /** Why the agent cannot search inside. A picture needs no reason. */
 const NO_COPY: Partial<Record<Source["kind"], string>> = {
@@ -178,7 +181,9 @@ export function SourceCard({
             <MorphDialogTitle className="line-clamp-2! text-[16px]! leading-5 font-medium whitespace-normal!">
               {source.title}
             </MorphDialogTitle>
-            <MorphDialogSubtitle className="mt-1 text-[14px] text-fg-2">
+            <MorphDialogSubtitle
+              className={`mt-1 text-[14px] text-fg-2 ${source.waiting ? "whitespace-normal!" : ""}`}
+            >
               <Subtitle source={source} />
             </MorphDialogSubtitle>
           </span>
@@ -264,7 +269,7 @@ function SourceDetails({
         <MorphDialogFade className="flex flex-col items-start gap-4">
           <p className="text-[17px] leading-6">{source.reason}</p>
           {!source.hasCopy && NO_COPY[source.kind] && (
-            <Callout tone="note">{NO_COPY[source.kind]}</Callout>
+            <Callout tone="note">{source.waiting ? WAITING : NO_COPY[source.kind]}</Callout>
           )}
           <div className="flex flex-wrap gap-2">
             {link && (

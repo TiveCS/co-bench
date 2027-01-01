@@ -30,6 +30,8 @@ export type Source = {
   folder: string | null;
   /** Whether the text (or transcript) was saved, not only the link. */
   hasCopy: boolean;
+  /** Whether its transcript still comes, through the user's PC. */
+  waiting: boolean;
   /** For a kept card, whether anything in it has a picture. */
   hasImage: boolean;
   /** The pictures inside a saved page, in reading order. Its text points at them as picture:1, picture:2 and so on. */
@@ -231,7 +233,9 @@ export type SpaceEvent =
   | { workers: Worker[] }
   | { jobs: Vacancy[]; schedules: Schedule[] }
   | Pick<SpaceView, "tables" | "deletedTables">
-  | Pick<SpaceView, "plans" | "deletedPlans" | "stuck">;
+  | Pick<SpaceView, "plans" | "deletedPlans" | "stuck">
+  /** Something in the library changed without an answer or a worker. */
+  | { library: true };
 
 export const MAX_RULES = 4_000;
 export const MAX_FACT = 200;
