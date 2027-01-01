@@ -60,6 +60,8 @@ import { CardView } from "./cards.tsx";
 import { FolderPicker } from "./folder-picker.tsx";
 import { Inbox } from "./inbox.tsx";
 import { hasLabels, LabelEditor, LabelFilter } from "./label-filter.tsx";
+import type { Claim } from "../../shared/claims.ts";
+import { ClaimList, ClaimsBadge } from "./claims.tsx";
 import { Markdown } from "./markdown.tsx";
 import { LabelPicker } from "./label-filter.tsx";
 import { Masonry } from "./masonry.tsx";
@@ -840,7 +842,37 @@ function SavedText({ source }: { source: Source }) {
           <CardView id={source.cardId!} card={saved} spaceId={source.spaceId} />
         )}
       </AskSelection>
+      {source.kind === "note" && <NoteClaims source={source} />}
     </div>
+  );
+}
+
+/** What was held against its page when this note was written. */
+function NoteClaims({ source }: { source: Source }) {
+  const [claims, setClaims] = useState<Claim[]>([]);
+  useEffect(() => {
+    let current = true;
+    // The note is worth reading without them.
+    api.claims(source).then(
+      (found) => current && setClaims(found),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [source]);
+  if (!claims.length) return null;
+  return (
+    <section
+      aria-label="Checked claims"
+      className="mt-8 flex flex-col gap-4 border-t border-line pt-5"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-[17px] font-medium">Checked claims</h3>
+        <ClaimsBadge claims={claims} />
+      </div>
+      <ClaimList claims={claims} />
+    </section>
   );
 }
 

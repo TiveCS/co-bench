@@ -3,6 +3,7 @@ import { type Card, type CardOf, problem } from "../shared/cards.ts";
 import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
 import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
+import type { Claim } from "../shared/claims.ts";
 import type { Find, Source, Step, Subject, Turn } from "../shared/types.ts";
 import {
   isDue,
@@ -57,6 +58,9 @@ export type NoteInput = Omit<SaveInput, "url"> & { text: string; id?: string };
 export type CardInput = Omit<SaveInput, "url" | "title"> & { id: string; replaces?: string };
 
 export type FileInput = Omit<SaveInput, "url"> & { id: string; text: string };
+
+const CROWDED_FROM = 8;
+const NEARLY_ALL = 0.75;
 
 /** What the agent can do with one space's library during one turn. Every method returns text for the agent. */
 export class LibraryTools {
@@ -197,7 +201,8 @@ export class LibraryTools {
     );
   }
 
-  saveNote({ id, ...input }: NoteInput): string {
+  /** `claims` is what was held against its page during this answer or job. */
+  saveNote({ id, ...input }: NoteInput, claims: Claim[] = []): string {
     const existing = id === undefined ? null : this.#requireHere(id);
     if (existing && existing.kind !== "note")
       throw new Error("Only notes can be changed. That is a saved page or video.");
@@ -205,8 +210,18 @@ export class LibraryTools {
     const note = existing
       ? this.#store.update(this.#spaceId, existing, input)
       : this.#store.saveSource(this.#spaceId, { ...input, url: null, kind: "note", image: null });
+    // Only the ones this note rests on, with those from before it was rewritten.
+    const its = [...claims, ...(existing ? this.#store.claims(existing) : [])].filter(
+      (c, i, all) =>
+        (input.text.includes(c.url ?? c.sourceId!) || input.text.includes(c.sourceId ?? c.url!)) &&
+        all.findIndex((o) => o.text === c.text && o.url === c.url) === i,
+    );
+    this.#store.setClaims(
+      note,
+      its.map((c, i) => ({ ...c, n: i + 1 })),
+    );
     this.shown.set(note.id, note);
-    return `Saved with id ${note.id}.`;
+    return `Saved with id ${note.id}.${its.length ? ` It shows the ${its.length} checked claims whose links are in it.` : ""}`;
   }
 
   /** Keeps a card this space showed, so it opens again as it was. */
@@ -656,8 +671,20 @@ export class LibraryTools {
           ...inner.map(([name, all]) => `  - ${name}: ${all.length}`),
         ];
       }),
+      ...this.#crowded(tops, folders, sources.length),
       ...loose.map((s) => `- Not in a folder: "${s.title}", id ${s.id}`),
     ].join("\n");
+  }
+
+  /** A folder around all the others sorts nothing. Learning spaces group by lessons, own work and notes instead. */
+  #crowded(tops: Map<string, Source[]>, folders: Map<string | null, Source[]>, all: number) {
+    if (this.#store.space(this.#spaceId)?.purpose === "learn" || all < CROWDED_FROM) return [];
+    return [...tops].flatMap(([top, inside]) => {
+      const inner = [...folders.keys()].filter((name) => name !== top && isInFolder(name, top));
+      return inner.length > 1 && inside.length >= all * NEARLY_ALL
+        ? [`- "${top}" holds nearly everything, ${inside.length} of ${all}, so it sorts nothing.`]
+        : [];
+    });
   }
 
   show(ids: string[]): string {

@@ -4,6 +4,7 @@ import type { Vacancy } from "./jobs.ts";
 import type { Schedule } from "./schedule.ts";
 import type { Roadmap, Stuck } from "./roadmap.ts";
 import type { Teaching } from "./teaching.ts";
+import type { Table } from "./tables.ts";
 import type { SpacePurpose } from "./space-purpose.ts";
 
 export type Space = { id: string; name: string; purpose: SpacePurpose };
@@ -80,7 +81,9 @@ export type StepKind =
   | "shorten"
   | "summary"
   | "listen"
-  | "practice";
+  | "practice"
+  | "check"
+  | "table";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused because each step reads the conversation again. */
@@ -189,6 +192,8 @@ export type Worker = {
   status: "waiting" | "running" | "done" | "stopped" | "failed";
   /** The schedule that started it. */
   schedule: string | null;
+  /** What it shares with the workers that do the other parts. Their results are told together. */
+  team: string | null;
   /** The model it was given. */
   model: string | null;
   steps: Step[];
@@ -221,7 +226,8 @@ export type SpaceEvent =
   | { turn: Turn }
   | { queue: Queue }
   | { workers: Worker[] }
-  | { jobs: Vacancy[]; schedules: Schedule[] };
+  | { jobs: Vacancy[]; schedules: Schedule[] }
+  | Pick<SpaceView, "tables" | "deletedTables">;
 
 export const MAX_RULES = 4_000;
 export const MAX_FACT = 200;
@@ -265,6 +271,10 @@ export type SpaceView = {
   facts: Fact[];
   /** What comes back, the first due first. */
   practice: Practice[];
+  /** The one that changed last comes first. */
+  tables: Table[];
+  /** Deleted in the last 30 days. */
+  deletedTables: Pick<Table, "id" | "name">[];
   /** The user's own date. */
   today: string;
 };

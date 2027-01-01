@@ -130,6 +130,28 @@ the agent tells you the result when it is done. Under "Workers" you set how many
 model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the plan
 that answers your chat. One that was still working when Co-Bench closed starts again only when you press "Try again".
 
+A big topic can be split over several workers, about fifty pages in all. Ask for wide research, or pick it with `/`. You
+get one result when all parts are done.
+
+## Checked claims
+
+When an answer rests on web pages and being wrong would cost you something, a fresh reader opens each page and looks whether
+it really says that. Research always does this, and you can ask for it: "is that true?" Under the answer you see how many
+claims were found on their page. Open the proof to read the exact words, and press the link to jump to them. Words that are
+not on the page never count as proof. A note keeps the checks for the links in it. It shows that the page says so, not that
+the page is right.
+
+## Tables
+
+For what piles up: a practice log, prices, words you keep missing. Ask "keep a log of my practice", or start an empty one
+under "Tables" in the menu with the three dots. Every space can have them.
+
+- You and the agent fill the same table. On a PC, press a cell to change it. On a phone, tap a row.
+- Each answer shows what the agent changed, with an Undo. Taking that back leaves what you changed since.
+- Mark a column "Only I fill this in" and the agent leaves it alone, unless you ask.
+- A number can be shown as a chart, by a choice or over days.
+- A table you delete can be restored for 30 days.
+
 ## What runs by itself
 
 Anything you can type in the chat can also run at a set time: once, on some days of the week, or once a month. Ask for it,

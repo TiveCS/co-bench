@@ -53,6 +53,8 @@ import { JOB_RESEARCH } from "../../shared/jobs.ts";
 import { api, message } from "./api.ts";
 import { JobsPanel, placeOf } from "./jobs.tsx";
 import { cardElement, type ExercisesPlace, Results } from "./exercises.tsx";
+import { applyEdits, type Edit, type NewColumn, type Table } from "../../shared/tables.ts";
+import { TablesPanel, type TablesPlace } from "./tables.tsx";
 import { PRACTICE_DUE, PracticeNotice, PracticePanel } from "./practice.tsx";
 import { RulesPanel } from "./rules.tsx";
 import { RepeatsPanel, type ScheduleActions } from "./schedules.tsx";
@@ -604,6 +606,7 @@ function SpaceScreen({
             savedByWorkers.current = saved;
             return;
           }
+          if ("tables" in event) return setView((v) => v && { ...v, ...event });
           if ("jobs" in event) return setView((v) => v && { ...v, ...event });
           const { turn } = event;
           if (turn.status === "running") return update(turn);
@@ -792,7 +795,7 @@ function SpaceScreen({
   const complain = (e: unknown) =>
     toast.add({ tone: "error", title: "That did not work", description: message(e) });
   /** Changes the library, then shows it as it is now. */
-  const change = (done: Promise<void>) => void done.then(load, complain);
+  const change = (done: Promise<unknown>) => void done.then(load, complain);
   const nameOf = (sources: Source[]) =>
     sources.length > 1 ? `${sources.length} sources` : sources[0]?.title;
   const shelve = (sources: Source[], on: boolean) => {
@@ -866,6 +869,7 @@ function SpaceScreen({
   /** Starts a question for the user, who can still change it before it is sent. */
   const suggest = (question: string) => {
     setJobsOpen(false);
+    setTableShown(null);
     setManagingWorkers(false);
     questions?.onOpen(false);
     setDraft([question, draft].filter(Boolean).join("\n\n"));
@@ -904,6 +908,59 @@ function SpaceScreen({
       view?.workers.some((it) => it.id === w.id && it.schedule === schedule),
     );
   const hasJobs = !!view?.jobs.length || !!jobSearches.length;
+  /** The id of a table, or "all" for the list of them. */
+  const [tableShown, setTableShown] = useState<string | null>(null);
+  const tableSaves = useRef(Promise.resolve());
+  const undoTable = (changes: string[]) => change(api.undoTable(space.id, changes));
+  const tableActions = {
+    onEdit: (table: Table, edits: Edit[], said: string) => {
+      // The screen does not wait for the server, and goes back to what is saved when that fails.
+      try {
+        const next = { ...table, ...applyEdits(table, edits).after };
+        setView((v) => v && { ...v, tables: v.tables.map((t) => (t.id === table.id ? next : t)) });
+      } catch (e) {
+        return void complain(e);
+      }
+      const save = async () => {
+        try {
+          const { id } = await api.editTable(space.id, table.id, edits);
+          toast.add({
+            id: "table",
+            title: said,
+            action: { label: "Undo", onClick: () => undoTable([id]) },
+          });
+        } catch (e) {
+          complain(e);
+          void load();
+        }
+      };
+      // One after the other, because a cell can belong to a row that is still on its way.
+      tableSaves.current = tableSaves.current.then(save);
+    },
+    onNew: async (name: string, columns: NewColumn[]) => {
+      try {
+        const { id } = await api.addTable(space.id, name, columns);
+        await load();
+        return id;
+      } catch (e) {
+        complain(e);
+        throw e;
+      }
+    },
+    onDelete: ({ id, name }: Table) => {
+      const move = async () => {
+        await api.table(space.id, id, "delete");
+        toast.add({
+          id: "table",
+          title: `Deleted ${name}`,
+          action: { label: "Undo", onClick: () => tableActions.onRestore({ id }) },
+        });
+      };
+      change(move());
+    },
+    onRestore: ({ id }: Pick<Table, "id">) => change(api.table(space.id, id, "restore")),
+    onSeen: ({ id }: Table) => change(api.table(space.id, id, "seen")),
+  };
   const [pointing, setPointing] = useState(false);
   /** Where the @ was typed that opened the list of sources. It comes back when nothing is picked. */
   const typedAt = useRef<number | null>(null);
@@ -1303,7 +1360,8 @@ function SpaceScreen({
               onRepeats={() => setRepeatsOpen(true)}
               due={due.length}
               onPractice={() => setPracticing(true)}
-              onJobs={() => setJobsOpen(true)}
+              onTables={() => setTableShown("all")}
+              onJobs={hasJobs ? () => setJobsOpen(true) : undefined}
               onOverview={onOverview}
               onDelete={onDelete}
               describe={message}
@@ -1439,6 +1497,11 @@ function SpaceScreen({
                           about.map((s) => tagOf(space.id, s)),
                         )
                       }
+                      tables={{
+                        all: view?.tables ?? [],
+                        onOpen: setTableShown,
+                        onUndo: undoTable,
+                      }}
                       openSource={openSource}
                       onRetry={i === turns.length - 1 ? () => void askAgain(turn) : undefined}
                       wayOut={i === turns.length - 1 ? wayOut(turn) : undefined}
@@ -1491,6 +1554,16 @@ function SpaceScreen({
             workers={view.workers}
             answering={answeringRepeat}
             {...scheduleActions}
+          />
+        )}
+        {view && (
+          <TablesPanel
+            tables={view.tables}
+            deleted={view.deletedTables}
+            shown={tableShown}
+            onShow={setTableShown}
+            onSuggest={() => suggest("Make me a table to keep track of ")}
+            {...tableActions}
           />
         )}
         {view && (
@@ -1676,9 +1749,11 @@ function Reply({
   onAsk,
   openSource,
   exercises,
+  tables,
 }: {
   turn: Turn;
   exercises: ExercisesPlace;
+  tables: TablesPlace;
   /** It came in while the page was open. */
   fresh: boolean;
   onRead: (source: Source) => void;
@@ -1708,6 +1783,7 @@ function Reply({
       roadmap={roadmap}
       tick={tick}
       exercises={exercises}
+      tables={tables}
       openSource={openSource}
       onKeep={turn.status === "running" ? undefined : onKeep}
     />

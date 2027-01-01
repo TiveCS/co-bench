@@ -787,7 +787,7 @@ test("a space made before purposes existed is for learning", () => {
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();
@@ -815,7 +815,7 @@ test("Gemini answers from before its reused tokens were counted right are put ri
   store.close();
   const db = new Database(join(dir, "library.db"));
   db.exec(
-    "DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; PRAGMA user_version = 23",
+    "DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE workers DROP COLUMN team; ALTER TABLE workers DROP COLUMN claims; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; PRAGMA user_version = 23",
   );
   db.close();
   const read = () => store.turns(space).map((t) => t.usage!.tokens!.read);
@@ -1056,6 +1056,34 @@ test("whole folders move at once, and refuse a name that is not there", () => {
   expect(() => tools.moveFolders([{ from: "Feet", to: "Lessons / Feet" }])).toThrow("no folder");
 });
 
+test("the agent is told when one folder holds nearly everything, except where learning groups by kind", () => {
+  const outlineIn = (purpose: "general" | "learn") => {
+    const here = store.createSpace(`Japan ${purpose}`, purpose).id;
+    const tools = new LibraryTools(
+      store,
+      () => Promise.reject(new Error("no web")),
+      here,
+      () => {},
+    );
+    for (const [i, folder] of [
+      ...Array.from({ length: 5 }, () => "Japan Jobs / Living"),
+      ...Array.from({ length: 4 }, () => "Japan Jobs / Visa"),
+      "Learning",
+    ].entries())
+      store.saveSource(here, source({ folder, url: `https://example.com/${purpose}-${i}` }));
+    return tools;
+  };
+  const warning = '"Japan Jobs" holds nearly everything, 9 of 10';
+  expect(outlineIn("learn").outline()).not.toContain(warning);
+  const tools = outlineIn("general");
+  expect(tools.outline()).toContain(warning);
+  const after = tools.moveFolders([
+    { from: "Japan Jobs / Living", to: "Living" },
+    { from: "Japan Jobs / Visa", to: "Visa" },
+  ]);
+  expect(after).toBe("- Learning: 1\n- Visa: 4\n- Living: 5");
+});
+
 test("repeats from before they could be monthly keep their days and time", () => {
   store.close();
   const db = new Database(join(dir, "library.db"));
@@ -1063,6 +1091,7 @@ test("repeats from before they could be monthly keep their days and time", () =>
     `ALTER TABLE schedules DROP COLUMN rule; ALTER TABLE schedules DROP COLUMN background;
      ALTER TABLE schedules ADD COLUMN days TEXT NOT NULL; ALTER TABLE schedules ADD COLUMN time TEXT NOT NULL;
      ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice;
+     ALTER TABLE workers DROP COLUMN team; ALTER TABLE workers DROP COLUMN claims; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables;
      INSERT INTO schedules (id, spaceId, title, brief, zone, paused, main, days, time)
        VALUES ('s', '${space}', 'Jobs', 'Find jobs', 'Asia/Tokyo', 0, '{}', '[1,4]', '07:30');
      PRAGMA user_version = 26`.replaceAll("TEXT NOT NULL", "TEXT NOT NULL DEFAULT ''"),

@@ -22,6 +22,7 @@ import { LibraryTools } from "./library-tools.ts";
 import { type Access, Lock } from "./lock.ts";
 import { isPdf } from "./pdf.ts";
 import type { Look, Reader } from "./reader.ts";
+import { applyEdits, Edit, NewTable, TableError } from "../shared/tables.ts";
 import { JOB_STATUSES } from "../shared/jobs.ts";
 import { isZone, ScheduleInput } from "../shared/schedule.ts";
 import { SkillError, type Skills } from "./skills.ts";
@@ -166,6 +167,11 @@ function trySchedule(save: () => unknown) {
     return Response.json({ error: (error as Error).message }, { status: 400 });
   }
 }
+
+const EditsInput = z.object({ edits: z.array(Edit).min(1).max(50) });
+const UndoInput = z.object({ changes: z.array(z.string()).min(1).max(50) });
+const badTable = () =>
+  Response.json({ error: "That could not be saved. Check what you filled in." }, { status: 400 });
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 
@@ -333,6 +339,18 @@ export function serve({
     const status = await looked.status;
     if (status.state !== "ok") looked = null;
     return status;
+  };
+
+  /** Answers with the id of what it made or can take back. */
+  const tryTable = (spaceId: string, save: () => string | null) => {
+    try {
+      const id = save();
+      turns.publishTables(spaceId);
+      return Response.json({ id });
+    } catch (error) {
+      if (!(error instanceof TableError)) throw error;
+      return Response.json({ error: error.message }, { status: 409 });
+    }
   };
 
   const server = Bun.serve({
@@ -628,6 +646,62 @@ export function serve({
           return new Response(null, { status: 204 });
         }),
       },
+      "/api/spaces/:id/tables": {
+        POST: inSpace(async (space, req) => {
+          const input = NewTable.safeParse(await req.json().catch(() => null));
+          if (!input.success) return badTable();
+          return tryTable(space.id, () => {
+            const { name, columns } = input.data;
+            const edits = columns.map((column) => ({
+              do: "add column" as const,
+              id: crypto.randomUUID().slice(0, 8),
+              column,
+            }));
+            return store.addTable(
+              space.id,
+              applyEdits({ name, columns: [], rows: [] }, edits).after,
+            ).id;
+          });
+        }),
+      },
+      "/api/spaces/:id/tables/undo": {
+        POST: inSpace(async (space, req) => {
+          const input = UndoInput.safeParse(await req.json().catch(() => null));
+          if (!input.success) return notFound();
+          return tryTable(space.id, () => {
+            if (!store.undoTable(space.id, input.data.changes))
+              throw new TableError("This can no longer be undone.");
+            return null;
+          });
+        }),
+      },
+      "/api/spaces/:id/tables/:table/:action": {
+        POST: inSpace(async (space, req, params) => {
+          const id = params.table!;
+          if (params.action === "restore")
+            return tryTable(space.id, () => {
+              store.restoreTable(space.id, id);
+              return null;
+            });
+          if (!store.table(space.id, id)) return notFound();
+          if (params.action === "edit") {
+            const input = EditsInput.safeParse(await req.json().catch(() => null));
+            if (!input.success) return badTable();
+            return tryTable(space.id, () => store.editTable(space.id, id, input.data.edits));
+          }
+          if (params.action === "delete")
+            return tryTable(space.id, () => {
+              store.deleteTable(space.id, id);
+              return null;
+            });
+          if (params.action === "seen")
+            return tryTable(space.id, () => {
+              store.seeTable(space.id, id);
+              return null;
+            });
+          return notFound();
+        }),
+      },
       "/api/spaces/:id/schedules": {
         POST: inSpace(async (space, req) => {
           const form = ScheduleForm.safeParse(await req.json().catch(() => null));
@@ -844,6 +918,12 @@ export function serve({
         GET: inSpace((space, req) =>
           Response.json(store.search(space.id, new URL(req.url).searchParams.get("q") ?? "", 50)),
         ),
+      },
+      "/api/spaces/:id/sources/:source/claims": {
+        GET: inSpace((space, _req, params) => {
+          const source = store.source(space.id, params.source);
+          return source ? Response.json(store.claims(source)) : notFound();
+        }),
       },
       "/api/spaces/:id/sources/:source/text": {
         GET: inSpace((space, _req, params) => {

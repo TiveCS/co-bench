@@ -33,6 +33,7 @@ const agent: Agent = {
     models: [],
   }),
   gemini: standIn().gemini,
+  judge: standIn().judge,
   ask: (ask) =>
     new Promise((resolve, reject) => {
       ask.signal.addEventListener("abort", () => reject(new Error("stopped")));

@@ -20,6 +20,7 @@ let asked: Asked[];
 const agent: Agent = {
   login: () => Promise.reject(new Error("not needed")),
   gemini: standIn().gemini,
+  judge: standIn().judge,
   ask: (ask) =>
     new Promise((resolve, reject) => {
       ask.signal.addEventListener("abort", () => reject(new Error("stopped")));
@@ -140,6 +141,74 @@ test("workers that finish together are told in one answer", async () => {
   ).toEqual(["A", "B"]);
   expect(mains().at(-1)!.question).toContain("Report on About A");
   expect(mains().at(-1)!.question).toContain("Report on About B");
+});
+
+test("parts of one piece of work are told together, also when one of them fails", async () => {
+  store.setWorkerSettings({ max: 3, model: null, effort: null });
+  say("Look widely");
+  await settle();
+  const { desk, finish } = mains()[0]!;
+  const part = (title: string) => ({ title, brief: title, skill: null, team: "Tea" });
+  expect(() => desk!.start({ ...part("All"), skill: "wide-research" })).toThrow("for you");
+  for (const title of ["A", "B", "C"]) desk!.start(part(title));
+  finish();
+  await settle();
+  const [a, b] = jobs();
+  await a!.claims.check([
+    { text: "Start with one flat box for the palm.", source: "https://example.com/box-hands" },
+  ]);
+  a!.finish("Report A");
+  b!.finish("Report B");
+  await settle();
+  expect(mains()).toHaveLength(1);
+  // The others are not held back, and neither is the user.
+  say("Talk");
+  await settle();
+  mains().at(-1)!.finish();
+  await settle();
+  expect(mains()).toHaveLength(2);
+  jobs()[2]!.fail(new AgentError("The limit is reached."));
+  await settle();
+  expect(mains()).toHaveLength(3);
+  const { question } = mains().at(-1)!;
+  for (const words of ["Report A", "Report B", "one result", "not finished", "C."])
+    expect(question).toContain(words);
+  // What the workers checked is under the answer.
+  expect(store.turns(space.id).at(-1)!.cards).toMatchObject([
+    { kind: "claims", claims: [{ found: "yes" }] },
+  ]);
+  mains().at(-1)!.finish();
+  await settle();
+  // The part that failed can still run, and is then told alone.
+  turns.workers.retry(space.id, store.workers(space.id).find((w) => w.title === "C")!.id);
+  jobs().at(-1)!.finish("Report C");
+  await settle();
+  expect(mains().at(-1)!.question).toContain("Report C");
+  expect(mains().at(-1)!.question).not.toContain("Report A");
+});
+
+test("stopping the last part tells the others, and a tap tells what is there already", async () => {
+  say("Look widely");
+  await settle();
+  const { desk, finish } = mains()[0]!;
+  for (const title of ["A", "B", "C"])
+    desk!.start({ title, brief: title, skill: null, team: "Tea" });
+  finish();
+  await settle();
+  jobs()[0]!.finish("Report A");
+  await settle();
+  expect(mains()).toHaveLength(1);
+  turns.tell(space.id);
+  await settle();
+  expect(mains().at(-1)!.question).toContain("Report A");
+  mains().at(-1)!.finish();
+  await settle();
+  jobs()[1]!.finish("Report B");
+  await settle();
+  expect(mains()).toHaveLength(2);
+  turns.workers.stop(space.id, store.workers(space.id).find((w) => w.title === "C")!.id);
+  await settle();
+  expect(mains().at(-1)!.question).toContain("Report B");
 });
 
 test("a result waits while the agent's questions are open", async () => {

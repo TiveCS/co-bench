@@ -99,6 +99,11 @@ const tooWide = (tab: Page) =>
       });
   });
 
+const until = async (is: () => boolean) => {
+  for (let left = 50; left && !is(); left--) await Bun.sleep(100);
+  expect(is()).toBe(true);
+};
+
 const ask = async (tab: Page, text: string) => {
   await tab.getByRole("textbox").fill(text);
   await tab.keyboard.press("Enter");
@@ -2299,6 +2304,255 @@ test.concurrent.each([
   [1280, 800],
   [390, 844],
 ])(
+  "a table is filled from the chat and by hand, and shows a chart (%i wide)",
+  async (width, height) => {
+    const phone = width < 640;
+    const server = start(`tables-${width}`);
+    const store = new Store(join(dir, `tables-${width}`));
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    // This space does not look for jobs.
+    await tab.getByRole("button", { name: "More", exact: true }).click();
+    await tab.getByRole("menuitem", { name: "Tables" }).waitFor();
+    expect(await tab.getByRole("menuitem", { name: "Jobs" }).count()).toBe(0);
+    await tab.getByRole("menuitem", { name: "Tables" }).click();
+    const panel = tab.getByRole("dialog");
+    await panel.getByText("No tables yet").waitFor();
+    await shot("tables-0-empty");
+    await panel.getByRole("button", { name: "Ask the agent for one" }).click();
+    await tab.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+    expect(await tab.getByRole("textbox").inputValue()).toStartWith("Make me a table");
+
+    await tab.getByRole("textbox").fill("");
+    await ask(tab, "Keep a log of my drawing");
+    const card = tab.getByRole("region", { name: "Drawing log" });
+    await card.getByText("New table, 6 rows").waitFor();
+    await ask(tab, "Log 30 minutes of faces, with a chart");
+    await card.last().getByText("1 row added").waitFor();
+    await card.last().getByText("35 min").first().waitFor();
+    await card.last().scrollIntoViewIfNeeded();
+    await shot("tables-1-card");
+    expect(await tooWide(tab)).toEqual([]);
+
+    await card.last().getByRole("button", { name: "Open" }).click();
+    await panel.getByText("7 rows").waitFor();
+    await panel.getByText("New", { exact: true }).waitFor();
+    await shot("tables-2-open");
+    expect(await tooWide(tab)).toEqual([]);
+
+    const toast = (text: string) => tab.getByText(text, { exact: true });
+    const undo = () => tab.getByRole("button", { name: "Undo" }).last();
+    const saved = () => store.tables(store.spaces()[0]!.id)[0]!;
+    const cell = (row: string, column: string) => {
+      const { columns, rows } = saved();
+      const id = columns.find((c) => c.name === column)?.id ?? "";
+      return rows.find((r) => r.cells[columns[0]!.id] === row)?.cells[id];
+    };
+    const form = tab.getByRole("dialog").last();
+    if (phone) {
+      await panel.getByRole("button", { name: /^Open hand/ }).click();
+      await form.getByLabel("Minutes").fill("a lot");
+      await form.getByRole("button", { name: "Save" }).click();
+      await form.getByText('"Minutes" takes a number').waitFor();
+      await form.getByLabel("Minutes").fill("50");
+      await form.getByRole("checkbox", { name: "Keep" }).click();
+      await shot("tables-3-form");
+      expect(await tooWide(tab)).toEqual([]);
+      await form.getByRole("button", { name: "Save" }).click();
+      await toast("Saved").waitFor();
+    } else {
+      await panel.getByRole("button", { name: "Minutes, Open hand: 35 min" }).click();
+      const field = panel.getByRole("textbox", { name: "Minutes, Open hand" });
+      await field.fill("a lot");
+      await field.press("Enter");
+      await panel.getByText('"Minutes" takes a number').waitFor();
+      await shot("tables-3-wrong");
+      await field.fill("50");
+      await field.press("Enter");
+      await toast("Changed Minutes").waitFor();
+      await panel.getByRole("checkbox", { name: "Keep, Open hand" }).click();
+      await toast("Changed Keep").waitFor();
+      // Escape leaves the cell as it was, and the panel open.
+      await panel.getByRole("button", { name: "What, Open hand: Open hand" }).click();
+      await tab.keyboard.type("Nothing");
+      await tab.keyboard.press("Escape");
+      await panel.getByRole("button", { name: "What, Open hand: Open hand" }).waitFor();
+      // The user's own column, by choosing.
+      await panel.getByRole("button", { name: "Felt, Face from below: empty" }).click();
+      await tab.getByRole("option", { name: "Easy" }).click();
+      await toast("Changed Felt").waitFor();
+      expect(cell("Face from below", "Felt")).toBe("Easy");
+    }
+    expect([cell("Open hand", "Minutes"), cell("Open hand", "Keep")]).toEqual([50, true]);
+
+    await panel.getByRole("button", { name: "Add a row" }).click();
+    if (phone) {
+      await form.getByRole("button", { name: "Save" }).click();
+      await form.getByText('Fill in "What"').waitFor();
+      await form.getByLabel("What").fill("Feet");
+      await form.getByLabel("Minutes").fill("10");
+      await form.getByRole("button", { name: "Save" }).click();
+    } else {
+      await panel.getByRole("textbox", { name: "What, new row" }).fill("Feet");
+      await tab.keyboard.press("Tab");
+      await tab.keyboard.press("Tab");
+      await panel.getByRole("textbox", { name: "Minutes, Feet" }).fill("10");
+      await tab.keyboard.press("Enter");
+    }
+    await panel.getByText("8 rows").waitFor();
+    await until(() => cell("Feet", "Minutes") === 10);
+    if (phone) {
+      await panel.getByRole("button", { name: /^Feet/ }).click();
+      await form.getByRole("button", { name: "Delete" }).click();
+    } else await panel.getByRole("button", { name: "Delete Feet" }).click();
+    await toast("Deleted Feet").waitFor();
+    await panel.getByText("7 rows").waitFor();
+    await undo().click();
+    await panel.getByText("8 rows").waitFor();
+    expect(cell("Feet", "Minutes")).toBe(10);
+
+    if (!phone) {
+      await panel.getByRole("button", { name: "Minutes", exact: true }).click();
+      const first = panel.getByRole("row").nth(1);
+      await first.getByText("50 min").waitFor();
+      await shot("tables-4-sorted");
+    }
+    await panel.getByRole("searchbox").fill("boxes");
+    await panel.getByText("2 rows").waitFor();
+    await panel.getByText("15 min to 20 min").waitFor();
+    await panel.getByRole("searchbox").fill("nothing like it");
+    await panel.getByText("No row fits").waitFor();
+    await panel.getByRole("searchbox").fill("");
+    await panel.getByRole("button", { name: /^Hands/ }).click();
+    await panel.getByText("3 rows").waitFor();
+    await panel.getByRole("button", { name: /^Hands/ }).click();
+
+    await panel.getByRole("button", { name: "Columns" }).click();
+    await panel.getByRole("button", { name: "Add a column" }).click();
+    await panel.getByLabel("Name of the column").fill("what");
+    await panel.getByText("There is a column with this name").waitFor();
+    await panel.getByLabel("Name of the column").fill("Paper");
+    await panel.getByRole("button", { name: "Choice", exact: true }).click();
+    await panel.getByLabel("The choices, with a comma between").fill("A4, A3");
+    await shot("tables-5-column");
+    expect(await tooWide(tab)).toEqual([]);
+    await panel.getByRole("button", { name: "Add", exact: true }).click();
+    await toast("Added Paper").waitFor();
+    await panel.getByRole("button", { name: "Delete the column Paper" }).click();
+    await toast("Deleted Paper").waitFor();
+    expect(saved().columns.map((c) => c.name)).not.toContain("Paper");
+    await undo().click();
+    await panel.getByRole("button", { name: "Delete the column Paper" }).waitFor();
+    await panel.getByRole("button", { name: "Done" }).click();
+
+    await panel.getByRole("radio", { name: "Chart" }).click();
+    await panel.getByText("Minutes over time").waitFor();
+    await panel.getByText("Jan 1, 2027 · Face from below").waitFor();
+    await panel.getByRole("slider", { name: "Day" }).press("ArrowLeft");
+    await panel.getByText("Dec 31, 2026 · Hand with a cup").waitFor();
+    await shot("tables-7-line");
+    await panel.getByRole("combobox", { name: "By" }).click();
+    await tab.getByRole("option", { name: "Kind" }).click();
+    await panel.getByText("Minutes, average by Kind").waitFor();
+    await panel.getByText("40 min").waitFor();
+    // A bar is as long as its number: 40, 35 and 17.5 minutes.
+    const [hands, faces, boxes] = await panel
+      .locator("figure li span[aria-hidden]")
+      .evaluateAll((bars) => bars.map((b) => b.getBoundingClientRect().width));
+    expect(faces! / hands!).toBeCloseTo(35 / 40, 1);
+    expect(boxes! / hands!).toBeCloseTo(17.5 / 40, 1);
+    await shot("tables-6-bars");
+    expect(await tooWide(tab)).toEqual([]);
+
+    // Leaving it takes the mark away.
+    await panel.getByRole("button", { name: "All tables" }).click();
+    await until(() => !saved().rows.some((r) => r.fresh));
+    await shot("tables-8-all");
+    await panel.getByRole("button", { name: /Drawing log/ }).click();
+    await panel.getByRole("button", { name: "Columns" }).click();
+    await panel.getByRole("button", { name: "Delete this table" }).click();
+    await tab.waitForTimeout(400);
+    await panel.getByRole("button", { name: "Delete it?" }).click();
+    await panel.getByText("Recently deleted").waitFor();
+    await panel.getByRole("button", { name: "Restore Drawing log" }).click();
+    await panel.getByRole("button", { name: /Drawing log/ }).waitFor();
+    await tab.keyboard.press("Escape");
+
+    // The agent's row goes, and what the user did stays.
+    await card.last().getByRole("button", { name: "Undo" }).click();
+    await card.last().getByText("taken back").waitFor();
+    expect(cell("Face from below", "Minutes")).toBeUndefined();
+    expect(cell("Open hand", "Minutes")).toBe(50);
+    await tab.reload();
+    await card.last().getByText("taken back").waitFor();
+    expect(errors).toEqual([]);
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "claims are held against their pages, and a team tells one result (%i wide)",
+  async (width, height) => {
+    const server = start(`claims-${width}`, 300);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await ask(tab, "Is it true that the middle finger is the longest? Keep a note");
+    const card = tab.getByRole("region", { name: "Checked claims" });
+    await card.getByText("1 of 4 found").waitFor();
+    await tab.getByText("The rest is not that sure.").waitFor();
+    await card.getByText("It does not say always.").waitFor();
+    await card.getByText("Could not be checked").waitFor();
+    expect(await card.getByText("The middle one is the longest.").count()).toBe(0);
+    await card.scrollIntoViewIfNeeded();
+    await shot("claims-1-card");
+    await card.getByRole("button", { name: "Show the proof for 1" }).click();
+    await card.getByText("The middle one is the longest.").waitFor();
+    expect(
+      await card.getByRole("link", { name: "example.com/box-hands" }).last().getAttribute("href"),
+    ).toBe("https://example.com/box-hands#:~:text=The%20middle%20one%20is%20the%20longest.");
+    await shot("claims-2-proof");
+    await card.getByRole("button", { name: "Hide the proof" }).click();
+    expect(await tooWide(tab)).toEqual([]);
+
+    await tab
+      .getByRole("button", { name: /What is true about hands/ })
+      .first()
+      .click();
+    await tab.getByRole("button", { name: "Open note" }).click();
+    const note = tab.getByRole("dialog");
+    await note.getByText("1 of 2 found").waitFor();
+    await shot("claims-3-note");
+    while (await note.count()) {
+      await tab.keyboard.press("Escape");
+      await tab.waitForTimeout(400);
+    }
+
+    await ask(tab, "Look widely into palms and thumbs");
+    const dock = tab.getByRole("region", { name: "Workers" });
+    await dock.getByRole("button", { name: /^palms: Running/ }).waitFor();
+    await dock.getByRole("button", { name: /^thumbs: Running/ }).waitFor();
+    await tab.getByText("I would do the same.").waitFor({ timeout: 15_000 });
+    await tab.getByRole("button", { name: "Done: palms" }).waitFor();
+    await tab.getByRole("button", { name: "Done: thumbs" }).waitFor();
+    // Both parts tell one result, with the checks of both.
+    expect(await tab.getByText("I would do the same.").count()).toBe(1);
+    await card.last().getByText("1 of 3 found").waitFor();
+    await shot("claims-4-team");
+    await tab.reload();
+    await card.last().getByText("1 of 3 found").waitFor();
+    expect(errors).toEqual([]);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
   "research goes to workers while the user keeps talking (%i wide)",
   async (width, height) => {
     const server = start(`workers-${width}`, 1200);
@@ -2809,12 +3063,7 @@ const withJobs = async (name: string, width: number, height: number) => {
   const opened = await open(server.url, width, height);
   const { tab } = opened;
   await create(tab, "Work");
-  await fromMenu(tab, "Jobs");
-  await tab.getByRole("button", { name: "Find jobs for me" }).click();
-  const box = tab.getByRole("textbox");
-  await tab.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
-  expect(await box.inputValue()).toStartWith("Find jobs that fit me");
-  await tab.keyboard.press("Enter");
+  await ask(tab, "Find jobs that fit me, and look again every Monday morning.");
   await tab.getByRole("button", { name: "See the jobs" }).click();
   const jobs = tab.getByRole("dialog", { name: "Jobs" });
   await jobs.getByText("Every Monday at 07:00").waitFor();
@@ -2975,6 +3224,20 @@ test.each([320, 360])(
         next: link,
       },
       {
+        kind: "claims",
+        title: "Checked claims",
+        claims: (["yes", "partly", "no", "unread"] as const).map((found, i) => ({
+          n: i + 1,
+          text: link,
+          url: i ? link : null,
+          sourceId: null,
+          page: word.repeat(4),
+          found,
+          words: link,
+          why: link,
+        })),
+      },
+      {
         kind: "questions",
         questions: [
           {
@@ -3015,6 +3278,38 @@ test.each([320, 360])(
       source: link,
       back: { on: "2030-01-01", understood: false },
     };
+    const table = store.addTable(id, {
+      name: word.repeat(1) + word.slice(0, 20),
+      columns: (["text", "number", "choice", "day", "link", "tick"] as const).map((kind) => ({
+        id: kind,
+        name: word + kind,
+        kind,
+        unit: kind === "number" ? "hours" : "",
+        choices: kind === "choice" ? [word, "B"] : [],
+        mine: kind === "tick",
+      })),
+      rows: [1, 2].map((n) => ({
+        id: `${n}`,
+        cells: {
+          text: link,
+          number: 1234567.89 * n,
+          choice: word,
+          day: `2027-01-0${n}`,
+          link,
+          tick: true,
+        },
+        fresh: true,
+      })),
+    });
+    for (const chart of [null, "choice", "day"])
+      cards.push({
+        kind: "table",
+        tableId: table.id,
+        title: table.name,
+        done: ["12 rows added", "1 column changed"],
+        changes: [store.editTable(id, table.id, [], true)],
+        chart: chart ? { number: "number", by: chart } : null,
+      });
     for (const [i, answer] of exercises.entries())
       cards.push({
         kind: "exercises",
@@ -3104,6 +3399,7 @@ test.each([320, 360])(
     await tab.goto(server.url.href, { timeout: 30_000 });
     await tab.locator("[data-conversation]").waitFor();
     await tab.getByRole("button", { name: "Save" }).first().waitFor();
+    await tab.getByRole("button", { name: "Show the proof for 1" }).click();
     // The browser only moves a chat sideways when something in it sticks out.
     expect(await tooWide(tab)).toEqual([]);
     if (shots) await tab.screenshot({ path: join(shots, `long-${width}.png`) });
@@ -3155,6 +3451,42 @@ test.each([320, 360])(
             .first()
             .click(),
       ],
+      ["tables", () => fromMenu(tab, "Tables")],
+      [
+        "table",
+        async () => {
+          await fromMenu(tab, "Tables");
+          await tab
+            .getByRole("dialog")
+            .getByRole("button", { name: /^Super/ })
+            .click();
+        },
+      ],
+      [
+        "table row",
+        () =>
+          tab
+            .getByRole("dialog")
+            .getByRole("button", { name: /^https/ })
+            .first()
+            .click(),
+      ],
+      [
+        "table columns",
+        async () => {
+          await fromMenu(tab, "Tables");
+          await tab
+            .getByRole("dialog")
+            .getByRole("button", { name: /^Super/ })
+            .click();
+          await tab.getByRole("button", { name: "Columns" }).click();
+          await tab
+            .getByRole("button", { name: /^Change Super/ })
+            .first()
+            .click();
+        },
+      ],
+      ["table chart", () => tab.getByRole("radio", { name: "Chart" }).click()],
       ["about you", () => fromMenu(tab, "About you")],
       ["rules", () => fromMenu(tab, "Rules")],
       ["repeats", () => fromMenu(tab, "Repeats")],
@@ -3172,8 +3504,8 @@ test.each([320, 360])(
     ];
     const wide: Record<string, string[]> = {};
     for (const [name, show] of panels) {
-      // These two open on top of the one before.
-      if (name !== "source" && name !== "job")
+      // These open on top of the one before.
+      if (!["source", "job", "table row", "table chart"].includes(name))
         while (await tab.getByRole("dialog").count()) {
           await tab.keyboard.press("Escape");
           await tab.waitForTimeout(400);

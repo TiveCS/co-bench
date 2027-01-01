@@ -57,6 +57,15 @@ import { drawPage } from "./pdf.ts";
 import type { Read } from "./conversation.ts";
 import { readUpload, type Upload } from "./uploads.ts";
 import type { NewPicture } from "./reader.ts";
+import {
+  applyEdits,
+  type Edit,
+  MAX_TABLES,
+  type Table,
+  type TableCard,
+  TableError,
+} from "../shared/tables.ts";
+import type { Claim } from "../shared/claims.ts";
 import type { Job } from "./workers.ts";
 import { excerpt, normalize, rank } from "./search.ts";
 import { tidyFolder, topFolder } from "../shared/folders.ts";
@@ -98,7 +107,7 @@ type WorkerRow = Omit<Worker, "steps" | "usage" | "dismissed" | "model"> & {
   dismissed: number;
 };
 const WORKER =
-  "id, spaceId, title, status, schedule, choice, steps, error, usage, tell, dismissed, startedAt, finishedAt";
+  "id, spaceId, title, status, schedule, team, choice, steps, error, usage, tell, dismissed, startedAt, finishedAt";
 const toWorker = ({ choice, steps, usage, dismissed, ...row }: WorkerRow): Worker => ({
   ...row,
   model: (JSON.parse(choice) as Choice).model,
@@ -106,6 +115,10 @@ const toWorker = ({ choice, steps, usage, dismissed, ...row }: WorkerRow): Worke
   usage: usage === null ? null : JSON.parse(usage),
   dismissed: !!dismissed,
 });
+type TableRow = { id: string; name: string; data: string; changedAt: string };
+/** How many changes of a table can be taken back. */
+const KEEP_CHANGES = 50;
+
 /** Older ones are only kept for the answers that tell about them. */
 const RECENT_WORKERS = 20;
 
@@ -504,10 +517,34 @@ export class Store {
         PRAGMA user_version = 28;
         COMMIT;
       `);
+    if (version < 29)
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE workers ADD COLUMN team TEXT;
+        ALTER TABLE workers ADD COLUMN claims TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE sources ADD COLUMN claims TEXT NOT NULL DEFAULT '[]';
+        PRAGMA user_version = 29;
+        COMMIT;
+      `);
+    if (version < 30)
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE tables (
+          id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, data TEXT NOT NULL,
+          changedAt TEXT NOT NULL, deletedAt TEXT
+        );
+        CREATE TABLE tableChanges (
+          id TEXT PRIMARY KEY, tableId TEXT NOT NULL REFERENCES tables(id) ON DELETE CASCADE, undo TEXT NOT NULL,
+          byAgent INTEGER NOT NULL
+        );
+        PRAGMA user_version = 30;
+        COMMIT;
+      `);
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
     this.#eraseSources("deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
+    this.#eraseTables("deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
     // A dismissed find keeps its row, so the agent never offers it again.
     this.#db
       .query("DELETE FROM inbox WHERE dismissedAt IS NULL AND foundAt < ?")
@@ -628,6 +665,7 @@ export class Store {
       this.#db
         .query("DELETE FROM turns WHERE spaceId = ? AND id NOT IN (SELECT turnId FROM attachments)")
         .run(id);
+      this.#eraseTables("spaceId = ?", id);
       for (const table of [
         "facts",
         "inbox",
@@ -636,6 +674,7 @@ export class Store {
         "workers",
         "vacancies",
         "schedules",
+        "practice",
       ])
         this.#db.query(`DELETE FROM ${table} WHERE spaceId = ?`).run(id);
       this.#db
@@ -738,8 +777,136 @@ export class Store {
       schedules: this.schedules(space.id),
       facts: this.facts(space.id),
       practice: this.practice(space.id),
+      tables: this.tables(space.id),
+      deletedTables: this.deletedTables(space.id),
       today: this.today(),
     };
+  }
+
+  tables(spaceId: string): Table[] {
+    return (
+      this.#db
+        .query(
+          "SELECT * FROM tables WHERE spaceId = ? AND deletedAt IS NULL ORDER BY changedAt DESC, rowid DESC",
+        )
+        .all(spaceId) as TableRow[]
+    ).map((row) => this.#toTable(row));
+  }
+
+  table(spaceId: string, id: string): Table | null {
+    const row = this.#db
+      .query("SELECT * FROM tables WHERE spaceId = ? AND id = ? AND deletedAt IS NULL")
+      .get(spaceId, id) as TableRow | null;
+    return row && this.#toTable(row);
+  }
+
+  #toTable({ id, name, data, changedAt }: TableRow): Table {
+    const changes = this.#db
+      .query("SELECT id FROM tableChanges WHERE tableId = ? AND byAgent")
+      .all(id) as { id: string }[];
+    return { id, name, changedAt, ...JSON.parse(data), undoable: changes.map((c) => c.id) };
+  }
+
+  deletedTables(spaceId: string): Pick<Table, "id" | "name">[] {
+    return this.#db
+      .query(
+        "SELECT id, name FROM tables WHERE spaceId = ? AND deletedAt IS NOT NULL ORDER BY deletedAt DESC",
+      )
+      .all(spaceId) as Pick<Table, "id" | "name">[];
+  }
+
+  addTable(
+    spaceId: string,
+    { name, columns, rows }: Pick<Table, "name" | "columns" | "rows">,
+  ): Table {
+    if (this.tables(spaceId).length >= MAX_TABLES)
+      throw new TableError(`A space has ${MAX_TABLES} tables at most. Delete one first.`);
+    const id = randomUUID();
+    this.#db
+      .query("INSERT INTO tables (id, spaceId, name, data, changedAt) VALUES (?, ?, ?, ?, ?)")
+      .run(id, spaceId, name, JSON.stringify({ columns, rows }), new Date().toISOString());
+    return this.table(spaceId, id)!;
+  }
+
+  /** Returns the id that takes it back. */
+  editTable(spaceId: string, id: string, edits: Edit[], byAgent = false): string {
+    return this.#db.transaction(() => {
+      const table = this.table(spaceId, id);
+      if (!table) throw new TableError("That table is gone.");
+      const { after, undo } = applyEdits(table, edits, { fresh: byAgent });
+      this.#writeTable(id, after);
+      const change = randomUUID();
+      this.#db
+        .query("INSERT INTO tableChanges VALUES (?, ?, ?, ?)")
+        .run(change, id, JSON.stringify(undo), Number(byAgent));
+      this.#db
+        .query(
+          `DELETE FROM tableChanges WHERE tableId = ?1 AND rowid NOT IN
+             (SELECT rowid FROM tableChanges WHERE tableId = ?1 ORDER BY rowid DESC LIMIT ?2)`,
+        )
+        .run(id, KEEP_CHANGES);
+      return change;
+    })();
+  }
+
+  #writeTable(id: string, { name, columns, rows }: Pick<Table, "name" | "columns" | "rows">) {
+    this.#db
+      .query("UPDATE tables SET name = ?, data = ?, changedAt = ? WHERE id = ?")
+      .run(name, JSON.stringify({ columns, rows }), new Date().toISOString(), id);
+  }
+
+  /** The newest first. Returns false when none of them can be taken back anymore. */
+  undoTable(spaceId: string, changes: string[]): boolean {
+    return this.#db.transaction(() => {
+      let found = false;
+      for (const change of changes.toReversed()) {
+        const row = this.#db
+          .query("SELECT tableId, undo FROM tableChanges WHERE id = ?")
+          .get(change) as { tableId: string; undo: string } | null;
+        const table = row && this.table(spaceId, row.tableId);
+        if (!table) continue;
+        this.#writeTable(
+          table.id,
+          applyEdits(table, JSON.parse(row.undo), { forgiving: true }).after,
+        );
+        this.#db.query("DELETE FROM tableChanges WHERE id = ?").run(change);
+        found = true;
+      }
+      return found;
+    })();
+  }
+
+  deleteTable(spaceId: string, id: string): boolean {
+    return (
+      this.#db
+        .query("UPDATE tables SET deletedAt = ? WHERE spaceId = ? AND id = ? AND deletedAt IS NULL")
+        .run(new Date().toISOString(), spaceId, id).changes > 0
+    );
+  }
+
+  restoreTable(spaceId: string, id: string): boolean {
+    return (
+      this.#db
+        .query("UPDATE tables SET deletedAt = NULL WHERE spaceId = ? AND id = ?")
+        .run(spaceId, id).changes > 0
+    );
+  }
+
+  /** The user looked at it, so nothing in it is new anymore. */
+  seeTable(spaceId: string, id: string) {
+    const table = this.table(spaceId, id);
+    if (!table?.rows.some((r) => r.fresh)) return;
+    const rows = table.rows.map((r) => ({ ...r, fresh: false }));
+    this.#db
+      .query("UPDATE tables SET data = ? WHERE id = ?")
+      .run(JSON.stringify({ columns: table.columns, rows }), id);
+  }
+
+  #eraseTables(where: string, value: string) {
+    this.#db
+      .query(`DELETE FROM tableChanges WHERE tableId IN (SELECT id FROM tables WHERE ${where})`)
+      .run(value);
+    this.#db.query(`DELETE FROM tables WHERE ${where}`).run(value);
   }
 
   /** Everything this space knows about the user, in the order it was learned. */
@@ -1235,7 +1402,9 @@ export class Store {
       card.kind === "questions" ||
       card.kind === "roadmap" ||
       card.kind === "review" ||
-      card.kind === "exercises"
+      card.kind === "exercises" ||
+      card.kind === "claims" ||
+      card.kind === "table"
     )
       return null;
     const kept = this.#find(spaceId, "shelves.sourceId IS NOT NULL AND s.cardId = $value", cardId);
@@ -1258,10 +1427,44 @@ export class Store {
   /** Written at once, so a card can be kept while its answer is still being written. Returns the card's id. */
   addCard(turn: Turn, card: Card): string {
     turn.cards.push(card);
-    this.#db
-      .query("UPDATE turns SET cards = ? WHERE id = ?")
-      .run(JSON.stringify(turn.cards), turn.id);
+    this.#saveCards(turn);
     return `${turn.id}:${turn.cards.length - 1}`;
+  }
+
+  /** Puts the claims under the answer, or updates them there. */
+  showClaims(turn: Turn, claims: Claim[]) {
+    const old = turn.cards.find((c) => c.kind === "claims");
+    if (!old) return void this.addCard(turn, { kind: "claims", title: "Checked claims", claims });
+    old.claims = claims;
+    this.#saveCards(turn);
+  }
+
+  /** One card for each table, with everything that was done to it. */
+  showTable(turn: Turn, card: TableCard) {
+    const old = turn.cards.find((c) => c.kind === "table" && c.tableId === card.tableId) as
+      CardOf<"table"> | undefined;
+    if (!old) return void this.addCard(turn, { kind: "table", ...card });
+    Object.assign(old, {
+      title: card.title,
+      done: [...old.done, ...card.done],
+      changes: [...old.changes, ...card.changes],
+      chart: card.chart ?? old.chart,
+    });
+    this.#saveCards(turn);
+  }
+
+  #saveCards({ id, cards }: Turn) {
+    this.#db.query("UPDATE turns SET cards = ? WHERE id = ?").run(JSON.stringify(cards), id);
+  }
+
+  /** What a note says that was held against its page. */
+  claims({ id }: Pick<Source, "id">): Claim[] {
+    const row = this.#db.query("SELECT claims FROM sources WHERE id = ?").get(id);
+    return JSON.parse((row as { claims: string }).claims);
+  }
+
+  setClaims({ id }: Pick<Source, "id">, claims: Claim[]) {
+    this.#db.query("UPDATE sources SET claims = ? WHERE id = ?").run(JSON.stringify(claims), id);
   }
 
   /** Null when there are no exercises with this id. */
@@ -1726,7 +1929,7 @@ export class Store {
     const id = randomUUID();
     this.#db
       .query(
-        "INSERT INTO workers (id, spaceId, title, brief, skill, schedule, choice, main, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
+        "INSERT INTO workers (id, spaceId, title, brief, skill, schedule, team, choice, main, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
       )
       .run(
         id,
@@ -1735,6 +1938,7 @@ export class Store {
         job.brief,
         job.skill,
         job.schedule ?? null,
+        job.team ?? null,
         JSON.stringify(choice),
         JSON.stringify(main),
       );
@@ -1754,7 +1958,9 @@ export class Store {
 
   workerJob(id: string): Job & { choice: Choice; main: Choice; report: string | null } {
     const { choice, main, ...job } = this.#db
-      .query("SELECT title, brief, skill, schedule, choice, main, report FROM workers WHERE id = ?")
+      .query(
+        "SELECT title, brief, skill, schedule, team, choice, main, report FROM workers WHERE id = ?",
+      )
       .get(id) as Job & { choice: string; main: string; report: string | null };
     return { ...job, choice: JSON.parse(choice), main: JSON.parse(main) };
   }
@@ -1769,6 +1975,16 @@ export class Store {
 
   saveWorkerSteps({ id, steps }: Worker) {
     this.#db.query("UPDATE workers SET steps = ? WHERE id = ?").run(JSON.stringify(steps), id);
+  }
+
+  /** What it held against its pages. The answer that tells its result shows them. */
+  setWorkerClaims(id: string, claims: Claim[]) {
+    this.#db.query("UPDATE workers SET claims = ? WHERE id = ?").run(JSON.stringify(claims), id);
+  }
+
+  workerClaims(id: string): Claim[] {
+    const row = this.#db.query("SELECT claims FROM workers WHERE id = ?").get(id);
+    return JSON.parse((row as { claims: string }).claims);
   }
 
   finishWorker({ id, status, steps, error, usage, finishedAt }: Worker, report: string | null) {
@@ -1792,7 +2008,7 @@ export class Store {
     return (
       this.#db
         .query(
-          `UPDATE workers SET status = 'waiting', steps = '[]', error = NULL, usage = NULL, startedAt = NULL,
+          `UPDATE workers SET status = 'waiting', steps = '[]', claims = '[]', error = NULL, usage = NULL, startedAt = NULL,
              finishedAt = NULL, dismissed = 0, tell = 'auto'
            WHERE id = ? AND spaceId = ? AND status IN ('failed', 'stopped')`,
         )

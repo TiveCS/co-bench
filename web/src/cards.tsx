@@ -30,6 +30,8 @@ import { PictureViewer } from "./pictures.tsx";
 import { depths } from "./depths.ts";
 import { Markdown } from "./markdown.tsx";
 import { ExerciseCard, type ExercisesPlace } from "./exercises.tsx";
+import { ClaimList, ClaimsBadge } from "./claims.tsx";
+import { TableCard, type TablesPlace } from "./tables.tsx";
 import { ResultBadge, ReviewPoints } from "./review.tsx";
 
 type Ask = ((question: string, about?: Subject[]) => void) | undefined;
@@ -45,6 +47,7 @@ export function Cards({
   roadmap,
   tick,
   exercises,
+  tables,
   openSource,
 }: {
   turn: Turn;
@@ -59,6 +62,7 @@ export function Cards({
   /** What a review offers to do with its task. */
   tick: (card: CardOf<"review">) => React.ReactNode;
   exercises: ExercisesPlace;
+  tables: TablesPlace;
   openSource: OpenSource;
 }) {
   return turn.cards.map((card, i) => {
@@ -82,6 +86,33 @@ export function Cards({
             onAsk={onAsk}
             {...exercises}
           />
+        </Arrive>
+      );
+    if (card.kind === "table") {
+      const table = tables.all.find((t) => t.id === card.tableId);
+      return (
+        <Arrive key={id} fresh={fresh}>
+          <Panel
+            title={table?.name ?? card.title}
+            action={
+              table && (
+                <Button className="shrink-0" onClick={() => tables.onOpen(table.id)}>
+                  Open
+                </Button>
+              )
+            }
+          >
+            <TableCard card={card} table={table} onUndo={tables.onUndo} />
+          </Panel>
+        </Arrive>
+      );
+    }
+    if (card.kind === "claims")
+      return (
+        <Arrive key={id} fresh={fresh}>
+          <Panel title={card.title} action={<ClaimsBadge claims={card.claims} />}>
+            <ClaimList claims={card.claims} openSource={openSource} />
+          </Panel>
         </Arrive>
       );
     if (card.kind === "review")

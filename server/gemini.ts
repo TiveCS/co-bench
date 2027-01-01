@@ -19,7 +19,7 @@ import type { Recording } from "./uploads.ts";
 import type { Skills } from "./skills.ts";
 
 /** Gemini on the user's Google plan. Google allows its own Antigravity CLI to run inside another app. */
-export type Gemini = GeminiAccount & Pick<Agent, "ask">;
+export type Gemini = GeminiAccount & Pick<Agent, "ask" | "judge">;
 
 const SIGNED_OUT = "Gemini is not signed in to Google.";
 const NOT_INSTALLED =
@@ -443,6 +443,9 @@ export function gemini(
         void stop();
       }
     },
+
+    judge: (rules, text, choice, signal) =>
+      talk({ rules, prompt: [{ type: "text", text }], tools: null, choice, signal }),
 
     listen: (file, question, signal) =>
       talk({
