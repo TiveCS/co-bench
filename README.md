@@ -301,6 +301,10 @@ goes to Google.
 | `bun run test`   | Tests the server and library                                                  |
 | `bun run e2e`    | Tests the screens in a browser. Needs `bunx playwright install chromium` once |
 
+`bun run doubt` sends ten messages to your own Claude, five weak ideas and five good ones, and shows whether the agent doubts the weak ones
+and just does the good ones. It uses a little of your Claude limit and never touches your library. Add `--without` to see the same without the
+rule. Run it after you change how the agent is told to answer.
+
 `server/` holds the engine, `web/` the page and `shared/` the types both use. The screen uses
 [stealth.pm](https://www.stealth.pm) components, copied into `web/src/components/ui` (changes are listed in its `LICENSE.md`).
 
