@@ -2845,7 +2845,7 @@ test.concurrent.each([
     await tab.getByRole("button", { name: /^Boxes\s*1$/ }).click();
     await tab.getByRole("heading", { name: "Hands / Boxes" }).waitFor();
     await tab.getByRole("button", { name: /^Hands built from boxes/ }).waitFor();
-    await tab.getByRole("button", { name: "Back to Hands" }).click();
+    await tab.getByRole("button", { name: "Back to Hands" }).getByText("Hands / Boxes").click();
     await tab.getByRole("button", { name: /^漫画の手の描き方/ }).waitFor();
     await shot("all-2-inner");
     await tab.getByRole("button", { name: "All folders" }).click();
@@ -2897,7 +2897,8 @@ test.concurrent.each([
     await tab.keyboard.press("Escape");
     await tab.getByRole("dialog", { name: "Library" }).waitFor({ state: "detached" });
     await openAll();
-    await tab.getByRole("button", { name: "Back", exact: true }).click();
+    // The name beside the arrow leads back too.
+    await tab.getByRole("button", { name: "Back" }).getByText("All spaces").click();
     await tab.getByRole("button", { name: "Library, 2" }).waitFor();
     expect(await tab.getByRole("dialog").count()).toBe(0);
     await openAll();
@@ -4452,3 +4453,91 @@ test.each([
   },
   60_000,
 );
+
+test("a long chat and a long text do not make typing slow", async () => {
+  const server = start("typing");
+  const store = new Store(join(dir, "typing"));
+  const long = (n: number) => "A box turns **slowly** toward the `light`.\n\n".repeat(n);
+  for (const [name, turns] of [
+    ["Short", 1],
+    ["Long", 80],
+  ] as const) {
+    const { id } = store.createSpace(name, "learn");
+    for (let i = 0; i < turns; i++)
+      store.finishTurn({
+        ...startTurn(store, id, `Question ${i}`),
+        status: "done",
+        answer: long(8),
+        cards: [
+          {
+            kind: "steps",
+            title: `Boxes ${i}`,
+            steps: ["Top", "Side", "Front"].map((title) => ({ title, text: "Draw it." })),
+          },
+        ],
+      });
+  }
+  const { tab, errors } = await open(server.url, 1280, 800);
+  const measure = await tab.context().newCDPSession(tab);
+  await measure.send("Performance.enable");
+  const spent = async () => {
+    const { metrics } = await measure.send("Performance.getMetrics");
+    const of = (name: string) => metrics.find((m) => m.name === name)!.value;
+    return of("ScriptDuration") + of("LayoutDuration");
+  };
+  /** What typing 20 characters costs. The best of three, because the computer does other things too. */
+  const cost = async () => {
+    const tries: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const before = await spent();
+      await tab.keyboard.type("boxes before details");
+      tries.push((await spent()) - before);
+    }
+    return Math.min(...tries);
+  };
+  const costs: number[] = [];
+  for (const space of store.spaces()) {
+    await tab.evaluate((id) => localStorage.setItem("co-bench:space", id), space.id);
+    await tab.reload();
+    await tab.getByRole("textbox").click();
+    await tab.waitForTimeout(1000);
+    costs.push(await cost());
+  }
+  const [a, b] = costs as [number, number];
+  // Redrawing the chat on every key made this about ten times as much.
+  expect(Math.max(a, b)).toBeLessThan(Math.min(a, b) * 4);
+
+  const box = tab.getByRole("textbox");
+  await box.fill("const box = draw(1);\n".repeat(900));
+  await tab.waitForTimeout(300);
+  expect((await box.boundingBox())!.height).toBeLessThan(400);
+  expect(await cost()).toBeLessThan(Math.min(a, b) * 4);
+
+  // A search waits for a pause, and an emptied one shows everything again at once.
+  const { id } = store.spaces().find((space) => space.name === "Long")!;
+  for (const title of ["Hands", "Boxes"])
+    store.saveSource(id, {
+      url: `https://example.com/${title}`,
+      title,
+      kind: "page",
+      reason: "R",
+      labels: [],
+      folder: null,
+      text: "Draw it.",
+      image: null,
+    });
+  await tab.evaluate((space) => localStorage.setItem("co-bench:space", space), id);
+  await tab.reload();
+  let searches = 0;
+  tab.on("request", (r) => void (r.url().includes("search") && searches++));
+  await tab.getByRole("button", { name: "Library, 2" }).click();
+  const library = tab.getByRole("dialog", { name: "Library" });
+  await library.getByRole("searchbox").pressSequentially("hands", { delay: 30 });
+  await library.getByRole("button", { name: /^Boxes/ }).waitFor({ state: "detached" });
+  expect(searches).toBe(1);
+  await library.getByRole("searchbox").fill("");
+  await library.getByRole("button", { name: /^Boxes/ }).waitFor();
+  expect(errors).toEqual([]);
+  await tab.close();
+  await server.stop(true);
+}, 60_000);

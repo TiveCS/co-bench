@@ -33,6 +33,8 @@ const Update = z.object({
   toolCallId: z.string().optional(),
   name: z.string().optional(),
   args: z.object({ query: z.string().optional() }).nullish().catch(null),
+  status: z.string().optional(),
+  rawOutput: z.unknown().optional(),
 });
 const Session = z.object({
   sessionId: z.string(),
@@ -195,15 +197,30 @@ const skillList = (skills: Skills) =>
     .map((s) => `- ${s.name}: ${s.description}`)
     .join("\n");
 
-const instructions = (ask: Ask) => `${promptFor(ask)}
+const PREFIX = "mcp_library_";
 
-${news(ask) ?? ""}
+/** Antigravity refuses a tool by its short name. Names of one word, such as "remember", are ordinary words too. */
+function withFullNames(rules: string, names: string[]) {
+  const long = names.filter((n) => n.includes("_"));
+  return rules.replaceAll(new RegExp(`\\b(?:${long.join("|")})\\b`, "g"), `${PREFIX}$&`);
+}
+
+const instructions = (ask: Ask, names: string[]) => `${withFullNames(
+  `${promptFor(ask)}\n\n${news(ask) ?? ""}`,
+  names,
+)}
 
 ## Your tools
-- To search the web, call search_web. To read a page it finds, call open_page. A search result alone is not enough to judge a page.
-- To use a skill, call use_skill with its name first, and follow what it returns. The skills:
+- To search the web, call search_web. To read a page it finds, call ${PREFIX}open_page. A search result alone is not enough to judge a page.
+- To use a skill, call ${PREFIX}use_skill with its name first, and follow what it returns. The skills:
 ${skillList(ask.skills) || "- None."}
-- Every other tool named above starts with mcp_library_ here, such as mcp_library_save_source.`;
+- The name of every other tool starts with ${PREFIX}.
+- The user sees a card only when its tool returned that they will see it. Never write that steps, a map, questions or anything else follow when you did not call the tool, or when it was refused. Then write them out in your answer.`;
+
+/** The tools that put something under the answer. Without it, an answer that announces it makes no sense. */
+const SHOWS = /(?:^|_)(?:show_\w+|ask_user|review_work)$/;
+const notShown = (tool: string, why: string) =>
+  `This is from Co-Bench, not from the user. Your call of ${tool} was refused, so the user sees nothing of it:\n${why}\n\nCall ${PREFIX}${tool.replace(PREFIX, "")} again with that corrected. If that does not work, write it out in your answer. Then give your whole answer again, and do not mention this.`;
 
 const LISTENER = `You hear or watch one recording for another assistant, which cannot do that itself. Answer its question from the recording and from nothing else.
 - Give the time of each point, such as 0:42.
@@ -354,8 +371,14 @@ export function gemini(
       let written = "";
       let message: string | undefined;
       const calls = new Set<string>();
+      let refused: { tool: string; why: string } | null = null;
       agy.onUpdate = (update) => {
         const before = written;
+        if (SHOWS.test(update.name ?? "")) {
+          if (update.status === "failed")
+            refused = { tool: update.name!, why: String(update.rawOutput ?? "") };
+          else if (update.status === "completed") refused = null;
+        }
         if (update.sessionUpdate === "tool_call") {
           // Text before a tool call is only the agent thinking aloud, so the steps take its place.
           written = "";
@@ -370,22 +393,30 @@ export function gemini(
         }
         if (written !== before) onText(written);
       };
-      const { usage: used } = Answered.parse(
-        await Promise.race([
-          watch.reached,
-          agy.call("session/prompt", { sessionId: session.sessionId, prompt }),
-        ]),
-      );
-      if (used)
-        onUsage({
-          ...usage,
-          tokens: {
-            // Antigravity leaves the reused part out of its input.
-            read: used.inputTokens + used.cachedReadTokens,
-            cached: used.cachedReadTokens,
-            written: used.outputTokens,
-          },
-        });
+      const tokens = { read: 0, cached: 0, written: 0 };
+      const send = async (parts: object[]) => {
+        const { usage: used } = Answered.parse(
+          await Promise.race([
+            watch.reached,
+            agy.call("session/prompt", { sessionId: session.sessionId, prompt: parts }),
+          ]),
+        );
+        if (!used) return;
+        // Antigravity leaves the reused part out of its input.
+        tokens.read += used.inputTokens + used.cachedReadTokens;
+        tokens.cached += used.cachedReadTokens;
+        tokens.written += used.outputTokens;
+        onUsage({ ...usage, tokens: { ...tokens } });
+      };
+      await send(prompt);
+      // Gemini can go on as if the card were there.
+      const missing = refused as { tool: string; why: string } | null;
+      if (missing && !signal.aborted) {
+        console.error(`Gemini's ${missing.tool} was refused: ${missing.why}`);
+        const first = written;
+        await send([{ type: "text", text: notShown(missing.tool, missing.why) }]);
+        if (!written.trim()) written = first;
+      }
       if (!written.trim()) throw whyEmpty(await readLog(run));
       return written;
     } catch (error) {
@@ -428,11 +459,12 @@ export function gemini(
 
     ask: async (ask) => {
       const { stop, ...tools } = serveTools(ask);
+      const { names } = libraryServer(ask, "gemini");
       try {
         return await talk({
-          rules: instructions(ask),
+          rules: instructions(ask, names),
           prompt: geminiContent(ask),
-          tools: { ...tools, tools: libraryServer(ask, "gemini").names },
+          tools: { ...tools, tools: names },
           choice: ask.choice,
           signal: ask.signal,
           onUsage: ask.onUsage,

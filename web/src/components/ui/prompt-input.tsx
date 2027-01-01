@@ -107,6 +107,9 @@ function assignRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
   else if (ref) (ref as React.RefObject<T | null>).current = node;
 }
 
+/** More characters than the tallest box can show. */
+const TWIN_LENGTH = 4000;
+
 const draft = {
   read(key: string) {
     try {
@@ -461,14 +464,14 @@ export function PromptInput({
           )}
         </AnimatePresence>
 
-        {/* The text. The invisible twin behind it sets the height, so the box grows line by line with no measuring. */}
+        {/* The text. The invisible twin behind it sets the height, so the box grows line by line with no measuring. It gets no more than fills the box, because a long paste would be laid out twice on every key. */}
         <div className="grid">
           <div
             aria-hidden
             style={sizeStyle}
             className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre-wrap px-3.5 pt-3 pb-1 text-base leading-6 [overflow-wrap:anywhere]"
           >
-            {value + " "}
+            {value.slice(0, TWIN_LENGTH).split("\n", maxRows + 1).join("\n") + " "}
           </div>
           <textarea
             ref={(node) => {

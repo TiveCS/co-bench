@@ -1,4 +1,3 @@
-import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
@@ -15,11 +14,12 @@ import { CommandPalette } from "@/components/ui/command-palette";
 import { EmptyState } from "@/components/ui/empty-state";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { TwoStepConfirm } from "@/components/ui/two-step-confirm";
+import { CalmSearch } from "./calm-search.tsx";
+import { BackTitle } from "./back-title.tsx";
 import { api, message } from "./api.ts";
 
 const NEW: SkillText = { name: "", description: "", instructions: "" };
@@ -132,12 +132,15 @@ export function SkillsPanel({
       <SheetContent defaultWidth={560} maxWidth={800} resizable>
         <SheetHeader>
           <div className="flex min-w-0 items-center gap-2">
-            {view.at !== "list" && (
-              <IconButton label="Back" onClick={back}>
-                <ArrowLeftIcon size={18} />
-              </IconButton>
-            )}
-            <SheetTitle className="truncate">{title}</SheetTitle>
+            <SheetTitle className="min-w-0 truncate">
+              {view.at === "list" ? (
+                title
+              ) : (
+                <BackTitle to="Back" onBack={back}>
+                  {title}
+                </BackTitle>
+              )}
+            </SheetTitle>
           </div>
         </SheetHeader>
         <SheetBody>
@@ -399,7 +402,7 @@ function Shop({
         Other people wrote these. Only add what you trust. Co-Bench takes the instructions and never
         runs their programs.
       </Callout>
-      <SearchField
+      <CalmSearch
         aria-label="Search this marketplace"
         placeholder={`Search ${market.skills.length + market.plugins.length}`}
         shortcut={false}

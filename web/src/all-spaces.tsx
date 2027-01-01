@@ -1,4 +1,3 @@
-import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { ExamIcon } from "@phosphor-icons/react/dist/csr/Exam";
 import { RepeatIcon } from "@phosphor-icons/react/dist/csr/Repeat";
@@ -11,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { EmptyState } from "@/components/ui/empty-state";
 import { HighlightMatch } from "@/components/ui/highlight-match";
-import { IconButton } from "@/components/ui/icon-button";
 import {
   InteractiveCard,
   InteractiveCardAction,
@@ -19,7 +17,8 @@ import {
 } from "@/components/ui/interactive-card";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { SearchField } from "@/components/ui/search-field";
+import { CalmSearch } from "./calm-search.tsx";
+import { BackTitle } from "./back-title.tsx";
 import { api } from "./api.ts";
 import { todayHere } from "./plans.tsx";
 import { comingUp, doneShare } from "../../shared/plans.ts";
@@ -81,17 +80,18 @@ export function AllSpaces({
   return (
     <div className="flex h-dvh flex-col bg-page text-fg">
       <header className="flex items-center gap-2 px-4 py-3">
-        <IconButton label="Back" tooltipSide="bottom" onClick={onBack}>
-          <ArrowLeftIcon size={18} />
-        </IconButton>
-        <h1 className="min-w-0 flex-1 text-[17px] font-medium">All spaces</h1>
+        <h1 className="flex min-w-0 flex-1">
+          <BackTitle to="Back" onBack={onBack}>
+            All spaces
+          </BackTitle>
+        </h1>
         <Button variant="secondary" leadingIcon={<PlusIcon size={16} />} onClick={onCreate}>
           New space
         </Button>
       </header>
       <main className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pb-8">
         <div className="mx-auto flex max-w-[1080px] flex-col gap-5 pt-2">
-          <SearchField
+          <CalmSearch
             value={query}
             onValueChange={(text) => {
               setQuery(text);

@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { SearchField } from "@/components/ui/search-field";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { TableOfContents, type TocItem, useHeadings } from "@/components/ui/toc";
+import { CalmSearch } from "./calm-search.tsx";
 import type { Turn } from "../../shared/types.ts";
 import { dayKey, dayTitle } from "./time.ts";
 
@@ -110,7 +110,8 @@ function useChapters(scroller: React.RefObject<HTMLElement | null>) {
       changed = true;
       schedule();
     });
-    changes.observe(el, { childList: true, subtree: true });
+    // The prompt box is in here too, and it changes with every key.
+    changes.observe(el.querySelector("main") ?? el, { childList: true, subtree: true });
     const size = new ResizeObserver(schedule);
     size.observe(el);
     el.addEventListener("scroll", schedule, { passive: true });
@@ -180,7 +181,7 @@ function ChapterList({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {chapters.length >= WORTH_A_SEARCH && (
-        <SearchField
+        <CalmSearch
           aria-label="Search the chapters"
           placeholder={`Search ${chapters.length} questions`}
           value={query}
