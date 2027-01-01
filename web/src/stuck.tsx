@@ -1,5 +1,5 @@
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import type { Stuck } from "../../shared/roadmap.ts";
+import type { Stuck } from "../../shared/plans.ts";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 

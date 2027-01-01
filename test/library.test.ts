@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Card, KeptCard } from "../shared/cards.ts";
-import { tasksOf } from "../shared/roadmap.ts";
+import { comingUp, editPlan, type PlanEdit, tasksOf } from "../shared/plans.ts";
 import { z } from "zod";
 import { TeachingInput } from "../shared/teaching.ts";
 import { purposeRules } from "../server/purpose-rules.ts";
@@ -406,34 +406,37 @@ test("the roadmap keeps what the user finished when the agent changes it", () =>
   const task = (title: string, id?: string) => ({ title, how: "H", minutes: 10, id });
   const plan = (...first: ReturnType<typeof task>[]) => ({
     goal: "Draw",
+    learning: true,
     stages: [
       { name: "Lines", result: "R", tasks: first },
       { name: "Heads", result: "R", tasks: [task("Circle")] },
     ],
   });
-  expect(tools.roadmapNow()).toBe("");
-  tools.setRoadmap(plan(task("Line"), task("Box")), { withoutResearch: true });
-  const [line, box] = store.roadmap(space)!.stages[0]!.tasks;
-  tools.tickTasks([line!.id], true);
-  expect(tools.roadmapNow()).toContain("Lines 1/2, Heads 0/1");
-  expect(tools.roadmapNow()).toContain(`[to do] Box, id ${box!.id}`);
+  expect(tools.plansNow()).toBe("");
+  tools.setPlan(plan(task("Line"), task("Box")), { withoutResearch: true });
+  const [line, box] = store.plans(space)[0]!.stages[0]!.tasks;
+  const { id } = store.plans(space)[0]!;
+  tools.changePlan({ id, change: [{ id: line!.id, done: true }] });
+  expect(tools.plansNow()).toContain("Lines 1/2, Heads 0/1");
+  expect(tools.plansNow()).toContain(`[to do] Box, id ${box!.id}`);
 
-  expect(() => tools.setRoadmap(plan(task("Curve")))).toThrow(`"Line", id ${line!.id}`);
-  tools.setRoadmap(plan(task("Straight line", line!.id), task("Copy", line!.id)));
-  expect(store.roadmap(space)!.stages[0]!.tasks).toMatchObject([
+  expect(() => tools.setPlan(plan(task("Curve")))).toThrow(`with id ${id}`);
+  expect(() => tools.setPlan(plan(task("Curve")), { id })).toThrow(`"Line", id ${line!.id}`);
+  tools.setPlan(plan(task("Straight line", line!.id), task("Copy", line!.id)), { id });
+  expect(store.plans(space)[0]!.stages[0]!.tasks).toMatchObject([
     { id: line!.id, title: "Straight line", done: true },
     { title: "Copy", done: false },
   ]);
-  tools.tickTasks(
-    tasksOf(store.roadmap(space)!).map((t) => t.id),
-    true,
-  );
-  expect(tools.roadmapNow()).toContain("Everything is done");
-  tools.setRoadmap(plan(task("New")), { startOver: true, withoutResearch: true });
-  expect(tools.roadmapNow()).toContain("Lines 0/1");
-  expect(() => tools.tickTasks(["nope"], true)).toThrow("read_roadmap");
+  tools.changePlan({
+    id,
+    change: tasksOf(store.plans(space)[0]!).map((t) => ({ id: t.id, done: true })),
+  });
+  expect(tools.plansNow()).toContain("Everything is done");
+  tools.setPlan(plan(task("New")), { id, startOver: true, withoutResearch: true });
+  expect(tools.plansNow()).toContain("Lines 0/1");
+  expect(() => tools.changePlan({ id, change: [{ id: "nope", done: true }] })).toThrow("gone");
   expect(shown).toEqual(["roadmap"]);
-  expect(store.roadmap(store.createSpace("Cloud", "learn").id)).toBeNull();
+  expect(store.plans(store.createSpace("Cloud", "learn").id)).toEqual([]);
 });
 
 test("labels ignore letter case, and the agent sees and fixes them", () => {
@@ -615,6 +618,7 @@ test("a new roadmap needs sources that were read, and stays a draft until the us
   };
   const plan = (goal: string, ...sourceIds: string[]) => ({
     goal,
+    learning: true,
     stages: ["Lines", "Heads"].map((name) => ({
       name,
       result: "R",
@@ -623,27 +627,27 @@ test("a new roadmap needs sources that were read, and stays a draft until the us
     })),
   });
   const [a, b, empty] = [await save("course-a"), await save("course-b"), await save("empty")];
-  expect(() => tools.setRoadmap(plan("From memory"))).toThrow("needs research first");
-  expect(() => tools.setRoadmap(plan("One teacher", a))).toThrow("needs research first");
-  expect(() => tools.setRoadmap(plan("Not read", a, empty))).toThrow("could not read");
-  expect(store.roadmap(space)).toBeNull();
+  expect(() => tools.setPlan(plan("From memory"))).toThrow("needs research first");
+  expect(() => tools.setPlan(plan("One teacher", a))).toThrow("needs research first");
+  expect(() => tools.setPlan(plan("Not read", a, empty))).toThrow("could not read");
+  expect(store.plans(space)[0] ?? null).toBeNull();
 
-  tools.setRoadmap(plan("First", a, b));
-  expect(tools.roadmapNow()).toContain("has not accepted");
+  tools.setPlan(plan("First", a, b));
+  expect(tools.plansNow()).toContain("has not accepted");
   // There is nothing to go back to.
-  expect(store.settleRoadmap(space, "old")).toBe(false);
-  expect(store.settleRoadmap(space, "new")).toBe(true);
-  expect(tools.roadmapNow()).not.toContain("draft");
-  store.tickTasks(space, [tasksOf(store.roadmap(space)!)[0]!.id], true);
+  expect(store.settlePlan(space, store.plans(space)[0]!.id, "old")).toBe(false);
+  expect(store.settlePlan(space, store.plans(space)[0]!.id, "new")).toBe(true);
+  expect(tools.plansNow()).not.toContain("draft");
+  store.tickTasks(space, [tasksOf(store.plans(space)[0]!)[0]!.id], true);
 
   // Two tries at a new one still leave the accepted one, with its ticks, to go back to.
-  tools.setRoadmap(plan("Second", a, b), { startOver: true });
-  tools.setRoadmap(plan("Third", a, b), { startOver: true });
-  expect(store.roadmap(space)!.goal).toBe("Third");
-  expect(store.settleRoadmap(space, "old")).toBe(true);
-  expect(store.roadmap(space)!.goal).toBe("First");
-  expect(tasksOf(store.roadmap(space)!)[0]!.done).toBe(true);
-  expect(store.settleRoadmap(space, "new")).toBe(false);
+  tools.setPlan(plan("Second", a, b), { id: store.plans(space)[0]!.id, startOver: true });
+  tools.setPlan(plan("Third", a, b), { id: store.plans(space)[0]!.id, startOver: true });
+  expect(store.plans(space)[0]!.goal).toBe("Third");
+  expect(store.settlePlan(space, store.plans(space)[0]!.id, "old")).toBe(true);
+  expect(store.plans(space)[0]!.goal).toBe("First");
+  expect(tasksOf(store.plans(space)[0]!)[0]!.done).toBe(true);
+  expect(store.settlePlan(space, store.plans(space)[0]!.id, "new")).toBe(false);
 });
 
 test("a space keeps its purpose through deleting, and the agent can change it", () => {
@@ -674,24 +678,25 @@ test("a task that stays open for a week is asked about once", () => {
   );
   const db = new Database(join(home, "library.db"));
   const wait = (days: number) =>
-    db.run("UPDATE roadmaps SET movedAt = ?", [
+    db.run("UPDATE plans SET movedAt = ?", [
       new Date(Date.now() - days * 86_400_000).toISOString(),
     ]);
   const task = (title: string, known?: string) => ({ title, how: "H", minutes: 10, id: known });
   const plan = (...tasks: ReturnType<typeof task>[]) => ({
     goal: "Draw",
+    learning: true,
     stages: [
       { name: "Lines", result: "R", tasks },
       { name: "Heads", result: "R", tasks: [task("Circle")] },
     ],
   });
   expect(own.stuck(id)).toBeNull();
-  tools.setRoadmap(plan(task("Line"), task("Box")), { withoutResearch: true });
+  tools.setPlan(plan(task("Line"), task("Box")), { withoutResearch: true });
   wait(9);
   // A draft is not a plan the user follows yet.
   expect(own.stuck(id)).toBeNull();
-  own.settleRoadmap(id, "new");
-  const [line, box] = own.roadmap(id)!.stages[0]!.tasks;
+  own.settlePlan(id, own.plans(id)[0]!.id, "new");
+  const [line, box] = own.plans(id)[0]!.stages[0]!.tasks;
   wait(6.9);
   expect(own.stuck(id)).toBeNull();
   wait(8.5);
@@ -707,7 +712,9 @@ test("a task that stays open for a week is asked about once", () => {
   wait(30);
   expect(own.stuck(id)).toBeNull();
   // The agent changing the roadmap does not bring the question back.
-  tools.setRoadmap(plan(task("Short line", line!.id), task("Box", box!.id)));
+  tools.setPlan(plan(task("Short line", line!.id), task("Box", box!.id)), {
+    id: own.plans(id)[0]!.id,
+  });
   wait(30);
   expect(own.stuck(id)).toBeNull();
   own.tickTasks(id, [line!.id], true);
@@ -740,14 +747,15 @@ test("a review stays on its task, says both sides, and leaves the tick to the us
   const task = (title: string, id?: string) => ({ title, how: "H", minutes: 10, id });
   const plan = (...tasks: ReturnType<typeof task>[]) => ({
     goal: "Draw",
+    learning: true,
     stages: [
       { name: "Lines", result: "R", tasks },
       { name: "Heads", result: "R", tasks: [task("Circle")] },
     ],
   });
-  tools.setRoadmap(plan(task("Box")), { withoutResearch: true });
-  store.settleRoadmap(space, "new");
-  const { id } = tasksOf(store.roadmap(space)!)[0]!;
+  tools.setPlan(plan(task("Box")), { withoutResearch: true });
+  store.settlePlan(space, store.plans(space)[0]!.id, "new");
+  const { id } = tasksOf(store.plans(space)[0]!)[0]!;
   const point = { what: "The far edges spread apart.", where: "Top left box" };
   const base = { taskId: id, title: "Box", next: "Draw 5 boxes." };
   expect((await tools.lastWork(id)).text).toContain("not reviewed before");
@@ -761,18 +769,18 @@ test("a review stays on its task, says both sides, and leaves the tick to the us
   ).toThrow("not yet");
   expect(() =>
     tools.review({ ...base, taskId: "nope", result: "not yet", good: [], missing: [point] }),
-  ).toThrow("read_roadmap");
+  ).toThrow("read_plan");
   expect(store.turns(space)[0]!.cards.filter((c) => c.kind === "review")).toEqual([]);
 
   tools.review({ ...base, result: "not yet", good: [], missing: [point] });
-  expect(tools.roadmapNow()).toContain(`[to do] Box, id ${id}, last review: not yet`);
+  expect(tools.plansNow()).toContain(`[to do] Box, id ${id}, last review: not yet`);
   const last = await tools.lastWork(id);
   expect(last.text).toContain("The far edges spread apart.");
   expect(last.pictures).toEqual([work.bytes]);
 
   tools.review({ ...base, result: "good enough", good: [point], missing: [] });
-  expect(tasksOf(store.roadmap(space)!)[0]!.done).toBe(false);
-  tools.setRoadmap(plan(task("Bigger box", id)));
+  expect(tasksOf(store.plans(space)[0]!)[0]!.done).toBe(false);
+  tools.setPlan(plan(task("Bigger box", id)), { id: store.plans(space)[0]!.id });
   expect(store.lastReview(space, id)?.review.result).toBe("good enough");
   // Work outside the roadmap can be reviewed too, and a review is not kept as a card.
   tools.review({ title: "A poem", next: "N", result: "not yet", good: [], missing: [point] });
@@ -787,7 +795,7 @@ test("a space made before purposes existed is for learning", () => {
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; ALTER TABLE roadmaps DROP COLUMN movedAt; ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL); ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();
@@ -815,7 +823,7 @@ test("Gemini answers from before its reused tokens were counted right are put ri
   store.close();
   const db = new Database(join(dir, "library.db"));
   db.exec(
-    "DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE workers DROP COLUMN team; ALTER TABLE workers DROP COLUMN claims; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; PRAGMA user_version = 23",
+    "DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE workers DROP COLUMN team; ALTER TABLE workers DROP COLUMN claims; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL); PRAGMA user_version = 23",
   );
   db.close();
   const read = () => store.turns(space).map((t) => t.usage!.tokens!.read);
@@ -1092,6 +1100,7 @@ test("repeats from before they could be monthly keep their days and time", () =>
      ALTER TABLE schedules ADD COLUMN days TEXT NOT NULL; ALTER TABLE schedules ADD COLUMN time TEXT NOT NULL;
      ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice;
      ALTER TABLE workers DROP COLUMN team; ALTER TABLE workers DROP COLUMN claims; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables;
+     DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL);
      INSERT INTO schedules (id, spaceId, title, brief, zone, paused, main, days, time)
        VALUES ('s', '${space}', 'Jobs', 'Find jobs', 'Asia/Tokyo', 0, '{}', '[1,4]', '07:30');
      PRAGMA user_version = 26`.replaceAll("TEXT NOT NULL", "TEXT NOT NULL DEFAULT ''"),
@@ -1100,5 +1109,160 @@ test("repeats from before they could be monthly keep their days and time", () =>
   store = new Store(dir);
   expect(store.schedules(space)).toMatchObject([
     { when: { every: "week", days: [1, 4], time: "07:30" }, background: true, paused: false },
+  ]);
+});
+
+test("a roadmap from before plans becomes the first plan, with its ticks and its draft", () => {
+  store.close();
+  const db = new Database(join(dir, "library.db"));
+  const old = (goal: string, done: boolean) => ({
+    goal,
+    stages: [
+      { name: "Lines", result: "R", tasks: [{ id: `t-${goal}`, title: "Line", how: "H", done }] },
+    ],
+  });
+  db.exec(`DROP TABLE plans; PRAGMA user_version = 30;
+    CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL)`);
+  db.query("INSERT INTO roadmaps VALUES (?, ?, ?)").run(
+    space,
+    JSON.stringify({ ...old("New", false), draft: { old: old("Draw", true) } }),
+    "2026-12-31T00:00:00.000Z",
+  );
+  db.close();
+  store = new Store(dir);
+  expect(store.plans(space)).toMatchObject([
+    { id: space, goal: "New", learning: true, draft: { old: { goal: "Draw" } } },
+  ]);
+  store.settlePlan(space, space, "old");
+  expect(store.plan(space, space)).toMatchObject({
+    id: space,
+    goal: "Draw",
+    stages: [{ name: "Lines", tasks: [{ id: "t-Draw", done: true }] }],
+  });
+  expect(store.plan(space, space)).not.toHaveProperty("draft");
+});
+
+test("any goal can have a plan, and the agent changes single tasks in it", () => {
+  const cards: Card[] = [];
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+    (card) => String(cards.push(card)),
+  );
+  tools.setPlan({
+    goal: "Move",
+    learning: false,
+    stages: [
+      { name: "Paperwork", tasks: [{ title: "Sign", wait: "the owner sends it" }] },
+      { name: "The move", tasks: [{ title: "Book a van", day: "2027-02-01" }] },
+    ],
+  });
+  tools.setPlan({
+    goal: "Ask",
+    learning: false,
+    stages: [{ name: "", tasks: [{ title: "Pets?" }] }],
+  });
+  const [list, move] = store.plans(space);
+  // A plain list needs no yes, and research is only for learning.
+  expect([list!.draft, move!.draft]).toEqual([undefined, { old: null }]);
+  expect(cards).toMatchObject([{ planId: move!.id }, { planId: list!.id }]);
+  const now = tools.plansNow();
+  expect(now).toContain("waits until the owner sends it");
+  expect(now).toMatch(/Later, with a day or waiting:\n.*Book a van.*by 2027-02-01/);
+
+  const sign = move!.stages[0]!.tasks[0]!;
+  tools.changePlan({
+    id: move!.id,
+    change: [{ id: sign.id, wait: "" }],
+    add: [
+      { title: "Pack", stage: "the MOVE" },
+      { title: "Clean", stage: "After" },
+      { title: "Read it" },
+    ],
+  });
+  const changed = store.plan(space, move!.id)!;
+  expect(changed.stages.map((s) => [s.name, ...s.tasks.map((t) => t.title)])).toEqual([
+    ["Paperwork", "Sign", "Read it"],
+    ["The move", "Book a van", "Pack"],
+    ["After", "Clean"],
+  ]);
+  expect(changed.stages[0]!.tasks[0]).not.toHaveProperty("wait");
+
+  // What the user wrote is not lost when the agent sends the whole plan again.
+  store.editPlan(
+    space,
+    move!.id,
+    [{ do: "add task", stage: changed.stages[0]!.id, task: { id: "own", title: "Call mom" } }],
+    true,
+  );
+  const again = {
+    goal: "Move",
+    learning: false,
+    stages: [{ name: "All", tasks: [{ title: "Go" }] }],
+  };
+  expect(() => tools.setPlan(again, { id: move!.id })).toThrow('"Call mom", id own');
+  tools.changePlan({ id: move!.id, deletePlan: true });
+  expect(store.plans(space)).toHaveLength(1);
+  store.restorePlan(space, move!.id);
+  expect(tasksOf(store.plan(space, move!.id)!)).toHaveLength(6);
+});
+
+test("every change by hand can be taken back", () => {
+  const task = (id: string) => ({ id, title: id, done: false });
+  const plan = {
+    goal: "G",
+    learning: false,
+    stages: [
+      {
+        id: "a",
+        name: "A",
+        result: "R",
+        tasks: [task("1"), { ...task("2"), wait: "mail", done: true }],
+      },
+      { id: "b", name: "B", tasks: [task("3")] },
+    ],
+  };
+  const edits: PlanEdit[] = [
+    { do: "rename", goal: "H" },
+    { do: "add task", stage: "a", task: { id: "4", title: "New" } },
+    { do: "set task", id: "1", task: { title: "First", day: "2027-02-03" }, stage: "b" },
+    { do: "set task", id: "2", task: { wait: "", done: false } },
+    { do: "remove task", id: "3" },
+    { do: "add stage", id: "c", name: "C" },
+    { do: "rename stage", id: "b", name: "BB" },
+    { do: "remove stage", id: "a" },
+  ];
+  const { after, undo } = editPlan(plan, edits);
+  expect(after).toMatchObject({ goal: "H", stages: [{ name: "BB" }, { name: "C" }] });
+  expect(editPlan(after, undo).after).toEqual(plan);
+  for (const edit of edits) {
+    const one = editPlan(plan, [edit]);
+    expect(editPlan(one.after, one.undo).after).toEqual(plan);
+  }
+});
+
+test("coming up holds what is late or close, from accepted plans, the first day first", () => {
+  const plan = (id: string, ...days: string[]) => ({
+    id,
+    goal: id,
+    learning: false,
+    stages: [
+      { id, name: "", tasks: days.map((day) => ({ id: day, title: day, day, done: false })) },
+    ],
+  });
+  const soon = comingUp(
+    [
+      plan("a", "2027-03-01", "2027-02-27"),
+      plan("b", "2027-02-20", "2027-04-01"),
+      { ...plan("c", "2027-03-01"), draft: { old: null } },
+    ],
+    "2027-02-28",
+  );
+  expect(soon.map((t) => [t.plan.id, t.days])).toEqual([
+    ["b", -8],
+    ["a", -1],
+    ["a", 1],
   ]);
 });

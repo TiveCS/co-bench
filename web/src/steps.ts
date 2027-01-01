@@ -11,7 +11,7 @@ export const STEP: Record<StepKind, string> = {
   organize: "Tidying your library",
   delete: "Deleting",
   inbox: "Leaving more in your inbox",
-  roadmap: "Updating your roadmap",
+  roadmap: "Updating your plan",
   purpose: "Changing what this space is for",
   teaching: "Learning how to teach this",
   skill: "Using a skill",

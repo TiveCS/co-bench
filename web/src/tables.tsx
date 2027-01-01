@@ -250,7 +250,7 @@ function AllTables({
   );
 }
 
-const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
+export const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div className="flex min-w-0 flex-col gap-1.5">
     <span className="text-[14px] leading-5 break-words text-fg-2">{label}</span>
     {children}

@@ -198,7 +198,7 @@ const start = (b: Body) => {
 const parts = (b: Body) => {
   const { content } = b.messages.findLast((m) => m.role === "user")!;
   const text = typeof content === "string" ? content : content.map((c) => c.text ?? "").join("\n");
-  return [...text.matchAll(/^## (today|user|roadmap|library|workers)$/gm)].map((m) => m[1]!);
+  return [...text.matchAll(/^## (today|user|plans|library|workers)$/gm)].map((m) => m[1]!);
 };
 
 test("whoever checks a claim gets the rules and the page, and nothing else", async () => {
@@ -222,7 +222,7 @@ test("a change in the space is told in the next message and leaves what was sent
   await ask("Thanks");
 
   expect(asked.map(parts)).toEqual([
-    ["today", "user", "roadmap", "library"],
+    ["today", "user", "plans", "library"],
     [],
     ["user", "library"],
     [],
@@ -242,7 +242,7 @@ test("a shortened conversation is told everything again, once", async () => {
 
   expect(steps).toEqual(["shorten"]);
   const after = JSON.stringify(asked.at(-2)!.messages);
-  for (const part of ["## user", "## roadmap", "## library"]) expect(after).toContain(part);
+  for (const part of ["## user", "## plans", "## library"]) expect(after).toContain(part);
   expect(parts(asked.at(-1)!)).toEqual([]);
 }, 60_000);
 
@@ -251,7 +251,7 @@ test("a lost conversation starts over with everything", async () => {
   store.setSession(spaceId, crypto.randomUUID());
   store.setTold(spaceId, { user: "- Nothing yet." });
   await ask("And a thumb?");
-  expect(parts(asked.at(-1)!)).toEqual(["today", "user", "roadmap", "library"]);
+  expect(parts(asked.at(-1)!)).toEqual(["today", "user", "plans", "library"]);
 }, 60_000);
 
 test("after an hour away a long conversation goes on from a summary, a short one as it was", async () => {
@@ -287,7 +287,7 @@ test("after an hour away a long conversation goes on from a summary, a short one
   const [first, second] = asked.slice(-2);
   expect(first!.messages.filter((m) => m.role === "assistant")).toEqual([]);
   expect(JSON.stringify(first!.messages)).toContain("(2) User: And a thumb?");
-  expect(parts(first!)).toEqual(["today", "user", "roadmap", "library"]);
+  expect(parts(first!)).toEqual(["today", "user", "plans", "library"]);
   expect(JSON.stringify(second!.messages)).toContain("Message 2:");
 }, 60_000);
 

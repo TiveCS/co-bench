@@ -24,7 +24,7 @@ If no topic is given, use what the conversation is about. If it is still unclear
    - One section for each smaller question, short, with a link after each claim: [name](address).
    - A table, when options are compared.
    - What is uncertain, disputed or not found.
-9. **If the user wanted a roadmap,** make it with set_roadmap from the findings. Without that tool, describe the stages in your last message instead. Name the sources behind each stage in sourceIds, and where they disagree in choice.
+9. **If the user wanted a roadmap,** make it with set_plan from the findings. Without that tool, describe the stages in your last message instead. Name the sources behind each stage in sourceIds, and where they disagree in choice.
 10. **Answer in the chat** with the conclusion, the first step to take, and how sure you are. When you left out a source the user would expect, such as a famous course, say why in one sentence. The page counts what you opened and kept, so do not. The note holds the rest, so do not repeat it.
 
 **When the brief says this is one part of a wide research,** stay inside your part, save at most eight sources and leave at most five in the inbox, and skip steps 8 to 10. Put the findings in your report instead, with the link after each claim.

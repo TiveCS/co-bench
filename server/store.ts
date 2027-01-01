@@ -28,12 +28,18 @@ import type {
 } from "../shared/types.ts";
 import {
   currentStage,
-  type Roadmap,
+  editPlan,
+  MAX_PLANS,
+  type Plan,
+  type PlanContent,
+  type PlanEdit,
+  PlanError,
+  type Stage,
   STUCK_DAYS,
   type Stuck,
   type Task,
   tasksOf,
-} from "../shared/roadmap.ts";
+} from "../shared/plans.ts";
 import type { Teaching } from "../shared/teaching.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import { type JobInput, jobKey, type JobStatus, type Vacancy } from "../shared/jobs.ts";
@@ -115,6 +121,13 @@ const toWorker = ({ choice, steps, usage, dismissed, ...row }: WorkerRow): Worke
   usage: usage === null ? null : JSON.parse(usage),
   dismissed: !!dismissed,
 });
+type OldRoadmap = { goal: string; stages: Omit<Stage, "id">[] };
+const fromRoadmap = ({ goal, stages }: OldRoadmap): PlanContent => ({
+  goal,
+  learning: true,
+  stages: stages.map((stage) => ({ ...stage, id: randomUUID().slice(0, 8) })),
+});
+
 type TableRow = { id: string; name: string; data: string; changedAt: string };
 /** How many changes of a table can be taken back. */
 const KEEP_CHANGES = 50;
@@ -540,11 +553,38 @@ export class Store {
         PRAGMA user_version = 30;
         COMMIT;
       `);
+    // A roadmap becomes the first plan of its space, and keeps the id of the space so old answers still find it.
+    if (version < 31)
+      this.#db.transaction(() => {
+        this.#db.exec(`CREATE TABLE plans (
+          id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), data TEXT NOT NULL,
+          movedAt TEXT NOT NULL, deletedAt TEXT)`);
+        const old = this.#db.query("SELECT spaceId, roadmap, movedAt FROM roadmaps").all() as {
+          spaceId: string;
+          roadmap: string;
+          movedAt: string;
+        }[];
+        for (const { spaceId, roadmap, movedAt } of old) {
+          const { draft, ...now } = JSON.parse(roadmap) as OldRoadmap & {
+            draft?: { old: OldRoadmap | null };
+          };
+          const plan: Plan = {
+            id: spaceId,
+            ...fromRoadmap(now),
+            ...(draft && { draft: { old: draft.old && fromRoadmap(draft.old) } }),
+          };
+          this.#db
+            .query("INSERT INTO plans (id, spaceId, data, movedAt) VALUES (?, ?, ?, ?)")
+            .run(plan.id, spaceId, JSON.stringify(plan), movedAt);
+        }
+        this.#db.exec("DROP TABLE roadmaps; PRAGMA user_version = 31");
+      })();
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
     this.#eraseSources("deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
     this.#eraseTables("deletedAt < ?", daysAgo(KEEP_DELETED_DAYS));
+    this.#db.query("DELETE FROM plans WHERE deletedAt < ?").run(daysAgo(KEEP_DELETED_DAYS));
     // A dismissed find keeps its row, so the agent never offers it again.
     this.#db
       .query("DELETE FROM inbox WHERE dismissedAt IS NULL AND foundAt < ?")
@@ -669,7 +709,7 @@ export class Store {
       for (const table of [
         "facts",
         "inbox",
-        "roadmaps",
+        "plans",
         "teaching",
         "workers",
         "vacancies",
@@ -748,7 +788,7 @@ export class Store {
             .slice(0, 4)
             .map(({ id, spaceId }) => ({ id, spaceId })),
           inbox: this.inbox(space.id).length,
-          roadmap: this.roadmap(space.id),
+          plans: this.plans(space.id),
           usedAt,
           unseen: [...new Set(this.unseen(space.id).map((r) => r.title))],
           due: this.practice(space.id).filter((p) => isDue(p, this.today())).length,
@@ -765,7 +805,8 @@ export class Store {
       sources: this.sources(space.id),
       deleted: this.deleted(space.id),
       inbox: this.inbox(space.id),
-      roadmap: this.roadmap(space.id),
+      plans: this.plans(space.id),
+      deletedPlans: this.deletedPlans(space.id),
       stuck: this.stuck(space.id),
       teaching: this.teaching(space.id),
       rules: this.rules(space.id),
@@ -1002,60 +1043,126 @@ export class Store {
       .run(spaceId, JSON.stringify(teaching));
   }
 
-  roadmap(spaceId: string): Roadmap | null {
-    const row = this.#db.query("SELECT roadmap FROM roadmaps WHERE spaceId = ?").get(spaceId) as {
-      roadmap: string;
-    } | null;
-    return row && (JSON.parse(row.roadmap) as Roadmap);
+  /** The newest first. */
+  plans(spaceId: string): Plan[] {
+    return (
+      this.#db
+        .query("SELECT data FROM plans WHERE spaceId = ? AND deletedAt IS NULL ORDER BY rowid DESC")
+        .all(spaceId) as { data: string }[]
+    ).map(({ data }) => JSON.parse(data) as Plan);
   }
 
-  /** Ends a draft: the user takes the new one, or goes back to the one before it. */
-  settleRoadmap(spaceId: string, use: "new" | "old"): boolean {
-    const { draft, ...roadmap } = this.roadmap(spaceId) ?? {};
-    if (!draft) return false;
-    const next = use === "new" ? (roadmap as Roadmap) : draft.old;
-    if (!next) return false;
-    this.saveRoadmap(spaceId, next);
-    return true;
+  plan(spaceId: string, id: string): Plan | null {
+    return this.plans(spaceId).find((p) => p.id === id) ?? null;
+  }
+
+  /** The plan that holds this task. */
+  planWith(spaceId: string, taskId: string): Plan | null {
+    return this.plans(spaceId).find((p) => tasksOf(p).some((t) => t.id === taskId)) ?? null;
+  }
+
+  deletedPlans(spaceId: string): Pick<Plan, "id" | "goal">[] {
+    return (
+      this.#db
+        .query(
+          "SELECT data FROM plans WHERE spaceId = ? AND deletedAt IS NOT NULL ORDER BY deletedAt DESC",
+        )
+        .all(spaceId) as { data: string }[]
+    ).map(({ data }) => {
+      const { id, goal } = JSON.parse(data) as Plan;
+      return { id, goal };
+    });
+  }
+
+  addPlan(spaceId: string, content: Omit<Plan, "id">): Plan {
+    if (this.plans(spaceId).length >= MAX_PLANS)
+      throw new PlanError(`A space has ${MAX_PLANS} plans at most. Delete one first.`);
+    const plan = { ...content, id: randomUUID() };
+    this.#db
+      .query("INSERT INTO plans (id, spaceId, data, movedAt) VALUES (?, ?, ?, ?)")
+      .run(plan.id, spaceId, JSON.stringify(plan), new Date().toISOString());
+    return plan;
   }
 
   /** Every change counts as movement, so the days until Co-Bench asks start again. */
-  saveRoadmap(spaceId: string, roadmap: Roadmap) {
+  savePlan(plan: Plan) {
     this.#db
-      .query("INSERT OR REPLACE INTO roadmaps (spaceId, roadmap, movedAt) VALUES (?, ?, ?)")
-      .run(spaceId, JSON.stringify(roadmap), new Date().toISOString());
+      .query("UPDATE plans SET data = ?, movedAt = ? WHERE id = ?")
+      .run(JSON.stringify(plan), new Date().toISOString(), plan.id);
   }
 
+  /** `mine` is true when the user does it. */
+  editPlan(spaceId: string, id: string, edits: PlanEdit[], mine: boolean): Plan {
+    return this.#db.transaction(() => {
+      const plan = this.plan(spaceId, id);
+      if (!plan) throw new PlanError("That plan is gone.");
+      const { after } = editPlan(plan, edits, { mine });
+      this.savePlan(after);
+      return after;
+    })();
+  }
+
+  deletePlan(spaceId: string, id: string): boolean {
+    return (
+      this.#db
+        .query("UPDATE plans SET deletedAt = ? WHERE spaceId = ? AND id = ? AND deletedAt IS NULL")
+        .run(new Date().toISOString(), spaceId, id).changes > 0
+    );
+  }
+
+  restorePlan(spaceId: string, id: string): boolean {
+    return (
+      this.#db
+        .query("UPDATE plans SET deletedAt = NULL WHERE spaceId = ? AND id = ?")
+        .run(spaceId, id).changes > 0
+    );
+  }
+
+  /** Ends a draft: the user takes the new one, or goes back to the one before it. */
+  settlePlan(spaceId: string, id: string, use: "new" | "old"): boolean {
+    const { draft, ...plan } = this.plan(spaceId, id) ?? {};
+    if (!draft) return false;
+    const next = use === "new" ? (plan as Plan) : draft.old && { ...draft.old, id };
+    if (!next) return false;
+    this.savePlan(next);
+    return true;
+  }
+
+  /** The learning plan that moved last. Other plans have days to keep them going. */
   stuck(spaceId: string): Stuck | null {
-    const roadmap = this.roadmap(spaceId);
-    const task = roadmap && !roadmap.draft && currentStage(roadmap)?.tasks.find((t) => !t.done);
-    if (!task || task.asked) return null;
-    const { movedAt } = this.#db
-      .query("SELECT movedAt FROM roadmaps WHERE spaceId = ?")
-      .get(spaceId) as { movedAt: string };
-    const days = Math.floor((Date.now() - Date.parse(movedAt)) / 86_400_000);
-    return days >= STUCK_DAYS ? { task, days } : null;
+    const last = this.#db
+      .query(
+        "SELECT data, movedAt FROM plans WHERE spaceId = ? AND deletedAt IS NULL ORDER BY movedAt DESC",
+      )
+      .all(spaceId) as { data: string; movedAt: string }[];
+    for (const { data, movedAt } of last) {
+      const plan = JSON.parse(data) as Plan;
+      if (!plan.learning || plan.draft) continue;
+      const task = currentStage(plan)?.tasks.find((t) => !t.done);
+      if (!task) continue;
+      const days = Math.floor((Date.now() - Date.parse(movedAt)) / 86_400_000);
+      return days >= STUCK_DAYS && !task.asked && !task.wait ? { task, days } : null;
+    }
+    return null;
   }
 
   /** The user answered or closed the question about this task. */
   stopAsking(spaceId: string, id: string): boolean {
-    const roadmap = this.roadmap(spaceId);
-    const task = roadmap && tasksOf(roadmap).find((t) => t.id === id);
-    if (!task) return false;
-    task.asked = true;
-    this.saveRoadmap(spaceId, roadmap);
+    const plan = this.planWith(spaceId, id);
+    if (!plan) return false;
+    tasksOf(plan).find((t) => t.id === id)!.asked = true;
+    this.savePlan(plan);
     return true;
   }
 
   /** Returns the tasks it found. */
   tickTasks(spaceId: string, ids: string[], done: boolean): Task[] {
-    const roadmap = this.roadmap(spaceId);
-    if (!roadmap) return [];
-    const found = tasksOf(roadmap).filter((t) => ids.includes(t.id));
-    if (!found.length) return [];
-    for (const task of found) task.done = done;
-    this.saveRoadmap(spaceId, roadmap);
-    return found;
+    return this.plans(spaceId).flatMap((plan) => {
+      const found = tasksOf(plan).filter((t) => ids.includes(t.id));
+      for (const task of found) task.done = done;
+      if (found.length) this.savePlan(plan);
+      return found;
+    });
   }
 
   /** The newest review of a task, and the message that held the work. */

@@ -86,7 +86,7 @@ passage. Of a whole source it gets the name, and opens the parts it needs. It ca
 
 ## Reviews of your work
 
-Press "Review my work" on a roadmap task and add a photo, text or code. The review says what is good, what is missing and
+Press "Review my work" on a task of a learning plan and add a photo, text or code. The review says what is good, what is missing and
 what to do next, and it stays on the task, so the next one can compare. The result is "Not yet", "Partly there" or "Good
 enough", and only you tick the task. Claude can misread a small or blurry picture, so every point says where to look.
 
@@ -110,8 +110,22 @@ How the characters are written comes from [KanjiVG](https://kanjivg.tagaini.net)
 
 ## When you are stuck
 
-Every open task on the roadmap has an "I'm stuck" button. When you tick nothing for seven days, Co-Bench also asks once
+Every open task in a learning plan has an "I'm stuck" button. When you tick nothing for seven days, Co-Bench also asks once
 about the next task when you open the space. That uses none of your Claude limit until you pick an answer.
+
+## Plans
+
+A plan is steps to something you want to reach: a skill, a move, a trip, a job search. A space can have several. Ask for one,
+such as "Plan my move", or make one yourself under "Plans" in the menu with three dots.
+
+- A task can have a day, and it can wait for someone. **Coming up** lists what is late or due in two weeks, from every plan.
+  Co-Bench shows this when you open it. It sends no notifications.
+- You can change everything by hand, with Undo. The agent changes plans too, and keeps what you finished or wrote yourself.
+- A plan with several parts starts as a draft, until you press "Use this plan".
+- A plan that teaches you something is researched first. Each part shows the sources it builds on, or "My guess".
+- A deleted plan can be restored for 30 days.
+
+A roadmap from an older version becomes the first plan of its space, with its ticks and reviews.
 
 ## Labels
 
@@ -178,7 +192,7 @@ does not know about you, and a worker then looks at the times you set. Everythin
 dots menu:
 
 - **Recommended**: the few to apply to now, each with the reason.
-- **Your gaps**: what the ads ask for and you lack. "Learn this" starts a roadmap for it.
+- **Your gaps**: what the ads ask for and you lack. "Learn this" starts a learning plan for it.
 - **What each ad asks**: open a job to see it with the numbers, such as "5+ years of backend", next to what you have.
 - **Pay**: the average, with the number of ads behind it. Nothing is estimated.
 - **All jobs**: mark one as Interested, Applied or Not for me. The next search learns from your reason.
@@ -192,7 +206,7 @@ It never applies for you. It does not read LinkedIn, which forbids programs, and
 ## Making your Claude limit last
 
 Each space keeps its own model, picked under the prompt box. A new one starts on Sonnet with medium effort. Pick Opus with low
-effort for harder questions, and medium for a roadmap.
+effort for harder questions, and medium for a plan.
 
 Claude reads the conversation again at every step. What it still has ready from before costs much less to read. "Usage"
 shows how much was reused. It drops when you switch models in the middle of a conversation, or come back after an hour.
@@ -212,7 +226,7 @@ Co-Bench:
    phone too. `bun run gemini` in the Co-Bench folder does the same in a terminal.
 
 At Claude's limit, the chat then offers "Continue with Gemini". Gemini answers in the same conversation, with the same library
-and roadmap, until your Claude limit resets. Then Claude goes on and knows what Gemini said. You can also pick a Gemini model
+and plans, until your Claude limit resets. Then Claude goes on and knows what Gemini said. You can also pick a Gemini model
 yourself under the prompt box. If Gemini runs out first, the chat offers "Continue with Claude". The rings at the top show the
 limits of the one that answers, and "Usage" shows both. Workers that Gemini starts run on Gemini.
 

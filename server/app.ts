@@ -22,6 +22,7 @@ import { LibraryTools } from "./library-tools.ts";
 import { type Access, Lock } from "./lock.ts";
 import { isPdf } from "./pdf.ts";
 import type { Look, Reader } from "./reader.ts";
+import { PlanEdit, PlanError, PlanInput } from "../shared/plans.ts";
 import { applyEdits, Edit, NewTable, TableError } from "../shared/tables.ts";
 import { JOB_STATUSES } from "../shared/jobs.ts";
 import { isZone, ScheduleInput } from "../shared/schedule.ts";
@@ -78,6 +79,8 @@ const SpaceInput = z.object({
   name: z.string().trim().min(1).max(60),
   purpose: z.enum(SPACE_PURPOSES),
 });
+const NewPlanInput = z.object({ goal: PlanInput.goal });
+const PlanEditsInput = z.object({ edits: z.array(PlanEdit).min(1).max(100) });
 const SettleInput = z.object({ use: z.enum(["new", "old"]) });
 const AskedInput = z.object({ id: z.string() });
 const TickInput = z.object({ id: z.string(), done: z.boolean() });
@@ -170,6 +173,7 @@ function trySchedule(save: () => unknown) {
 
 const EditsInput = z.object({ edits: z.array(Edit).min(1).max(50) });
 const UndoInput = z.object({ changes: z.array(z.string()).min(1).max(50) });
+const badPlan = () => Response.json({ error: "That does not fit in a plan." }, { status: 400 });
 const badTable = () =>
   Response.json({ error: "That could not be saved. Check what you filled in." }, { status: 400 });
 
@@ -349,6 +353,17 @@ export function serve({
       return Response.json({ id });
     } catch (error) {
       if (!(error instanceof TableError)) throw error;
+      return Response.json({ error: error.message }, { status: 409 });
+    }
+  };
+
+  const tryPlan = (spaceId: string, save: () => string) => {
+    try {
+      const id = save();
+      turns.publishPlans(spaceId);
+      return Response.json({ id });
+    } catch (error) {
+      if (!(error instanceof PlanError)) throw error;
       return Response.json({ error: error.message }, { status: 409 });
     }
   };
@@ -808,15 +823,27 @@ export function serve({
           return new Response(null, { status: 204 });
         }),
       },
-      "/api/spaces/:id/roadmap/tick": {
+      "/api/spaces/:id/plans": {
         POST: inSpace(async (space, req) => {
-          const tick = TickInput.safeParse(await req.json().catch(() => null));
-          return tick.success && store.tickTasks(space.id, [tick.data.id], tick.data.done).length
-            ? new Response(null, { status: 204 })
-            : notFound();
+          const input = NewPlanInput.safeParse(await req.json().catch(() => null));
+          if (!input.success) return badPlan();
+          return tryPlan(space.id, () => {
+            const stages = [{ id: crypto.randomUUID().slice(0, 8), name: "", tasks: [] }];
+            return store.addPlan(space.id, { ...input.data, learning: false, stages }).id;
+          });
         }),
       },
-      "/api/spaces/:id/roadmap/asked": {
+      "/api/spaces/:id/plans/tick": {
+        POST: inSpace(async (space, req) => {
+          const input = TickInput.safeParse(await req.json().catch(() => null));
+          if (!input.success) return notFound();
+          const { id, done } = input.data;
+          if (!store.tickTasks(space.id, [id], done).length) return notFound();
+          turns.publishPlans(space.id);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/plans/asked": {
         POST: inSpace(async (space, req) => {
           const input = AskedInput.safeParse(await req.json().catch(() => null));
           return input.success && store.stopAsking(space.id, input.data.id)
@@ -824,12 +851,27 @@ export function serve({
             : notFound();
         }),
       },
-      "/api/spaces/:id/roadmap/settle": {
-        POST: inSpace(async (space, req) => {
-          const input = SettleInput.safeParse(await req.json().catch(() => null));
-          return input.success && store.settleRoadmap(space.id, input.data.use)
-            ? new Response(null, { status: 204 })
-            : notFound();
+      "/api/spaces/:id/plans/:plan/:action": {
+        POST: inSpace(async (space, req, params) => {
+          const id = params.plan!;
+          const body: unknown = await req.json().catch(() => null);
+          if (params.action === "edit") {
+            const input = PlanEditsInput.safeParse(body);
+            if (!input.success) return badPlan();
+            return tryPlan(space.id, () => store.editPlan(space.id, id, input.data.edits, true).id);
+          }
+          const settle = SettleInput.safeParse(body);
+          const done =
+            params.action === "delete"
+              ? store.deletePlan(space.id, id)
+              : params.action === "restore"
+                ? store.restorePlan(space.id, id)
+                : params.action === "settle" &&
+                  settle.success &&
+                  store.settlePlan(space.id, id, settle.data.use);
+          if (!done) return notFound();
+          turns.publishPlans(space.id);
+          return new Response(null, { status: 204 });
         }),
       },
       "/api/spaces/:id/inbox/dismiss": {

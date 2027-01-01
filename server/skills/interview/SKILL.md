@@ -92,7 +92,7 @@ Do this in the same answer:
 | Learn    | Yes, research my roadmap | Use the roadmap skill to the end. Never make the roadmap from memory                       |
 | Research | Yes, start the research  | Use the deep-research skill on the question you agreed on                                  |
 | Decide   | Yes, compare them        | Look up the facts for each option, show_comparison, then say what you would choose and why |
-| Build    | Yes, give me step one    | Save what done looks like with save_note, then show_steps for the first step only          |
+| Build    | Yes, give me step one    | Make a plan to what done looks like with set_plan, then show_steps for its first task      |
 | Create   | Yes, show me a first try | Show a rough version, or two or three different directions, and ask which one is closest   |
 | General  | Yes, start               | Start with what they wanted today                                                          |
 

@@ -2,7 +2,7 @@ import type { Practice } from "./exercises.ts";
 import type { Card } from "./cards.ts";
 import type { Vacancy } from "./jobs.ts";
 import type { Schedule } from "./schedule.ts";
-import type { Roadmap, Stuck } from "./roadmap.ts";
+import type { Plan, Stuck } from "./plans.ts";
 import type { Teaching } from "./teaching.ts";
 import type { Table } from "./tables.ts";
 import type { SpacePurpose } from "./space-purpose.ts";
@@ -227,7 +227,8 @@ export type SpaceEvent =
   | { queue: Queue }
   | { workers: Worker[] }
   | { jobs: Vacancy[]; schedules: Schedule[] }
-  | Pick<SpaceView, "tables" | "deletedTables">;
+  | Pick<SpaceView, "tables" | "deletedTables">
+  | Pick<SpaceView, "plans" | "deletedPlans" | "stuck">;
 
 export const MAX_RULES = 4_000;
 export const MAX_FACT = 200;
@@ -254,7 +255,9 @@ export type SpaceView = {
   deleted: Source[];
   /** Extra finds that wait for the user, newest first. */
   inbox: Find[];
-  roadmap: Roadmap | null;
+  /** The newest first. */
+  plans: Plan[];
+  deletedPlans: Pick<Plan, "id" | "goal">[];
   /** Set when it is time to ask whether the user is stuck. */
   stuck: Stuck | null;
   teaching: Teaching | null;
@@ -288,7 +291,7 @@ export type SpaceSummary = {
   /** A few sources with a picture, newest first. */
   covers: Pick<Source, "id" | "spaceId">[];
   inbox: number;
-  roadmap: Roadmap | null;
+  plans: Plan[];
   usedAt: string | null;
   /** What ran by itself and was not seen yet. */
   unseen: string[];
