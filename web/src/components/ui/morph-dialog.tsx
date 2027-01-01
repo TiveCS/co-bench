@@ -130,11 +130,11 @@ export function MorphDialogContent({ className, width = 420, closeLabel = "Close
               }
               className={cn(contained ? "absolute" : "fixed", "inset-0 z-(--z-overlay) bg-overlay")}
             />
-            <Dialog.Viewport className={cn(contained ? "absolute" : "fixed", "inset-0 z-(--z-dialog) grid place-items-center p-4")}>
+            <Dialog.Viewport className={cn(contained ? "absolute" : "fixed", "inset-0 z-(--z-dialog) grid place-items-center overflow-y-auto overscroll-contain p-4")}>
               <Dialog.Popup
                 ref={popupRef}
                 initialFocus={popupRef}
-                className={cn("relative flex max-h-full w-full min-w-0 flex-col text-fg outline-none", className)}
+                className={cn("relative flex w-full min-w-0 flex-col text-fg outline-none", className)}
                 style={{ maxWidth: width }}
                 {...rest}
               >
@@ -148,11 +148,11 @@ export function MorphDialogContent({ className, width = 420, closeLabel = "Close
                 />
                 <div className="relative flex min-h-0 flex-col p-1.5">{children}</div>
                 {/* Last in the DOM so Tab reaches the content first; first thing the eye finds, over the image. */}
-                <MorphDialogFade className="absolute right-3.5 top-3.5">
+                <MorphDialogFade className="pointer-events-none absolute inset-y-3.5 right-3.5">
                   <Dialog.Close
                     aria-label={closeLabel}
                     className={cn(
-                      "relative grid size-7 place-items-center rounded-full border border-line-2 bg-raised/90 text-fg-2 shadow-[var(--shadow)] outline-none",
+                      "pointer-events-auto sticky top-3.5 grid size-7 place-items-center rounded-full border border-line-2 bg-raised/90 text-fg-2 shadow-[var(--shadow)] outline-none",
                       "transition-[background-color,color,scale] duration-150 hover:bg-hover hover:text-fg active:scale-[0.92] active:duration-75",
                       "focus-visible:outline-solid focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-fg-3",
                       "before:absolute before:-inset-2 before:content-[''] pointer-fine:before:hidden",

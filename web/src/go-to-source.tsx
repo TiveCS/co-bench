@@ -1,15 +1,21 @@
 import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { createContext, use } from "react";
 import { Button } from "@/components/ui/button";
-import type { Source } from "../../shared/types.ts";
+import type { Source, Subject } from "../../shared/types.ts";
 
-/** Opens the library at a source, in its folder. */
-export const GoToSource = createContext<((id: string) => void) | null>(null);
+/** What a source can do from the space that is open. Null on "All spaces", where there is no library and no chat. */
+export const FromHere = createContext<{
+  spaceId: string;
+  /** Opens the library at a source, in its folder. */
+  goTo: (id: string) => void;
+  /** Asks the agent in the chat, and closes what is in front of it. */
+  onAsk: (question: string, about: Subject[], skill?: string) => void;
+} | null>(null);
 
 /** Says where a saved thing is, and leads there. */
 export function WhereButton({ source, onGo }: { source: Source; onGo?: () => void }) {
-  const go = use(GoToSource);
-  if (!go) return null;
+  const here = use(FromHere);
+  if (!here) return null;
   const where = source.folder ?? "Library";
   return (
     <Button
@@ -19,7 +25,7 @@ export function WhereButton({ source, onGo }: { source: Source; onGo?: () => voi
       leadingIcon={<FolderOpenIcon size={16} className="shrink-0" />}
       onClick={() => {
         onGo?.();
-        go(source.id);
+        here.goTo(source.id);
       }}
     >
       <span className="block truncate">{where}</span>

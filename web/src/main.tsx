@@ -72,7 +72,7 @@ import { Cards, type OpenSource } from "./cards.tsx";
 import { SpaceMenu } from "./space-menu.tsx";
 import { PurposeList } from "./space-purpose.tsx";
 import { chapterOf, Chapters, DayStart } from "./chapters.tsx";
-import { GoToSource, WhereButton } from "./go-to-source.tsx";
+import { FromHere, WhereButton } from "./go-to-source.tsx";
 import { ModelChoice, useChoice, withGemini } from "./choice.tsx";
 import { GeminiSignIn, useSigningIn } from "./gemini-sign-in.tsx";
 import { useDraft } from "./draft.ts";
@@ -1180,6 +1180,20 @@ function SpaceScreen({
     onDismiss: (w: Worker) => change(api.worker(space.id, w.id, "dismiss")),
     onReport: setReport,
   };
+  const fromHere = {
+    spaceId: space.id,
+    goTo: goToSource,
+    onAsk: (question: string, about: Subject[], use?: string) => {
+      setLibrary(null);
+      setReading(null);
+      const on = skills.skills.find((s) => s.enabled && s.name === use)?.name ?? null;
+      void ask(
+        question,
+        about.map((s) => tagOf(space.id, s)),
+        on,
+      );
+    },
+  };
   const openSource: OpenSource = (id) => {
     const source = view?.sources.find((s) => s.id === id);
     if (source?.hasCopy) return () => setReading(source);
@@ -1402,7 +1416,7 @@ function SpaceScreen({
   );
 
   return (
-    <GoToSource value={goToSource}>
+    <FromHere value={fromHere}>
       <AskAbout value={askAbout}>
         <div className="flex h-dvh flex-col bg-page text-fg">
           <header className="flex items-center justify-between gap-3 px-4 py-3">
@@ -1663,6 +1677,23 @@ function SpaceScreen({
                               onNext={() => void answer(draft.trim(), attached, questions.picked)}
                               onSkip={() => void answer("", attached, [])}
                               onBack={() => setDraft(questions.onBack())}
+                              spaceId={space.id}
+                              onPhoto={(files) =>
+                                void answer(
+                                  [draft.trim(), "Look at my photo"].filter(Boolean).join(", "),
+                                  [
+                                    ...attached,
+                                    ...files.map((file) => ({
+                                      id: `photo-${file.name}-${file.lastModified}`,
+                                      name: file.name,
+                                      size: file.size,
+                                      type: file.type,
+                                      file,
+                                    })),
+                                  ],
+                                  questions.picked,
+                                )
+                              }
                             />
                           </Arrive>
                         )}
@@ -1857,7 +1888,7 @@ function SpaceScreen({
           <SavedCopy source={reading} onClose={() => setReading(null)} />
         </div>
       </AskAbout>
-    </GoToSource>
+    </FromHere>
   );
 }
 

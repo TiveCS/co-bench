@@ -606,6 +606,32 @@ const moving = (): PlanInput => ({
 
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
+const badBox = (sides: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"><path d="M60 70h100v100H60z${sides}" fill="none" stroke="#222" stroke-width="4"/></svg>`;
+const UNCLEAR: Card = {
+  kind: "questions",
+  questions: [
+    {
+      text: "Which one looks most like yours?",
+      several: false,
+      photo: true,
+      options: [
+        {
+          name: "The back is too small",
+          hint: "",
+          drawing: badBox("M60 70l90-30h50v60l-40 70M160 70l40-30"),
+        },
+        {
+          name: "It looks flat",
+          hint: "",
+          drawing: badBox("M60 70l12-10h100v100l-12 10M160 70l12-10"),
+        },
+        { name: "I am not sure", hint: "Then we try something smaller" },
+      ],
+    },
+  ],
+};
+
 /** Every code signs in, except "wrong". */
 function pretendGoogle(): GeminiAccount {
   let signedIn = true;
@@ -963,6 +989,28 @@ export const standIn = (pause = 700): Agent => ({
         ),
       );
       return write("You can use these now. Watch how you say sorry at work.");
+    }
+    if (skill === "still-unclear") {
+      await step();
+      tools.card(UNCLEAR);
+      return write("Draw one box in a minute, without fixing anything.");
+    }
+    if (question.startsWith("Which of my saved sources go with this one?")) {
+      const id = about[0]!.text.match(/id ([\w-]+)/)![1]!;
+      const others = (JSON.parse(tools.list()) as { sources: { id: string }[] }).sources.filter(
+        (s) => s.id !== id,
+      );
+      for (const one of [id, ...others.map((s) => s.id)]) tools.read(one);
+      tools.linkSources(
+        others.map((other, i) => ({
+          id,
+          other: other.id,
+          kind: i ? "first" : "same",
+          onThis: "Clearer about the thumb. Skips the wrist.",
+          onOther: "Clearer about the wrist. Skips the thumb.",
+        })),
+      );
+      return write("I linked them.");
     }
     if (about.length && !question.startsWith("I'm stuck")) {
       await step();

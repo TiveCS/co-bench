@@ -105,11 +105,21 @@ export const QuestionsInput = {
           .describe("True when more than one option can be right, so the user can pick several"),
         options: z
           .array(
-            z.object({ name: z.string().min(1).max(40), hint: z.string().max(120).default("") }),
+            z.object({
+              name: z.string().min(1).max(40),
+              hint: z.string().max(120).default(""),
+              drawing: Drawing,
+              sourceId: SourceId,
+              picture: z.number().int().min(1).optional().describe("Which picture in that source"),
+            }),
           )
           .min(2)
           .max(5)
           .describe('Leave out "Other". The page always adds a way to type an own answer'),
+        photo: z
+          .boolean()
+          .optional()
+          .describe("True when a photo of the user's own work would answer this better"),
         pick: z
           .array(z.string())
           .optional()
@@ -235,7 +245,9 @@ export function problem(
         ? card.parts
         : card.kind === "exercises"
           ? card.items
-          : [];
+          : card.kind === "questions"
+            ? card.questions.flatMap((q) => q.options)
+            : [];
   const missing = shown.find((s) => s.sourceId && !hasPicture(s.sourceId, s.picture));
   if (missing)
     return `Source ${missing.sourceId} is not in the library or has no ${missing.picture ? `picture:${missing.picture}` : "picture"}. Leave it out.`;

@@ -26,6 +26,7 @@ import { LightboxTrigger } from "@/components/ui/lightbox";
 import { AskAboutButton } from "./subjects.tsx";
 import { api } from "./api.ts";
 import { WhereButton } from "./go-to-source.tsx";
+import { pictureOf } from "./picture-of.ts";
 import { PictureViewer } from "./pictures.tsx";
 import { depths } from "./depths.ts";
 import { Markdown } from "./markdown.tsx";
@@ -216,15 +217,6 @@ function Panel({
     </section>
   );
 }
-
-/** A picture drawn by the agent runs as an image, so nothing inside it can act on the page. */
-const pictureOf = (
-  spaceId: string,
-  { drawing, sourceId, picture }: { drawing?: string; sourceId?: string; picture?: number },
-) =>
-  drawing
-    ? `data:image/svg+xml,${encodeURIComponent(drawing)}`
-    : sourceId && api.picture(spaceId, sourceId, picture);
 
 /** A drawing says its own shape, so it gets a box that fits it before it is there. */
 const shapeOf = (drawing?: string) => {

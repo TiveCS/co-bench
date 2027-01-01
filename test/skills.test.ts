@@ -52,10 +52,17 @@ test("built-in skills are there from the start and stay off once turned off", ()
     "interview",
     "job-research",
     "roadmap",
+    "still-unclear",
     "wide-research",
   ]);
   skills.enable("deep-research", false);
-  expect(open().enabled()).toEqual(["interview", "job-research", "roadmap", "wide-research"]);
+  expect(open().enabled()).toEqual([
+    "interview",
+    "job-research",
+    "roadmap",
+    "still-unclear",
+    "wide-research",
+  ]);
   expect(() => skills.remove("deep-research")).toThrow("Turn it off");
 });
 
@@ -81,6 +88,7 @@ test("adding a skill brings its own files but no hooks, tools or commands", asyn
     "job-research",
     "quiz",
     "roadmap",
+    "still-unclear",
     "wide-research",
   ]);
   const saved = readFileSync(join(dir, "skills/quiz/SKILL.md"), "utf8");

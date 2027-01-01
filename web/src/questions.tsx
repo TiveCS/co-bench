@@ -1,12 +1,14 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { CameraIcon } from "@phosphor-icons/react/dist/csr/Camera";
 import { ArrowRightIcon } from "@phosphor-icons/react/dist/csr/ArrowRight";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Card, CardOf } from "../../shared/cards.ts";
 import type { Turn } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
 import { CheckboxCard, CheckboxCardGroup } from "@/components/ui/checkbox-card";
 import { PresenceSwap } from "@/components/ui/presence-swap";
 import type { PromptAttachment } from "@/components/ui/prompt-input";
+import { pictureOf } from "./picture-of.ts";
 import { RadioCard, RadioCardGroup } from "@/components/ui/radio-card";
 
 /** Options and own words can go together. With neither, the question was skipped. */
@@ -127,6 +129,8 @@ export function Questions({
   onNext,
   onSkip,
   onBack,
+  onPhoto,
+  spaceId,
 }: Omit<NonNullable<ReturnType<typeof useQuestions>>, "onBack"> & {
   /** Something is written in the prompt box, which counts as an answer too. */
   typed: boolean;
@@ -135,14 +139,40 @@ export function Questions({
   onNext: () => void;
   onSkip: () => void;
   onBack: () => void;
+  /** Answers with pictures of the user's own work. */
+  onPhoto: (files: File[]) => void;
+  spaceId: string;
 }) {
   const onPick = (names: string[]) => {
     pick(names);
     if (names.includes(OWN) && !picked.includes(OWN)) onType();
   };
+  const withPictures = question.options.some((o) => o.drawing || o.sourceId);
+  const layout = withPictures
+    ? "h-full flex-col [&>span:last-child]:w-full [&>span:last-child]:flex-none"
+    : undefined;
+  const below = (option: CardOf<"questions">["questions"][number]["options"][number]) => {
+    const src = pictureOf(spaceId, option);
+    return (
+      (src || option.hint) && (
+        <span className="block text-[14px]">
+          {src && (
+            <img
+              src={src}
+              alt=""
+              className="my-1.5 h-28 w-full rounded-lg bg-white object-contain p-1"
+            />
+          )}
+          {option.hint}
+        </span>
+      )
+    );
+  };
+  const photo = useRef<HTMLInputElement>(null);
   const own = {
     value: OWN,
-    title: <span className="text-[16px]">Type my own answer</span>,
+    className: layout,
+    title: <span className="text-[16px] whitespace-normal">Type my own answer</span>,
     description: <span className="text-[14px]">In the box at the bottom</span>,
   };
   if (!isOpen)
@@ -174,17 +204,18 @@ export function Questions({
           {question.several ? (
             <CheckboxCardGroup
               aria-label={question.text}
-              columns={1}
+              columns={withPictures ? 2 : 1}
               value={picked}
               onValueChange={onPick}
             >
-              {question.options.map(({ name, hint }) => (
+              {question.options.map((option) => (
                 <CheckboxCard
-                  key={name}
-                  value={name}
-                  title={<span className="text-[16px] whitespace-normal">{name}</span>}
-                  badge={question.pick?.includes(name) ? "My pick" : undefined}
-                  description={hint ? <span className="text-[14px]">{hint}</span> : undefined}
+                  key={option.name}
+                  value={option.name}
+                  className={layout}
+                  title={<span className="text-[16px] whitespace-normal">{option.name}</span>}
+                  badge={question.pick?.includes(option.name) ? "My pick" : undefined}
+                  description={below(option) || undefined}
                 />
               ))}
               <CheckboxCard {...own} />
@@ -192,16 +223,18 @@ export function Questions({
           ) : (
             <RadioCardGroup
               aria-label={question.text}
+              className={withPictures ? "grid-cols-2" : undefined}
               value={picked[0] ?? ""}
               onValueChange={(name) => onPick([name])}
             >
-              {question.options.map(({ name, hint }) => (
+              {question.options.map((option) => (
                 <RadioCard
-                  key={name}
-                  value={name}
-                  title={<span className="text-[16px]">{name}</span>}
-                  badge={question.pick?.includes(name) ? "My pick" : undefined}
-                  description={hint && <span className="text-[14px]">{hint}</span>}
+                  key={option.name}
+                  value={option.name}
+                  className={layout}
+                  title={<span className="text-[16px] whitespace-normal">{option.name}</span>}
+                  badge={question.pick?.includes(option.name) ? "My pick" : undefined}
+                  description={below(option) || undefined}
                 />
               ))}
               <RadioCard {...own} />
@@ -228,6 +261,26 @@ export function Questions({
         >
           {number === total ? "Send" : "Next"}
         </Button>
+        {question.photo && (
+          <>
+            <Button leadingIcon={<CameraIcon size={16} />} onClick={() => photo.current?.click()}>
+              Show a photo instead
+            </Button>
+            <input
+              ref={photo}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              aria-label="A photo of your own work"
+              onChange={(e) => {
+                const photos = [...(e.target.files ?? [])];
+                e.target.value = "";
+                if (photos.length) onPhoto(photos);
+              }}
+            />
+          </>
+        )}
         {number > 1 && (
           <Button variant="ghost" leadingIcon={<ArrowLeftIcon size={16} />} onClick={onBack}>
             Back

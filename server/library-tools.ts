@@ -25,6 +25,7 @@ import {
   type Verdict,
   waitsForAgent,
 } from "../shared/exercises.ts";
+import { LINK_NAMES, type LinkKind } from "../shared/links.ts";
 import { strokesOf } from "./strokes.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import { pdfPage, type Reader } from "./reader.ts";
@@ -68,6 +69,14 @@ export type NoteInput = Omit<SaveInput, "url"> & { text: string; id?: string };
 
 export type CardInput = Omit<SaveInput, "url" | "title"> & { id: string; replaces?: string };
 
+export type LinkInput = {
+  id: string;
+  other: string;
+  kind: LinkKind;
+  onThis: string;
+  onOther: string;
+};
+
 export type FileInput = Omit<SaveInput, "url"> & { id: string; text: string };
 
 const TASKS_TOLD = 12;
@@ -82,6 +91,8 @@ export class LibraryTools {
   /** Sources the answer shows as cards. */
   readonly shown = new Map<string, Source>();
   #plansShown = new Set<string>();
+  /** What was opened during this answer, so nothing is said about a source that was not read. */
+  #opened = new Set<string>();
   #store: Store;
   #reader: Reader;
   #spaceId: string;
@@ -153,6 +164,7 @@ export class LibraryTools {
       return `This PDF has ${source.pages} pages, and they are pictures without text. Look at one with picture set to its page number.`;
     if (text === null)
       return "Only the link was saved for this source. You have not read it, so do not describe what is inside.";
+    this.#opened.add(id);
     const start = from.page === undefined ? (from.start ?? 0) : startOfPage(text, from.page);
     if (start === undefined)
       throw new Error(`"${source.title}" has ${source.pages ?? "no"} pages, and no ${from.page}.`);
@@ -249,6 +261,33 @@ export class LibraryTools {
     return `Saved with id ${kept.id}. The user sees that on the card.`;
   }
 
+  /** Says how sources go together. Both have to be read first, because a title does not tell how clear a lesson is. */
+  linkSources(links: LinkInput[], userAsked = false): string {
+    for (const { id, other } of links) {
+      if (id === other) throw new Error("A source cannot be linked to itself.");
+      for (const source of [id, other].map((one) => this.#requireHere(one)))
+        if (!this.#opened.has(source.id))
+          throw new Error(
+            `Nothing was linked. You have not read "${source.title}" (${source.id}) during this answer. Open it with read_source first, or leave it out.`,
+          );
+    }
+    const refused = links.filter(
+      ({ id, other, kind, onThis, onOther }) =>
+        !this.#store.link(
+          this.#spaceId,
+          { fromId: id, toId: other, kind, onFrom: onThis, onTo: onOther },
+          userAsked,
+        ),
+    );
+    if (refused.length < links.length)
+      this.#onStep({ kind: "organize", detail: `${links.length - refused.length} linked` });
+    return `${links.length - refused.length} linked. The user sees them when they open a source.${
+      refused.length
+        ? ` The user removed these links before, so they stay off: ${refused.map((l) => `${l.id} and ${l.other}`).join(", ")}.`
+        : ""
+    }`;
+  }
+
   /** Puts sources that other spaces saved in this library too. */
   add(ids: string[], folder: string): string {
     const sources = ids.map((id) => this.#require(id));
@@ -328,6 +367,7 @@ export class LibraryTools {
   /** A saved picture of the user's own, or one inside a saved page, so the agent can look at it. */
   async picture(id: string, number?: number): Promise<Image | null> {
     const source = this.#require(id);
+    if (number || source.kind === "image") this.#opened.add(id);
     if (number) {
       const image = await this.#store.picture(source, number);
       if (!image)
@@ -366,8 +406,19 @@ export class LibraryTools {
         text: `A passage from ${named ? place + named : "this conversation"}:${gone}\n"""\n${text}\n"""`,
       };
     if (!named) return { title, image, text: `"${title}".${gone}` };
-    if (kind === "source")
-      return { title, image, text: `The source ${named}.${shows || " Open it with read_source."}` };
+    if (kind === "source") {
+      const links = this.#store
+        .links(this.#spaceId, source!)
+        .map(
+          (l) => `\n- ${LINK_NAMES[l.side]}: "${l.source.title}", id ${l.source.id}. ${l.reason}`,
+        );
+      const goesWith = links.length ? `\nIt is linked to:${links.join("")}` : "";
+      return {
+        title,
+        image,
+        text: `The source ${named}.${shows || " Open it with read_source."}${goesWith}`,
+      };
+    }
     const what = place || (number ? `picture:${number} of ` : "the cover of ");
     return {
       title,

@@ -241,6 +241,68 @@ test("a kept card is shown by the first picture in it", async () => {
   expect((await store.image(borrowed))!.type).toBe("image/png");
 });
 
+test("sources are linked once they were read, and a link the user removed stays off", () => {
+  const save = (title: string) =>
+    store.saveSource(space, source({ title, url: `https://example.com/${title}` }));
+  const [why, how] = [save("why"), save("how")];
+  const agent = () =>
+    new LibraryTools(
+      store,
+      () => Promise.reject(new Error("no web")),
+      space,
+      () => {},
+    );
+  const link = {
+    id: how.id,
+    other: why.id,
+    kind: "steps" as const,
+    onThis: "Says why",
+    onOther: "One line at a time",
+  };
+  const tools = agent();
+  expect(() => tools.linkSources([link])).toThrow("You have not read");
+  tools.read(how.id);
+  tools.read(why.id);
+  tools.linkSources([link]);
+  const seen = (s: typeof why) =>
+    store.links(space, s).map((l) => [l.side, l.source.title, l.reason]);
+  expect(seen(why)).toEqual([["steps", "how", "One line at a time"]]);
+  expect(seen(how)).toEqual([["why", "why", "Says why"]]);
+
+  // Said again the other way around, it is still one link.
+  tools.linkSources([{ ...link, id: why.id, other: how.id, kind: "first" }]);
+  expect(seen(how)).toEqual([["before", "why", "One line at a time"]]);
+
+  store.removeLink(space, how.id, why.id, true);
+  expect(seen(how)).toEqual([]);
+  expect(tools.linkSources([link])).toContain("The user removed these links before");
+  expect(seen(how)).toEqual([]);
+  tools.linkSources([link], true);
+  expect(seen(how)).toHaveLength(1);
+
+  // A deleted source takes its links off the page, and brings them back.
+  store.remove(space, why.id);
+  expect(seen(how)).toEqual([]);
+  store.restore(space, why.id);
+  expect(seen(how)).toHaveLength(1);
+});
+
+test("a kept card says what it was made from, and that source says where it is used", () => {
+  const image = { bytes: new Uint8Array([1]), type: "image/png" };
+  const lesson = store.saveSource(space, { ...source({ title: "Lesson" }), image });
+  const turn = startTurn(store, space, "how?", []);
+  const steps = [1, 2].map((n) => ({ title: `Line ${n}`, text: "Draw it", sourceId: lesson.id }));
+  const id = store.addCard(turn, { kind: "steps", title: "Head", steps });
+  const card = store.keepCard(space, id, { reason: "R", labels: [], folder: null })!;
+  const reason = "Shown in step 1, Line 1; step 2, Line 2";
+  expect(store.links(space, card)).toMatchObject([
+    { side: "madeFrom", source: { id: lesson.id }, reason },
+  ]);
+  expect(store.links(space, lesson)).toMatchObject([
+    { side: "usedIn", source: { id: card.id }, reason },
+  ]);
+});
+
 test("the library survives a restart, and an unfinished answer is marked as stopped", () => {
   store.saveSource(space, source({}));
   startTurn(store, space, "Hello?");
@@ -819,7 +881,7 @@ test("a space made before purposes existed is for learning", () => {
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL); ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; PRAGMA user_version = 10;",
+    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL); ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; DROP TABLE links; PRAGMA user_version = 10;",
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();
@@ -847,7 +909,7 @@ test("Gemini answers from before its reused tokens were counted right are put ri
   store.close();
   const db = new Database(join(dir, "library.db"));
   db.exec(
-    "DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE workers DROP COLUMN team; ALTER TABLE workers DROP COLUMN claims; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL); PRAGMA user_version = 23",
+    "DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE workers DROP COLUMN team; ALTER TABLE workers DROP COLUMN claims; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; DROP TABLE links; DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL); PRAGMA user_version = 23",
   );
   db.close();
   const read = () => store.turns(space).map((t) => t.usage!.tokens!.read);
@@ -1127,7 +1189,10 @@ test("repeats from before they could be monthly keep their days and time", () =>
      DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL);
      INSERT INTO schedules (id, spaceId, title, brief, zone, paused, main, days, time)
        VALUES ('s', '${space}', 'Jobs', 'Find jobs', 'Asia/Tokyo', 0, '{}', '[1,4]', '07:30');
-     PRAGMA user_version = 26`.replaceAll("TEXT NOT NULL", "TEXT NOT NULL DEFAULT ''"),
+     DROP TABLE links; PRAGMA user_version = 26`.replaceAll(
+      "TEXT NOT NULL",
+      "TEXT NOT NULL DEFAULT ''",
+    ),
   );
   db.close();
   store = new Store(dir);
@@ -1145,7 +1210,7 @@ test("a roadmap from before plans becomes the first plan, with its ticks and its
       { name: "Lines", result: "R", tasks: [{ id: `t-${goal}`, title: "Line", how: "H", done }] },
     ],
   });
-  db.exec(`DROP TABLE plans; PRAGMA user_version = 30;
+  db.exec(`DROP TABLE plans; DROP TABLE links; PRAGMA user_version = 30;
     CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL)`);
   db.query("INSERT INTO roadmaps VALUES (?, ?, ?)").run(
     space,

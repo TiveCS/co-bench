@@ -1,3 +1,4 @@
+import type { SourceLink } from "../../shared/links.ts";
 import type { Reply } from "../../shared/exercises.ts";
 import type { PlanEdit } from "../../shared/plans.ts";
 import type { Edit, NewColumn } from "../../shared/tables.ts";
@@ -262,6 +263,10 @@ export const api = {
   keepCard: (turn: Turn, at: number) =>
     call<void>(`/spaces/${turn.spaceId}/cards/${turn.id}:${at}/keep`, {}),
   card: (s: Source) => call<KeptCard>(`${sourcePath(s)}/card`),
+  links: (spaceId: string, sourceId: string) =>
+    call<SourceLink[]>(`/spaces/${spaceId}/sources/${sourceId}/links`),
+  removeLink: (spaceId: string, sourceId: string, other: string, removed: boolean) =>
+    call<void>(`/spaces/${spaceId}/sources/${sourceId}/links`, { other, removed }),
   claims: (s: Source) => call<Claim[]>(`${sourcePath(s)}/claims`),
   text: async (s: Source) => {
     const res = await send(`/api${sourcePath(s)}/text`);

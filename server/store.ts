@@ -46,6 +46,7 @@ import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import { type JobInput, jobKey, type JobStatus, type Vacancy } from "../shared/jobs.ts";
 import type { Schedule, When } from "../shared/schedule.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
+import { LINK_SIDES, type LinkKind, SIDES, type SourceLink } from "../shared/links.ts";
 import { asText, type Card, type CardOf, type KeptCard, type SelfReview } from "../shared/cards.ts";
 import {
   isDue,
@@ -106,6 +107,14 @@ type SourceRow = Omit<Source, "labels" | "here" | "hasCopy" | "hasImage" | "pict
   pictures: string;
   hasCopy: number;
   imageType: string | null;
+};
+type Link = {
+  fromId: string;
+  toId: string;
+  kind: LinkKind;
+  /** What the second source adds, for who reads the first one. And the other way around. */
+  onFrom: string;
+  onTo: string;
 };
 type AttachmentRow = Omit<Attachment, "image"> & { width: number | null; height: number | null };
 type WorkerRow = Omit<Worker, "steps" | "usage" | "dismissed" | "model"> & {
@@ -591,6 +600,18 @@ export class Store {
         }
         this.#db.exec("DROP TABLE roadmaps; PRAGMA user_version = 31");
       })();
+    // A removed link keeps its row, so the agent does not make it again.
+    if (version < 32)
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE links (
+          spaceId TEXT NOT NULL REFERENCES spaces(id), fromId TEXT NOT NULL REFERENCES sources(id),
+          toId TEXT NOT NULL REFERENCES sources(id), kind TEXT NOT NULL, onFrom TEXT NOT NULL, onTo TEXT NOT NULL,
+          removed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (spaceId, fromId, toId)
+        );
+        PRAGMA user_version = 32;
+        COMMIT;
+      `);
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -727,6 +748,7 @@ export class Store {
         "vacancies",
         "schedules",
         "practice",
+        "links",
       ])
         this.#db.query(`DELETE FROM ${table} WHERE spaceId = ?`).run(id);
       this.#db
@@ -1308,6 +1330,7 @@ export class Store {
       )
       .all(...values) as { id: string; spaceId: string; pictures: number }[];
     for (const { id, spaceId, pictures } of gone) {
+      this.#db.query("DELETE FROM links WHERE ? IN (fromId, toId)").run(id);
       this.#db.query("DELETE FROM sources WHERE id = ?").run(id);
       const inside = Array.from({ length: pictures }, (_, i) => `picture-${i + 1}`);
       for (const kind of ["md", "image", "original", ...inside])
@@ -1714,6 +1737,86 @@ export class Store {
       if (image) return image;
     }
     return null;
+  }
+
+  /** What goes with a source in this library: what the agent linked, and what saved cards were made from. */
+  links(spaceId: string, source: Source): SourceLink[] {
+    const made = this.#db
+      .query("SELECT * FROM links WHERE spaceId = ? AND removed = 0 AND ? IN (fromId, toId)")
+      .all(spaceId, source.id) as Link[];
+    const linked = made.flatMap(({ fromId, toId, kind, onFrom, onTo }): SourceLink[] => {
+      const isFrom = fromId === source.id;
+      const other = this.source(spaceId, isFrom ? toId : fromId);
+      const [from, to] = SIDES[kind];
+      return other?.here
+        ? [{ side: isFrom ? from : to, source: other, reason: isFrom ? onFrom : onTo }]
+        : [];
+    });
+    const facts = [
+      ...this.#madeFrom(spaceId, source),
+      ...this.#find(
+        spaceId,
+        `shelves.sourceId IS NOT NULL AND s.id IN (SELECT c.id FROM sources c, json_tree(c.card) AS part
+          WHERE c.card IS NOT NULL AND part.key = 'sourceId' AND part.value = $value)`,
+        source.id,
+      ).flatMap((card) =>
+        this.#madeFrom(spaceId, card)
+          .filter((f) => f.source.id === source.id)
+          .map((f): SourceLink => ({ side: "usedIn", source: card, reason: f.reason })),
+      ),
+    ];
+    // What the agent says about two sources tells more than that one uses the other.
+    return [
+      ...linked,
+      ...facts.filter((f) => !linked.some((l) => l.source.id === f.source.id)),
+    ].toSorted((a, b) => LINK_SIDES.indexOf(a.side) - LINK_SIDES.indexOf(b.side));
+  }
+
+  /** The sources a kept card shows, with the parts that show them. */
+  #madeFrom(spaceId: string, source: Source): SourceLink[] {
+    const card = this.keptCard(source);
+    const parts =
+      card?.kind === "steps"
+        ? card.steps.map((s, i) => ({ id: s.sourceId, name: `step ${i + 1}, ${s.title}` }))
+        : card?.kind === "map"
+          ? card.parts.map((p) => ({ id: p.sourceId, name: p.name }))
+          : [];
+    return [...Map.groupBy(parts, (p) => p.id)].flatMap(([id, its]) => {
+      const from = id && id !== source.id ? this.source(spaceId, id) : null;
+      const names = its.map((p) => p.name).join("; ");
+      return from?.here ? [{ side: "madeFrom", source: from, reason: `Shown in ${names}` }] : [];
+    });
+  }
+
+  /** Two sources have one link at most, so a new one takes the place of the old. False when the user removed it. */
+  link(spaceId: string, link: Link, evenIfRemoved: boolean): boolean {
+    const { fromId, toId, kind, onFrom, onTo } = link;
+    const pair = "spaceId = $space AND $a IN (fromId, toId) AND $b IN (fromId, toId)";
+    const ids = { $space: spaceId, $a: fromId, $b: toId };
+    return this.#db.transaction(() => {
+      const old = this.#db.query(`SELECT removed FROM links WHERE ${pair}`).get(ids) as {
+        removed: number;
+      } | null;
+      if (old?.removed && !evenIfRemoved) return false;
+      this.#db.query(`DELETE FROM links WHERE ${pair}`).run(ids);
+      this.#db
+        .query(
+          "INSERT INTO links (spaceId, fromId, toId, kind, onFrom, onTo) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(spaceId, fromId, toId, kind, onFrom, onTo);
+      return true;
+    })();
+  }
+
+  /** Takes a link away, or puts it back. Returns false when there is none. */
+  removeLink(spaceId: string, a: string, b: string, removed: boolean): boolean {
+    return (
+      this.#db
+        .query(
+          "UPDATE links SET removed = ? WHERE spaceId = ? AND ? IN (fromId, toId) AND ? IN (fromId, toId)",
+        )
+        .run(Number(removed), spaceId, a, b).changes > 0
+    );
   }
 
   /** The file a source was made from. */

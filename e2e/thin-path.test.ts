@@ -13,6 +13,7 @@ import { readUpload } from "../server/uploads.ts";
 import type { Card } from "../shared/cards.ts";
 import { strokesOf } from "../server/strokes.ts";
 import { ExercisesInput, type ItemInput } from "../shared/exercises.ts";
+import { LINK_KINDS } from "../shared/links.ts";
 import { follow, type Spot } from "../shared/strokes.ts";
 import { startTurn } from "../test/start-turn.ts";
 import page from "../web/index.html";
@@ -874,6 +875,79 @@ test.concurrent.each([
     await panel.getByRole("button", { name: "Ask to change it" }).click();
     await panel.waitFor({ state: "hidden" });
     expect(await tab.getByRole("textbox").inputValue()).toMatch(/^Change my plan "[^"]+": $/);
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [390, 844],
+])(
+  "a source leads to others that explain it, and the agent finds what is unclear (%i wide)",
+  async (width, height) => {
+    const server = start(`links-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
+    await ask(tab, "How do I draw hands?");
+    await tab.getByRole("button", { name: "2 more in your inbox" }).waitFor();
+    const card = tab
+      .locator("[data-conversation]")
+      .getByRole("button", { name: /^Hands built from boxes/ })
+      .first();
+    await card.click();
+    const details = tab.getByRole("dialog");
+    const links = details.getByRole("region", { name: "Goes with this" });
+    await links.getByText("Nothing yet.").waitFor();
+    await shot("72-no-links");
+    // It closes what is open, and the question goes to the chat with the source on it.
+    await links.getByRole("button", { name: "Look in my library" }).click();
+    await tab.getByText("I linked them.").waitFor();
+    await card.click();
+    await links.getByRole("heading", { name: "Explains the same" }).waitFor();
+    await links.getByText("Clearer about the thumb. Skips the wrist.").waitFor();
+    await tab.waitForTimeout(500);
+    await shot("73-links");
+
+    // The linked one opens in its place, says the other side of it, and leads back.
+    await links.getByRole("button", { name: /^漫画/ }).click();
+    await links.getByText("Clearer about the wrist. Skips the thumb.").waitFor();
+    await shot("74-linked");
+    await details.getByRole("button", { name: "Back to Hands built from boxes" }).click();
+    await links.getByText("Clearer about the thumb. Skips the wrist.").waitFor();
+
+    // A wrong link goes away, and comes back with Undo.
+    const remove = links.getByRole("button", { name: /^Remove the link to/ });
+    await remove.click();
+    await links.getByText("Link removed.").waitFor();
+    await links.getByRole("button", { name: "Undo" }).click();
+    await links.getByText("Clearer about the thumb. Skips the wrist.").waitFor();
+    await remove.click();
+    await links.getByText("Link removed.").waitFor();
+    await tab.keyboard.press("Escape");
+    await details.waitFor({ state: "hidden" });
+    await card.click();
+    await links.getByText("Nothing yet.").waitFor();
+
+    // The user does not have to know what is wrong.
+    await details.getByRole("button", { name: "Still unclear" }).click();
+    await details.waitFor({ state: "hidden" });
+    const question = tab.getByRole("region", { name: "Questions" });
+    await question.getByRole("heading", { name: "Which one looks most like yours?" }).waitFor();
+    expect(await question.getByRole("radio").count()).toBe(4);
+    expect(await question.locator("img").count()).toBe(2);
+    await tab.waitForTimeout(500);
+    await shot("75-unclear");
+    await question.getByLabel("A photo of your own work").setInputFiles({
+      name: "mine.png",
+      mimeType: "image/png",
+      buffer: await tab.screenshot(),
+    });
+    await tab.getByText("Which one looks most like yours? Look at my photo").first().waitFor();
+    await tab.getByRole("button", { name: "View mine.png" }).waitFor();
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -3271,6 +3345,8 @@ test.each([320, 360])(
     const word = "Supercalifragilisticexpialidocious";
     const link = `https://example.com/${"never-ends-".repeat(12)}`;
     const text = `${word.repeat(3)} ${link} \`${link}\`\n\n\`\`\`sh\n${link}\n\`\`\`\n\n| a | b |\n|-|-|\n| ${link} | b |`;
+    const wideDrawing =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200"><path d="M0 0h900v200z"/></svg>';
     const cards: Card[] = [
       {
         kind: "steps",
@@ -3336,9 +3412,11 @@ test.each([320, 360])(
           {
             text: word.repeat(3),
             several: false,
+            photo: true,
             options: [
-              { name: word, hint: link },
-              { name: "B", hint: "" },
+              { name: word, hint: link, drawing: wideDrawing },
+              { name: "B", hint: "", drawing: wideDrawing },
+              { name: word.slice(0, 30), hint: "" },
             ],
           },
         ],
@@ -3498,6 +3576,19 @@ test.each([320, 360])(
           folder: `${word}/${word}`,
         });
     }
+    const kept = store.sources(id).filter((s) => s.id !== source.id);
+    for (const [i, one] of kept.entries())
+      store.link(
+        id,
+        {
+          fromId: one.id,
+          toId: source.id,
+          kind: LINK_KINDS[i % LINK_KINDS.length]!,
+          onFrom: link,
+          onTo: word.repeat(3),
+        },
+        true,
+      );
     const answered = store.turns(id).find((t) => t.cards[0]?.kind === "exercises")!;
     store.setOutcome(id, `${answered.id}:0`, 0, { ...outcome, back: null });
     store.saveJob(
@@ -3576,6 +3667,20 @@ test.each([320, 360])(
             .getByRole("button", { name: /^Super/ })
             .last()
             .click(),
+      ],
+      [
+        "linked source",
+        async () => {
+          const linked = tab
+            .getByRole("region", { name: "Goes with this" })
+            .getByRole("button", { name: /^Super/ })
+            .first();
+          await linked.scrollIntoViewIfNeeded();
+          // Far down in a tall source, the way out is still there.
+          const close = await tab.getByRole("button", { name: "Close" }).last().boundingBox();
+          expect(close!.y).toBeGreaterThan(0);
+          await linked.click();
+        },
       ],
       [
         "library at a saved card",
@@ -3671,7 +3776,17 @@ test.each([320, 360])(
     const wide: Record<string, string[]> = {};
     for (const [name, show] of panels) {
       // These open on top of the one before.
-      if (!["source", "job", "table row", "table chart", "plan", "plan task"].includes(name))
+      if (
+        ![
+          "source",
+          "linked source",
+          "job",
+          "table row",
+          "table chart",
+          "plan",
+          "plan task",
+        ].includes(name)
+      )
         while (await tab.getByRole("dialog").count()) {
           await tab.keyboard.press("Escape");
           await tab.waitForTimeout(400);
