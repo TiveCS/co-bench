@@ -13,8 +13,14 @@ vtt() { printf 'WEBVTT\\n\\n00:00:01.000 --> 00:00:02.000\\n%s\\n' "$2" > "$out.
 case "$all" in
   *--write-auto-subs*)
     case "$all" in *--sub-langs\\ en,*|*,ja,*) echo "ERROR: HTTP Error 429: Too Many Requests" >&2; exit 1;; esac
-    case "$all" in *spokenwords) vtt ja-orig "手は箱です";; *blockedall) echo "HTTP Error 429" >&2; exit 1;; esac;;
-  *) case "$all" in *bypeople0) vtt en-GB "Written by a person";; esac;;
+    case "$all" in
+      *spokenwords) echo ja; echo '{"en": [], "live_chat": []}'; vtt ja-orig "手は箱です";;
+      *bothkinds00) echo ja; echo '{"en": [], "ja": []}'; vtt ja-orig "手は橋です";;
+      *blockedall0) echo "HTTP Error 429" >&2; exit 1;;
+      *) echo NA; echo '{}';;
+    esac;;
+  *"--sub-langs ja "*) case "$all" in *bothkinds00) vtt ja "手は箱です";; esac;;
+  *) case "$all" in *bypeople000) vtt en-GB "Written by a person";; esac;;
 esac
 `;
 let dir: string;
@@ -42,11 +48,15 @@ test("reads the spoken language, and never asks for a translation, which YouTube
   expect(await read("spokenwords")).toEqual({ text: "[0:01] 手は箱です" });
 });
 
+test("takes what a person wrote in the spoken language over the automatic captions", async () => {
+  expect(await read("bothkinds00")).toEqual({ text: "[0:01] 手は箱です" });
+});
+
 test("falls back to captions that a person wrote", async () => {
-  expect(await read("bypeople0")).toEqual({ text: "[0:01] Written by a person" });
+  expect(await read("bypeople000")).toEqual({ text: "[0:01] Written by a person" });
 });
 
 test("tells a video without captions from one that YouTube refuses", async () => {
-  expect((await read("nocaptions")).missing).toContain("no English or Japanese captions");
-  expect((await read("blockedall")).missing).toContain("refuses requests");
+  expect((await read("nocaptions0")).missing).toContain("no English or Japanese captions");
+  expect((await read("blockedall0")).missing).toContain("refuses requests");
 });

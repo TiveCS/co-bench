@@ -116,6 +116,14 @@ export function transcript(vtt: string): string {
   return lines.join(" ").trim();
 }
 
+/** The captions that a person wrote in the spoken language, from the two lines that yt-dlp prints about a video. */
+function writtenIn(out: string): string | undefined {
+  const [language = "", captions = ""] = out.trim().split("\n");
+  const spoken = language.split("-")[0];
+  if (!captions.startsWith("{")) return undefined;
+  return Object.keys(JSON.parse(captions) as object).find((l) => l.split("-")[0] === spoken);
+}
+
 export type Said = {
   text: string | null;
   /** Why there is no text. */
@@ -132,7 +140,7 @@ export async function readTranscript(id: string): Promise<Said> {
     return { text: null, missing: "The user's PC is not connected.", later: "away" };
   const dir = await mkdtemp(join(tmpdir(), "co-bench-"));
   try {
-    const get = (...which: string[]) =>
+    const get = (name: string, ...which: string[]) =>
       ytDlp(
         [
           "--no-playlist",
@@ -141,25 +149,39 @@ export async function readTranscript(id: string): Promise<Said> {
           "--sub-format",
           "vtt",
           "-o",
-          join(dir, "video"),
+          join(dir, name),
           "--",
           `https://www.youtube.com/watch?v=${id}`,
         ],
         60,
         pc,
       );
-    const saved = async () => {
-      const file = (await readdir(dir)).find((f) => f.endsWith(".vtt"));
+    const saved = async (name: string) => {
+      const file = (await readdir(dir)).find((f) => f.startsWith(name) && f.endsWith(".vtt"));
       return file ? transcript(await Bun.file(join(dir, file)).text()) : "";
     };
     // "-orig" is the language spoken in the video. Plain "en" or "ja" can also be a translation that YouTube makes on
     // the spot, and it refuses those to programs.
-    let { problems, failed } = await get("--write-auto-subs", "--sub-langs", "en-orig,ja-orig");
-    let text = await saved();
-    if (!text && !failed) {
-      // Captions that people wrote, for a video without automatic ones.
-      ({ problems, failed } = await get("--write-subs", "--sub-langs", "en.*,ja.*"));
-      text = await saved();
+    const { out, problems, failed } = await get(
+      "automatic",
+      "--write-auto-subs",
+      "--sub-langs",
+      "en-orig,ja-orig",
+      "--no-simulate",
+      "--print",
+      "%(language)s",
+      "--print",
+      "%(subtitles)j",
+    );
+    let text = await saved("automatic");
+    if (!failed) {
+      // A person hears better than a program. What they wrote in the spoken language comes first, and a translation by a
+      // person only when there is nothing else.
+      const written = writtenIn(out);
+      if (written || !text) {
+        await get("written", "--write-subs", "--sub-langs", written ?? "en.*,ja.*");
+        text = (await saved("written")) || text;
+      }
     }
     if (text) return { text };
     if (refused(problems))
