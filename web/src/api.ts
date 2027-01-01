@@ -270,7 +270,9 @@ export const api = {
   },
   file: (spaceId: string, attachment: string) => `/api/spaces/${spaceId}/attachments/${attachment}`,
   original: (s: Source) => `/api${sourcePath(s)}/original`,
-  image: (s: Pick<Source, "id" | "spaceId">) => api.picture(s.spaceId, s.id),
+  /** The agent can put a newer card in place of a kept one. Then its picture changes, and so must the address. */
+  image: (s: Pick<Source, "id" | "spaceId" | "cardId">) =>
+    api.picture(s.spaceId, s.id) + (s.cardId ? `?card=${encodeURIComponent(s.cardId)}` : ""),
   picture: (spaceId: string, sourceId: string, number?: number) =>
     number
       ? `/api/spaces/${spaceId}/sources/${sourceId}/pictures/${number}`

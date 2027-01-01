@@ -101,6 +101,7 @@ type About = Pick<Source, "reason" | "labels" | "folder">;
 
 type SourceRow = Omit<Source, "labels" | "here" | "hasCopy" | "hasImage" | "pictures"> & {
   here: number;
+  drawn: number;
   labels: string;
   pictures: string;
   hasCopy: number;
@@ -161,6 +162,8 @@ type TurnRow = Omit<
 // `shelves` holds what is in each space's library. $space is the space that is looking.
 const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, shelves.folder, s.hasCopy, s.imageType, s.pictures,
   s.original, s.pages, s.attachmentId, attachments.mime, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
+  EXISTS (SELECT 1 FROM json_each(s.card, CASE s.kind WHEN 'steps' THEN '$.steps' ELSE '$.parts' END) AS part
+    WHERE part.value ->> 'drawing' IS NOT NULL OR part.value ->> 'sourceId' IS NOT NULL) AS drawn,
   CASE WHEN s.spaceId <> $space THEN COALESCE(spaces.deletedName, spaces.name) END AS "from"`;
 const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
   LEFT JOIN attachments ON attachments.id = s.attachmentId
@@ -176,12 +179,20 @@ const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISO
 
 const sameLabel = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-const toSource = ({ labels, here, hasCopy, imageType, pictures, ...row }: SourceRow): Source => ({
+const toSource = ({
+  labels,
+  here,
+  hasCopy,
+  imageType,
+  drawn,
+  pictures,
+  ...row
+}: SourceRow): Source => ({
   ...row,
   labels: JSON.parse(labels),
   here: !!here,
   hasCopy: !!hasCopy,
-  hasImage: imageType !== null,
+  hasImage: imageType !== null || !!drawn,
   pictures: JSON.parse(pictures),
 });
 
@@ -787,7 +798,7 @@ export class Store {
           covers: sources
             .filter((s) => s.hasImage)
             .slice(0, 4)
-            .map(({ id, spaceId }) => ({ id, spaceId })),
+            .map(({ id, spaceId, cardId }) => ({ id, spaceId, cardId })),
           inbox: this.inbox(space.id).length,
           plans: this.plans(space.id),
           usedAt,
@@ -1680,12 +1691,29 @@ export class Store {
   }
 
   async image(source: Source): Promise<Image | null> {
+    if (source.cardId) return this.#cover(source);
     const { imageType } = this.#db
       .query("SELECT imageType FROM sources WHERE id = ?")
       .get(source.id) as { imageType: string | null };
     const bytes =
       imageType && (await this.files.read(sourceKey(source.spaceId, source.id, "image")));
     return bytes ? { bytes, type: imageType } : null;
+  }
+
+  /** A kept card has no picture of its own, so the first one it shows stands for it. */
+  async #cover(source: Source): Promise<Image | null> {
+    const card = this.keptCard(source);
+    const shown: { drawing?: string; sourceId?: string; picture?: number }[] =
+      card?.kind === "steps" ? card.steps : card?.kind === "map" ? card.parts : [];
+    for (const { drawing, sourceId, picture } of shown) {
+      if (drawing) return { bytes: new TextEncoder().encode(drawing), type: "image/svg+xml" };
+      const from = sourceId && this.source(source.spaceId, sourceId);
+      // Never a card inside a card, which could lead back to this one.
+      const image =
+        from && !from.cardId && (await (picture ? this.picture(from, picture) : this.image(from)));
+      if (image) return image;
+    }
+    return null;
   }
 
   /** The file a source was made from. */

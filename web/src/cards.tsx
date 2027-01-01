@@ -2,7 +2,6 @@ import { BookOpenIcon } from "@phosphor-icons/react/dist/csr/BookOpen";
 import { BookmarkSimpleIcon } from "@phosphor-icons/react/dist/csr/BookmarkSimple";
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { BrowserIcon } from "@phosphor-icons/react/dist/csr/Browser";
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { CodeIcon } from "@phosphor-icons/react/dist/csr/Code";
 import { DatabaseIcon } from "@phosphor-icons/react/dist/csr/Database";
 import { FlagIcon } from "@phosphor-icons/react/dist/csr/Flag";
@@ -16,7 +15,7 @@ import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import { Handle, type Node, Position, ReactFlow } from "@xyflow/react";
 import { useState, useSyncExternalStore } from "react";
 import type { CardOf, KeptCard } from "../../shared/cards.ts";
-import type { Subject, Turn } from "../../shared/types.ts";
+import type { Source, Subject, Turn } from "../../shared/types.ts";
 import { Badge } from "@/components/ui/badge";
 import { KeyValue, KeyValueList } from "@/components/ui/key-value-list";
 import { Arrive } from "./arrive.tsx";
@@ -26,6 +25,7 @@ import { Stepper, StepperStep } from "@/components/ui/stepper";
 import { LightboxTrigger } from "@/components/ui/lightbox";
 import { AskAboutButton } from "./subjects.tsx";
 import { api } from "./api.ts";
+import { WhereButton } from "./go-to-source.tsx";
 import { PictureViewer } from "./pictures.tsx";
 import { depths } from "./depths.ts";
 import { Markdown } from "./markdown.tsx";
@@ -54,8 +54,8 @@ export function Cards({
   /** The cards came in while the page was open. */
   fresh: boolean;
   onAsk: Ask;
-  /** The ids of the cards that are in the library. */
-  kept: Set<string | null>;
+  /** The cards that are in the library, by their id. */
+  kept: Map<string | null, Source>;
   /** Missing while the answer is still being written. */
   onKeep?: (at: number) => void;
   /** The plan as it is now. */
@@ -125,11 +125,11 @@ export function Cards({
           </Panel>
         </Arrive>
       );
-    const keep = kept.has(id) ? (
-      <span className="flex h-8 shrink-0 items-center gap-1.5 text-[14px] text-fg-2">
-        <CheckIcon size={16} aria-hidden />
-        In library
-      </span>
+    const saved = kept.get(id);
+    const keep = saved ? (
+      <div className="max-w-1/2 min-w-0">
+        <WhereButton source={saved} />
+      </div>
     ) : (
       onKeep && (
         <Button
@@ -226,6 +226,13 @@ const pictureOf = (
     ? `data:image/svg+xml,${encodeURIComponent(drawing)}`
     : sourceId && api.picture(spaceId, sourceId, picture);
 
+/** A drawing says its own shape, so it gets a box that fits it before it is there. */
+const shapeOf = (drawing?: string) => {
+  const [, width, height] =
+    drawing?.match(/viewBox=["'][-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/) ?? [];
+  return Number(width) && Number(height) ? `${width} / ${height}` : undefined;
+};
+
 function Cover({ sourceId, spaceId }: { sourceId?: string; spaceId: string }) {
   const [broken, setBroken] = useState(false);
   if (!sourceId || broken) return null;
@@ -319,8 +326,10 @@ function Steps({
                   {shown.has(i) && (
                     <LightboxTrigger
                       index={shown.get(i)!}
-                      className="h-52 w-full rounded-xl bg-white p-2"
-                      imgClassName="object-contain"
+                      style={{ aspectRatio: shapeOf(step.drawing) }}
+                      className={`w-full rounded-xl bg-white p-2 ${shapeOf(step.drawing) ? "max-h-[min(60dvh,440px)] min-h-40" : "h-72"}`}
+                      // The component itself fills the box and cuts the rest off, such as the labels at the edge.
+                      imgClassName="object-contain!"
                       onErrorCapture={() => setBroken((before) => new Set(before).add(i))}
                     />
                   )}

@@ -129,7 +129,7 @@ export function PictureCarousel({
                   // Tab goes through the arrows, not through every picture out of sight.
                   tabIndex={i === at ? 0 : -1}
                   className="size-full rounded-none"
-                  imgClassName={i === 0 && cover ? cover : "bg-white object-contain"}
+                  imgClassName={i === 0 && cover ? cover : "bg-white object-contain!"}
                 />
               )}
             </SnapCarouselSlide>
