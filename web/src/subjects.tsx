@@ -2,6 +2,7 @@ import { AtIcon } from "@phosphor-icons/react/dist/csr/At";
 import { BriefcaseIcon } from "@phosphor-icons/react/dist/csr/Briefcase";
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
 import { ChatCircleTextIcon } from "@phosphor-icons/react/dist/csr/ChatCircleText";
+import { ExamIcon } from "@phosphor-icons/react/dist/csr/Exam";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
 import { ListNumbersIcon } from "@phosphor-icons/react/dist/csr/ListNumbers";
@@ -27,6 +28,7 @@ const KINDS: Record<Subject["kind"], { name: string; Icon: typeof AtIcon }> = {
   step: { name: "Step", Icon: ListNumbersIcon },
   text: { name: "Passage", Icon: QuotesIcon },
   job: { name: "Job", Icon: BriefcaseIcon },
+  answers: { name: "Exercises", Icon: ExamIcon },
 };
 
 type Tag = PromptAttachment & { about: Subject };

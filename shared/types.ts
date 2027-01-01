@@ -1,3 +1,4 @@
+import type { Practice } from "./exercises.ts";
 import type { Card } from "./cards.ts";
 import type { Vacancy } from "./jobs.ts";
 import type { Schedule } from "./schedule.ts";
@@ -78,7 +79,8 @@ export type StepKind =
   | "rules"
   | "shorten"
   | "summary"
-  | "listen";
+  | "listen"
+  | "practice";
 export type Step = { kind: StepKind; detail: string };
 
 /** `read` counts everything the model took in. `cached` is the part of it that was reused because each step reads the conversation again. */
@@ -101,14 +103,14 @@ export type Attachment = {
 
 /** Something the user points at to ask about it, so no screenshot is needed. */
 export type Subject = {
-  kind: "source" | "picture" | "step" | "text" | "job";
+  kind: "source" | "picture" | "step" | "text" | "job" | "answers";
   /** What its tag says. */
   title: string;
   /** Null for a step or a passage that comes from the conversation. */
   sourceId: string | null;
   /** The number of the picture or PDF page inside the source. 0 is its cover. */
   picture: number | null;
-  /** The step or the passage itself. */
+  /** The step or the passage itself. For answers to exercises, the id of their card. */
   text: string;
 };
 export const MAX_SUBJECTS = 10;
@@ -261,6 +263,10 @@ export type SpaceView = {
   jobs: Vacancy[];
   schedules: Schedule[];
   facts: Fact[];
+  /** What comes back, the first due first. */
+  practice: Practice[];
+  /** The user's own date. */
+  today: string;
 };
 
 /** What the page with all spaces shows of each. */
@@ -276,6 +282,8 @@ export type SpaceSummary = {
   usedAt: string | null;
   /** What ran by itself and was not seen yet. */
   unseen: string[];
+  /** How many things are due for practice. */
+  due: number;
   answering: boolean;
   /** How many workers are running. */
   workers: number;

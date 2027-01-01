@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { SPACE_PURPOSES } from "../shared/space-purpose.ts";
 import { z } from "zod";
+import { judge, ReplyInput } from "../shared/exercises.ts";
+import { checkWriting, strokesOf } from "./strokes.ts";
 import {
   EFFORTS,
   MAX_FACT,
@@ -109,7 +111,7 @@ const SubjectsInput = z
     z
       .array(
         z.object({
-          kind: z.enum(["source", "picture", "step", "text", "job"]),
+          kind: z.enum(["source", "picture", "step", "text", "job", "answers"]),
           title: z.string().min(1).max(300),
           sourceId: z.string().nullable(),
           picture: z.number().int().min(0).nullable(),
@@ -130,6 +132,7 @@ const EditInput = z.object({
   question: z.string().trim().max(20_000),
   keep: z.array(z.string()),
 });
+const SkillPractice = z.object({ skill: z.string().min(1).max(60) });
 const CancelInput = z.object({ id: z.string(), canceled: z.boolean() });
 const HoldInput = z.object({ id: z.string(), on: z.boolean() });
 const SkillName = z.object({ name: z.string() });
@@ -789,6 +792,44 @@ export function serve({
           const about = { reason: "You saved this from an answer.", labels: [], folder: null };
           return store.keepCard(space.id, params.card!, about)
             ? new Response(null, { status: 204 })
+            : notFound();
+        }),
+      },
+      "/api/spaces/:id/exercises/:card/:at": {
+        POST: inSpace(async (space, req, params) => {
+          const reply = ReplyInput.safeParse(await req.json().catch(() => null));
+          const card = store.exercises(space.id, params.card!);
+          const at = Number(params.at);
+          const item = card?.items[at];
+          if (!card || !item) return notFound();
+          const [turnId] = params.card!.split(":");
+          const running = store.turns(space.id).find((t) => t.status === "running");
+          if (running?.id === turnId)
+            return Response.json({ error: "The agent is still writing this." }, { status: 409 });
+          if (running?.about.some((s) => s.kind === "answers" && s.text === params.card))
+            return Response.json({ error: "The agent is still judging this." }, { status: 409 });
+          const found = reply.success ? judge(item, reply.data, checkWriting) : null;
+          if (!reply.success || !found)
+            return Response.json({ error: "This answer is not complete." }, { status: 400 });
+          const outcome = { reply: reply.data, ...found, better: null, source: null, back: null };
+          const turn = store.setOutcome(space.id, params.card!, at, outcome);
+          turns.publish(turn);
+          return Response.json(turn);
+        }),
+      },
+      "/api/spaces/:id/practice/stop": {
+        POST: inSpace(async (space, req) => {
+          const input = SkillPractice.safeParse(await req.json().catch(() => null));
+          return input.success && store.stopPractice(space.id, input.data.skill)
+            ? new Response(null, { status: 204 })
+            : notFound();
+        }),
+      },
+      "/api/strokes/:character": {
+        GET: local((req: Bun.BunRequest<"/api/strokes/:character">) => {
+          const strokes = strokesOf(decodeURIComponent(req.params.character));
+          return strokes
+            ? Response.json(strokes, { headers: { "cache-control": "private, max-age=604800" } })
             : notFound();
         }),
       },

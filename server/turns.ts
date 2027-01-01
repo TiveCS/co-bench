@@ -172,7 +172,7 @@ export class Turns {
     const { turn, skill, choice } = this.#store.startWaiting(spaceId, id);
     const running = { turn, abort: new AbortController() };
     this.#running.set(spaceId, running);
-    this.#publish(turn);
+    this.publish(turn);
     this.#publishQueue(spaceId);
     // Its purpose may have changed while the prompt waited.
     void this.#run(this.#store.space(spaceId)!, running, { history, choice, skill });
@@ -201,20 +201,27 @@ export class Turns {
   ) {
     const onStep = (step: Step) => {
       turn.steps.push(step);
-      this.#publish(turn);
+      this.publish(turn);
     };
     if (asked.skill) onStep({ kind: "skill", detail: asked.skill });
-    const tools = new LibraryTools(this.#store, this.#reader, space.id, onStep, (card) => {
-      const id = this.#store.addCard(turn, card);
-      this.#publish(turn);
-      return id;
-    });
+    const tools = new LibraryTools(
+      this.#store,
+      this.#reader,
+      space.id,
+      onStep,
+      (card) => {
+        const id = this.#store.addCard(turn, card);
+        this.publish(turn);
+        return id;
+      },
+      (earlier) => this.publish(earlier),
+    );
     let waiting: Timer | null = null;
     const onText = (text: string) => {
       turn.answer = text;
       waiting ??= setTimeout(() => {
         waiting = null;
-        this.#publish(turn);
+        this.publish(turn);
       }, TEXT_PAUSE);
     };
     let status: Exclude<TurnStatus, "running">;
@@ -299,12 +306,12 @@ export class Turns {
       turn.cards.some((card) => card.kind === "questions")
     )
       this.#store.pauseQueue(space.id, "asked");
-    this.#publish(turn);
+    this.publish(turn);
     this.#publishQueue(space.id);
     this.#next(space.id);
   }
 
-  #publish(turn: Turn) {
+  publish(turn: Turn) {
     this.#tell(turn.spaceId, { turn });
   }
 

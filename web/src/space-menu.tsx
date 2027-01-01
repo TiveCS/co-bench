@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { BriefcaseIcon } from "@phosphor-icons/react/dist/csr/Briefcase";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { ExamIcon } from "@phosphor-icons/react/dist/csr/Exam";
 import { RepeatIcon } from "@phosphor-icons/react/dist/csr/Repeat";
 import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
@@ -39,6 +40,8 @@ export function SpaceMenu({
   onProfile,
   onRules,
   onRepeats,
+  due,
+  onPractice,
   onJobs,
   onOverview,
   onDelete,
@@ -50,6 +53,9 @@ export function SpaceMenu({
   onProfile: () => void;
   onRules: () => void;
   onRepeats: () => void;
+  /** How many things are due for practice. */
+  due: number;
+  onPractice: () => void;
   onJobs: () => void;
   onOverview: () => void;
   onDelete: () => Promise<void>;
@@ -65,6 +71,9 @@ export function SpaceMenu({
         <DropdownMenuContent align="end">
           <DropdownMenuItem icon={<SquaresFourIcon />} onClick={onOverview}>
             All spaces
+          </DropdownMenuItem>
+          <DropdownMenuItem icon={<ExamIcon />} onClick={onPractice}>
+            {due ? `Practice, ${due}` : "Practice"}
           </DropdownMenuItem>
           <DropdownMenuItem icon={<RepeatIcon />} onClick={onRepeats}>
             Repeats

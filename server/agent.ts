@@ -63,7 +63,10 @@ export type Pointed = { title: string; text: string; image: Image | null };
 
 /** What changes while a space is used, one text for each part. */
 export type Told = Partial<
-  Record<"today" | "user" | "rules" | "roadmap" | "library" | "workers" | "jobs", string>
+  Record<
+    "today" | "user" | "rules" | "roadmap" | "library" | "practice" | "workers" | "jobs",
+    string
+  >
 >;
 
 /** The user's Google plan. */

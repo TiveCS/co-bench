@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Exercises } from "./exercises.ts";
 import { PurposeInput, purposeText } from "./purpose.ts";
 
 // What the agent can put under an answer. It fills in the content, and the page decides how it looks.
@@ -168,11 +169,12 @@ export type Card =
   | ({ kind: "comparison" } & Filled<typeof ComparisonInput>)
   | ({ kind: "questions" } & Filled<typeof QuestionsInput>)
   | ({ kind: "review" } & Filled<typeof ReviewInput>)
+  | ({ kind: "exercises" } & Exercises)
   /** Marks where the roadmap was shown. The page draws it as it is now. */
   | { kind: "roadmap"; title: string };
 export type CardOf<K extends Card["kind"]> = Extract<Card, { kind: K }>;
-/** Questions end with their answer. The roadmap has its own place, and reviews stay on its tasks. */
-export type KeptCard = Exclude<Card, { kind: "questions" | "roadmap" | "review" }>;
+/** Questions end with their answer. The roadmap has its own place, reviews stay on its tasks, and exercises come back. */
+export type KeptCard = Exclude<Card, { kind: "questions" | "roadmap" | "review" | "exercises" }>;
 
 /** The card in words, for searching and for the agent to read again. */
 export function asText(card: KeptCard): string {
@@ -210,9 +212,16 @@ export function asText(card: KeptCard): string {
 export function problem(
   card: Card,
   hasPicture: (sourceId: string, number?: number) => boolean,
+  isWritable: (character: string) => boolean,
 ): string | null {
   const shown: { sourceId?: string; picture?: number }[] =
-    card.kind === "steps" ? card.steps : card.kind === "map" ? card.parts : [];
+    card.kind === "steps"
+      ? card.steps
+      : card.kind === "map"
+        ? card.parts
+        : card.kind === "exercises"
+          ? card.items
+          : [];
   const missing = shown.find((s) => s.sourceId && !hasPicture(s.sourceId, s.picture));
   if (missing)
     return `Source ${missing.sourceId} is not in the library or has no ${missing.picture ? `picture:${missing.picture}` : "picture"}. Leave it out.`;
@@ -228,6 +237,18 @@ export function problem(
     if (card.result !== "not yet" && !card.good.length)
       return `"${card.result}" needs at least one point in good. If nothing is good, it is not yet.`;
   }
+  if (card.kind === "exercises")
+    for (const [i, { answer }] of card.items.entries()) {
+      const where = `Number ${i + 1}`;
+      if (answer.by === "pick" && !answer.options.includes(answer.right))
+        return `${where}: right must be one of the options, word for word.`;
+      if (answer.by === "fix" && answer.wrong > answer.parts.length)
+        return `${where}: wrong must be the number of a part, up to ${answer.parts.length}.`;
+      if (answer.by === "fix" && answer.right.includes(answer.parts[answer.wrong - 1]!))
+        return `${where}: the wrong part is also in right.`;
+      if (answer.by === "draw" && answer.character && !isWritable(answer.character))
+        return `${where}: Co-Bench has strokes only for single kanji and kana. Leave character out, and judge the drawing yourself.`;
+    }
   if (card.kind === "questions") {
     const lost = card.questions.find((q) =>
       q.pick?.some((p) => !q.options.some((o) => o.name === p)),

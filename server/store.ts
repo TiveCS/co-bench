@@ -40,6 +40,17 @@ import { type JobInput, jobKey, type JobStatus, type Vacancy } from "../shared/j
 import type { Schedule, When } from "../shared/schedule.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
 import { asText, type Card, type CardOf, type KeptCard } from "../shared/cards.ts";
+import {
+  isDue,
+  isUnderstood,
+  type Item,
+  type Outcome,
+  type Practice,
+  practiced,
+  type Reply,
+  saidText,
+  type Verdict,
+} from "../shared/exercises.ts";
 import type { Bucket } from "./bucket.ts";
 import { Files } from "./files.ts";
 import { drawPage } from "./pdf.ts";
@@ -483,6 +494,16 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 28)
+      this.#db.exec(`
+        BEGIN;
+        CREATE TABLE practice (
+          spaceId TEXT NOT NULL REFERENCES spaces(id), skill TEXT NOT NULL COLLATE NOCASE, state TEXT NOT NULL,
+          PRIMARY KEY (spaceId, skill)
+        );
+        PRAGMA user_version = 28;
+        COMMIT;
+      `);
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -691,6 +712,7 @@ export class Store {
           roadmap: this.roadmap(space.id),
           usedAt,
           unseen: [...new Set(this.unseen(space.id).map((r) => r.title))],
+          due: this.practice(space.id).filter((p) => isDue(p, this.today())).length,
           answering: !!answering,
           workers: this.workers(space.id).filter((w) => w.status === "running").length,
         };
@@ -715,6 +737,8 @@ export class Store {
       jobs: this.jobs(space.id),
       schedules: this.schedules(space.id),
       facts: this.facts(space.id),
+      practice: this.practice(space.id),
+      today: this.today(),
     };
   }
 
@@ -1206,7 +1230,13 @@ export class Store {
   /** Keeps a card from the conversation, or puts it in place of an older one. Null when there is no such card. */
   keepCard(spaceId: string, cardId: string, about: About, older?: Source): Source | null {
     const card = this.#card(spaceId, cardId);
-    if (!card || card.kind === "questions" || card.kind === "roadmap" || card.kind === "review")
+    if (
+      !card ||
+      card.kind === "questions" ||
+      card.kind === "roadmap" ||
+      card.kind === "review" ||
+      card.kind === "exercises"
+    )
       return null;
     const kept = this.#find(spaceId, "shelves.sourceId IS NOT NULL AND s.cardId = $value", cardId);
     if (kept[0]) return kept[0];
@@ -1232,6 +1262,70 @@ export class Store {
       .query("UPDATE turns SET cards = ? WHERE id = ?")
       .run(JSON.stringify(turn.cards), turn.id);
     return `${turn.id}:${turn.cards.length - 1}`;
+  }
+
+  /** Null when there are no exercises with this id. */
+  exercises(spaceId: string, cardId: string): CardOf<"exercises"> | null {
+    const card = this.#card(spaceId, cardId);
+    return card?.kind === "exercises" ? card : null;
+  }
+
+  /** Writes what came of one exercise, and when it comes back. Only a finished answer can change. */
+  setOutcome(spaceId: string, cardId: string, at: number, outcome: Outcome): Turn {
+    const [turnId = "", place] = cardId.split(":");
+    return this.#db.transaction(() => {
+      const card = this.exercises(spaceId, cardId)!;
+      const item = card.items[at]!;
+      const { verdict, reply, why } = outcome;
+      const back = verdict && this.#practice(spaceId, item, { verdict, reply, why: why.join(" ") });
+      const kept = {
+        ...outcome,
+        back: back ? { on: back.due, understood: isUnderstood(back) } : null,
+      };
+      this.#db
+        .query("UPDATE turns SET cards = json_set(cards, ?, json(?)) WHERE id = ?")
+        .run(`$[${Number(place)}].outcomes[${at}]`, JSON.stringify(kept), turnId);
+      return this.turns(spaceId).find((t) => t.id === turnId)!;
+    })();
+  }
+
+  #practice(
+    spaceId: string,
+    item: Item,
+    { verdict, reply, why }: { verdict: Verdict | "skipped"; reply: Reply; why: string },
+  ): Practice {
+    const before = this.practice(spaceId).find(
+      (p) => p.skill.toLowerCase() === item.skill.toLowerCase(),
+    );
+    const last = { task: item.task, said: saidText(item, reply).slice(0, 400), verdict, why };
+    const next = practiced(before ?? null, before?.skill ?? item.skill, last, this.today());
+    this.#db
+      .query(
+        "INSERT INTO practice (spaceId, skill, state) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET state = excluded.state",
+      )
+      .run(spaceId, next.skill, JSON.stringify(next));
+    return next;
+  }
+
+  /** What was practiced here, the first due first. */
+  practice(spaceId: string): Practice[] {
+    const rows = this.#db
+      .query("SELECT state FROM practice WHERE spaceId = ? ORDER BY state ->> 'due', rowid")
+      .all(spaceId) as { state: string }[];
+    return rows.map((row) => JSON.parse(row.state));
+  }
+
+  /** Returns false when it was not practiced here. */
+  stopPractice(spaceId: string, skill: string): boolean {
+    return (
+      this.#db.query("DELETE FROM practice WHERE spaceId = ? AND skill = ?").run(spaceId, skill)
+        .changes > 0
+    );
+  }
+
+  /** The date on the user's own clock. */
+  today(): string {
+    return Temporal.Now.plainDateISO(this.zone()).toString();
   }
 
   keptCard(source: Source): KeptCard | null {

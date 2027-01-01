@@ -3,7 +3,17 @@ import { type Card, type CardOf, problem } from "../shared/cards.ts";
 import { applyPlan, basisOf, currentStage, type RoadmapPlan, tasksOf } from "../shared/roadmap.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
 import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
-import type { Find, Source, Step, Subject } from "../shared/types.ts";
+import type { Find, Source, Step, Subject, Turn } from "../shared/types.ts";
+import {
+  isDue,
+  isUnderstood,
+  NEVER,
+  type Practice,
+  toJudge,
+  type Verdict,
+  waitsForAgent,
+} from "../shared/exercises.ts";
+import { strokesOf } from "./strokes.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import { pdfPage, type Reader } from "./reader.ts";
 import { passages } from "./search.ts";
@@ -58,6 +68,7 @@ export class LibraryTools {
   #spaceId: string;
   #onStep: (step: Step) => void;
   #onCard: (card: Card) => string;
+  #onEarlier: (turn: Turn) => void;
 
   constructor(
     store: Store,
@@ -65,12 +76,14 @@ export class LibraryTools {
     spaceId: string,
     onStep: (step: Step) => void,
     onCard: (card: Card) => string = () => "",
+    onEarlier: (turn: Turn) => void = () => {},
   ) {
     this.#store = store;
     this.#reader = reader;
     this.#spaceId = spaceId;
     this.#onStep = onStep;
     this.#onCard = onCard;
+    this.#onEarlier = onEarlier;
   }
 
   search(query: string): string {
@@ -298,6 +311,10 @@ export class LibraryTools {
 
   /** What the user points at. A whole source is only named, because the agent opens just the parts it needs. */
   async point({ kind, title, sourceId, picture, text }: Subject): Promise<Pointed> {
+    if (kind === "answers") {
+      const card = this.#store.exercises(this.#spaceId, text);
+      return { title, image: null, text: card ? toJudge(text, card) : "Exercises that are gone." };
+    }
     const source = sourceId === null ? null : this.#store.source(this.#spaceId, sourceId);
     const number = picture ?? 0;
     const seen = kind === "step" || kind === "picture" || source?.kind === "image";
@@ -421,6 +438,80 @@ export class LibraryTools {
     // Work that was shown is movement, so nobody asks whether they are stuck.
     if (task) this.#store.saveRoadmap(this.#spaceId, roadmap);
     return `The user sees the review under your answer${task ? " and on the task. They tick it themselves, so do not call tick_tasks" : ""}. Do not repeat what is in it.`;
+  }
+
+  /** Writes verdicts on answers that only the agent could judge. */
+  judgeAnswers(
+    id: string,
+    answers: { number: number; verdict: Verdict; why: string; better?: string; source?: string }[],
+  ): string {
+    const card = this.#store.exercises(this.#spaceId, id);
+    if (!card)
+      throw new Error("There are no exercises with that id. Use the set id you were given.");
+    const waiting = new Set(waitsForAgent(card).map((at) => at + 1));
+    const other = answers.find((a) => !waiting.has(a.number));
+    if (other)
+      throw new Error(
+        `Number ${other.number} does not wait for you. These do: ${[...waiting].join(", ") || "none"}.`,
+      );
+    for (const { number, verdict, why, better, source } of answers) {
+      const { reply } = card.outcomes[number - 1]!;
+      const turn = this.#store.setOutcome(this.#spaceId, id, number - 1, {
+        reply,
+        verdict,
+        why: [why],
+        better: better || null,
+        source: source ?? null,
+        back: null,
+      });
+      this.#onEarlier(turn);
+      waiting.delete(number);
+    }
+    this.#onStep({ kind: "practice", detail: card.title });
+    return waiting.size
+      ? `Kept. Still to judge: ${[...waiting].join(", ")}.`
+      : "Kept. The user sees each verdict with its reason on the exercise, so do not repeat them. Say in one or two sentences what went wrong more than once and what to do about it, or what they can do now.";
+  }
+
+  /** What was practiced, for the agent. */
+  practice(): string {
+    const all = this.#store.practice(this.#spaceId);
+    if (!all.length) return "Nothing was practiced here yet.";
+    const today = this.#store.today();
+    return JSON.stringify(
+      all.slice(0, 60).map((p) => ({
+        skill: p.skill,
+        state: isUnderstood(p) ? "understood" : "learning",
+        comesBack: isDue(p, today) ? "due now" : p.due === NEVER ? "never" : p.due,
+        last: { on: p.lastOn, ...p.last },
+      })),
+    );
+  }
+
+  /** The names and where each stands, in a few lines. */
+  practiceNow(): string {
+    const all = this.#store.practice(this.#spaceId);
+    const today = this.#store.today();
+    const named = (name: string, some: Practice[]) =>
+      some.length
+        ? [
+            `- ${name}: ${some
+              .slice(0, 25)
+              .map((p) => p.skill)
+              .join("; ")}${some.length > 25 ? `; and ${some.length - 25} more` : ""}`,
+          ]
+        : [];
+    const { due = [], later = [] } = Object.groupBy(all, (p) =>
+      isDue(p, today) ? "due" : "later",
+    );
+    return [
+      ...named("Due now", due),
+      ...named(
+        "Comes back later",
+        later.filter((p) => !isUnderstood(p)),
+      ),
+      ...named("Understood", later.filter(isUnderstood)),
+    ].join("\n");
   }
 
   /** The last review of a task with the work itself, to compare new work with. */
@@ -577,12 +668,18 @@ export class LibraryTools {
 
   /** Puts a card under the answer. */
   card(card: Card): string {
-    const wrong = problem(card, (id, number) => {
-      const source = this.#store.source(this.#spaceId, id);
-      return !!source && (number ? hasPicture(source, number) : source.hasImage);
-    });
+    const wrong = problem(
+      card,
+      (id, number) => {
+        const source = this.#store.source(this.#spaceId, id);
+        return !!source && (number ? hasPicture(source, number) : source.hasImage);
+      },
+      (character) => !!strokesOf(character),
+    );
     if (wrong) throw new Error(wrong);
     const id = this.#onCard(card);
+    if (card.kind === "exercises")
+      return `The user answers these under your message. Write one short sentence above them, and do not give answers away. You get a message when there is something for you to judge. Card id: ${id}`;
     return card.kind === "questions"
       ? "The user sees the questions under your answer and replies in the next message. Write one short sentence, or what a skill asks for, and stop."
       : `The user will see this under your answer. Do not repeat what is in it. Card id: ${id}`;

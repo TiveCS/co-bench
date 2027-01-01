@@ -5,6 +5,7 @@ import type { Card } from "../shared/cards.ts";
 import type { JobInput } from "../shared/jobs.ts";
 import type { Roadmap, RoadmapPlan } from "../shared/roadmap.ts";
 import { type Agent, AgentError, type GeminiAccount, LimitError } from "./agent.ts";
+import { ExercisesInput, type ItemInput } from "../shared/exercises.ts";
 import { Gone, type Look, type Reader } from "./reader.ts";
 import type { Fetcher } from "./skills.ts";
 import type { Image } from "./store.ts";
@@ -18,6 +19,90 @@ const picture = (color: string, shapes: string): Image => ({
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"><rect width="320" height="200" fill="${color}"/><g fill="#fff" stroke="#16181d" stroke-width="4" stroke-linejoin="round">${shapes}</g></svg>`,
   ),
 });
+
+/** One of each kind, so every way to answer can be tried. */
+const QUIZ: ItemInput[] = [
+  {
+    skill: "て-form of む verbs",
+    task: "Turn it into the て-form",
+    text: "飲みます",
+    hint: "のみます, to drink",
+    answer: {
+      by: "write",
+      fields: ["Your answer"],
+      right: ["飲んで", "のんで"],
+      wrong: [
+        {
+          answer: "飲みて",
+          why: "You added て to the ます form. That works for 食べます, not here.",
+        },
+      ],
+    },
+    solution: "飲んで. Verbs that end in む, ぶ or ぬ take んで.",
+  },
+  {
+    skill: "ます form of う verbs",
+    task: "Fix the mistake",
+    hint: "It should say: I met a friend yesterday.",
+    answer: {
+      by: "fix",
+      parts: ["昨日、", "友達に", "会うました"],
+      wrong: 3,
+      right: ["会いました", "あいました"],
+    },
+    solution: "会いました. Before ました, 会う becomes 会い.",
+  },
+  {
+    skill: "Write 右",
+    task: "Write the kanji for right, as in the right side",
+    hint: "みぎ",
+    answer: { by: "draw", character: "右" },
+    solution: "右. The short slanted stroke comes first. In 左 it is the other way around.",
+  },
+  {
+    skill: "は or が",
+    task: "Which one fits?",
+    text: "「誰が来ましたか。」\n「田中さん ＿ 来ました。」",
+    answer: { by: "pick", options: ["は", "が"], right: "が" },
+    solution: "が. The question asks who, so the answer is new information.",
+  },
+  {
+    skill: "Saying sorry to a friend and to a boss",
+    task: "You will be 10 minutes late. Tell both",
+    answer: { by: "write", fields: ["To a friend", "To your boss"] },
+    solution: "Friend: ごめん、10分遅れる。 Boss: 申し訳ありません。10分遅れます。",
+  },
+  {
+    skill: "Talking in a shop",
+    task: "You buy a lunch box. Answer the clerk",
+    answer: {
+      by: "talk",
+      who: "Clerk",
+      lines: ["お弁当、温めますか。", "袋はご利用になりますか。"],
+    },
+    solution: "はい、お願いします。 or いいえ、大丈夫です。",
+  },
+  {
+    skill: "〜たことがある and 〜ので",
+    task: "Write 4 sentences about a trip",
+    answer: {
+      by: "write",
+      long: true,
+      fields: ["Your text"],
+      mustUse: [
+        { name: "〜たことがある", forms: ["たことがあ", "だことがあ"] },
+        { name: "〜ので", forms: ["ので"] },
+      ],
+    },
+    solution: "京都に行ったことがあります。雨だったので、傘を買いました。",
+  },
+  {
+    skill: "Boxes in perspective",
+    task: "Draw a box, seen from above",
+    answer: { by: "draw" },
+    solution: "Three edges meet in the corner that is closest to you.",
+  },
+];
 
 const EXTRA = [
   {
@@ -690,6 +775,52 @@ export const standIn = (pause = 700): Agent => ({
       for (const part of title.split(" and "))
         desk.start({ title: part, brief: `Find out about ${part}.`, skill: null });
       return write(`I am having ${title} looked up. Keep going meanwhile.`);
+    }
+    const quiz = {
+      "Quiz me": QUIZ,
+      "Quiz me quickly": QUIZ.slice(0, 3),
+      "Let me draw": QUIZ.slice(7),
+    };
+    if (question in quiz || question === "Practice with me what is due today") {
+      await step();
+      const due = tools.practiceNow();
+      const items =
+        quiz[question as keyof typeof quiz] ?? QUIZ.filter((q) => due.includes(q.skill));
+      tools.card({
+        kind: "exercises",
+        title: question === "Let me draw" ? "A box" : "Japanese, a bit of everything",
+        items: items.map((item) => ExercisesInput.items.element.parse(item)),
+        outcomes: items.map(() => null),
+      });
+      return write("Answer these one by one. Not knowing is fine.");
+    }
+    const answers = about.find((a) => a.text.includes("set id "));
+    if (answers) {
+      await step();
+      const [, id = ""] = answers.text.match(/set id (\S+)\./) ?? [];
+      const numbers = [...answers.text.matchAll(/^### Number (\d+)[^]*?"""\n([^]*?)\n"""/gm)];
+      tools.judgeAnswers(
+        id,
+        numbers.map(([, number, said = ""]) =>
+          said.includes("ごめん、10分遅れます")
+            ? {
+                number: Number(number),
+                verdict: "not yet",
+                why: "“ごめん” is too casual for your boss.",
+                better: "申し訳ありません。10分遅れます。",
+                source: "https://example.com/keigo",
+              }
+            : {
+                number: Number(number),
+                verdict: "correct",
+                why:
+                  attachments.length && said.startsWith("A drawing")
+                    ? "The picture shows a box."
+                    : "It fits.",
+              },
+        ),
+      );
+      return write("You can use these now. Watch how you say sorry at work.");
     }
     if (about.length && !question.startsWith("I'm stuck")) {
       await step();

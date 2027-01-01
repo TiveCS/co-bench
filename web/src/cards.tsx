@@ -29,6 +29,7 @@ import { api } from "./api.ts";
 import { PictureViewer } from "./pictures.tsx";
 import { depths } from "./depths.ts";
 import { Markdown } from "./markdown.tsx";
+import { ExerciseCard, type ExercisesPlace } from "./exercises.tsx";
 import { ResultBadge, ReviewPoints } from "./review.tsx";
 
 type Ask = ((question: string, about?: Subject[]) => void) | undefined;
@@ -43,6 +44,7 @@ export function Cards({
   onKeep,
   roadmap,
   tick,
+  exercises,
   openSource,
 }: {
   turn: Turn;
@@ -56,6 +58,7 @@ export function Cards({
   roadmap: React.ReactNode;
   /** What a review offers to do with its task. */
   tick: (card: CardOf<"review">) => React.ReactNode;
+  exercises: ExercisesPlace;
   openSource: OpenSource;
 }) {
   return turn.cards.map((card, i) => {
@@ -67,6 +70,20 @@ export function Cards({
         </Arrive>
       );
     if (card.kind === "questions") return null;
+    if (card.kind === "exercises")
+      return (
+        <Arrive key={id} fresh={fresh}>
+          <ExerciseCard
+            id={id}
+            card={card}
+            spaceId={turn.spaceId}
+            locked={turn.status === "running"}
+            pictureOf={(item) => pictureOf(turn.spaceId, item) || undefined}
+            onAsk={onAsk}
+            {...exercises}
+          />
+        </Arrive>
+      );
     if (card.kind === "review")
       return (
         <Arrive key={id} fresh={fresh}>

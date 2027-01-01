@@ -11,6 +11,9 @@ import { standIn, standInFetcher, standInLook, standInReader } from "../server/s
 import { Store } from "../server/store.ts";
 import { readUpload } from "../server/uploads.ts";
 import type { Card } from "../shared/cards.ts";
+import { strokesOf } from "../server/strokes.ts";
+import { ExercisesInput, type ItemInput } from "../shared/exercises.ts";
+import { follow, type Spot } from "../shared/strokes.ts";
 import { startTurn } from "../test/start-turn.ts";
 import page from "../web/index.html";
 
@@ -2985,6 +2988,40 @@ test.each([320, 360])(
         ],
       },
     ];
+    const long = {
+      skill: word + word.slice(0, 20),
+      task: link,
+      text: word,
+      hint: link,
+      solution: link,
+    };
+    const exercises: ItemInput["answer"][] = [
+      {
+        by: "write",
+        fields: [word],
+        mustUse: [{ name: word.repeat(1), forms: ["x"] }],
+      },
+      { by: "fix", parts: [word.repeat(2), link.slice(0, 80)], wrong: 1 },
+      { by: "pick", options: [word.repeat(2), link.slice(0, 110)], right: word.repeat(2) },
+      { by: "talk", who: word, lines: [link] },
+      { by: "draw", character: "右" },
+      { by: "draw" },
+    ];
+    const outcome = {
+      reply: { by: "skip" as const },
+      verdict: "not yet" as const,
+      why: [link, word.repeat(3)],
+      better: link,
+      source: link,
+      back: { on: "2030-01-01", understood: false },
+    };
+    for (const [i, answer] of exercises.entries())
+      cards.push({
+        kind: "exercises",
+        title: word.repeat(2),
+        items: [0, 1].map(() => ExercisesInput.items.element.parse({ ...long, answer })),
+        outcomes: i % 2 ? [null, null] : [outcome, null],
+      });
     const source = store.saveSource(id, {
       url: link,
       title: word.repeat(3),
@@ -3021,6 +3058,8 @@ test.each([320, 360])(
         sources: [source],
       });
     }
+    const answered = store.turns(id).find((t) => t.cards[0]?.kind === "exercises")!;
+    store.setOutcome(id, `${answered.id}:0`, 0, { ...outcome, back: null });
     store.saveJob(
       id,
       {
@@ -3079,6 +3118,13 @@ test.each([320, 360])(
             .getByRole("button", { name: /Web page/ })
             .last()
             .click(),
+      ],
+      [
+        "practice",
+        async () => {
+          await tab.getByRole("button", { name: "More", exact: true }).click();
+          await tab.getByRole("menuitem", { name: /^Practice/ }).click();
+        },
       ],
       ["library", () => tab.getByRole("button", { name: /^Library/ }).click()],
       [
@@ -3354,3 +3400,220 @@ test.concurrent.each([
   },
   60_000,
 );
+
+/** Writes a character into the pad, one stroke after the other. */
+async function writeIn(pad: Locator, character: string, change = (strokes: Spot[][]) => strokes) {
+  // The prompt box lies over the bottom of the chat.
+  await pad.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const box = (await pad.boundingBox())!;
+  const { mouse } = pad.page();
+  for (const line of change(strokesOf(character)!.map(follow))) {
+    const go = ([x, y]: Spot) =>
+      mouse.move(box.x + (x / 109) * box.width, box.y + (y / 109) * box.height);
+    await go(line[0]!);
+    await mouse.down();
+    for (const spot of line.filter((_, i) => i % 5 === 0)) await go(spot);
+    await go(line.at(-1)!);
+    await mouse.up();
+  }
+}
+
+test.each([
+  [1280, 800],
+  [360, 740],
+])(
+  "exercises are answered, judged and come back (%i wide)",
+  async (width, height) => {
+    const name = `exercises-${width}`;
+    const server = start(name);
+    const { id } = new Store(join(dir, name)).createSpace("Japanese", "learn");
+    const { tab, errors, shot } = await open(server.url, width, height);
+    let isCut = false;
+    await tab.route("**/exercises/**", (route) => (isCut ? route.abort() : route.continue()));
+    const press = (label: string) =>
+      tab.getByRole("button", { name: label, exact: true }).last().click();
+    const see = (text: string | RegExp) => tab.getByText(text).last().waitFor();
+    const box = tab.getByPlaceholder(/^Ask, or type/);
+    await box.fill("Quiz me");
+    await box.press("Enter");
+    await see("1 of 8");
+    await tab.getByText("Ready when the agent is done.").waitFor({ state: "hidden" });
+
+    // What is typed survives a reload and a lost connection.
+    const answer = tab.getByLabel("Your answer");
+    await answer.fill("飲みて");
+    await tab.reload();
+    expect(await answer.inputValue()).toBe("飲みて");
+    isCut = true;
+    await press("Check");
+    await see(/Co-Bench cannot be reached/);
+    expect(await answer.inputValue()).toBe("飲みて");
+    isCut = false;
+    await press("Check");
+    await see("Not yet");
+    await see("Comes back tomorrow.");
+    await shot("exercise-not-yet");
+    // The answer can be corrected where it is.
+    await answer.fill("飲んで");
+    await answer.press("Enter");
+    await see("Correct");
+
+    await press("Next");
+    await press("会うました");
+    await tab.getByLabel("Your correction").fill("会いました");
+    await tab.getByLabel(/^Why/).fill("い comes before ました");
+    await shot("exercise-fix");
+    await press("Check");
+    await see("Fixed. The agent still reads your reason.");
+
+    await press("Next");
+    const pad = tab.locator("canvas");
+    await writeIn(pad, "右", ([a, b, ...rest]) => [b!, a!, ...rest]);
+    await press("Check");
+    await see("Order: your stroke 1 should be stroke 2.");
+    await shot("exercise-order");
+    await press("Try again");
+    await writeIn(pad, "右");
+    await press("Undo");
+    await tab.getByLabel("Square to draw in, 4 strokes").waitFor();
+    await press("Clear");
+    await writeIn(pad, "右");
+    await tab.reload();
+    await tab.getByLabel("Square to draw in, 5 strokes").waitFor();
+    await press("Check");
+    await see("All 5 strokes, in the right order and direction.");
+    await shot("exercise-right");
+
+    await press("Next");
+    await tab.getByText("が", { exact: true }).click();
+    await press("Check");
+    await see(/You gave no reason/);
+
+    await press("Next");
+    await tab.getByLabel("To a friend").fill("ごめん、10分遅れる");
+    await tab.getByLabel("To your boss").fill("ごめん、10分遅れます");
+    await press("Check");
+    await see(/^Saved\. /);
+
+    await press("Next");
+    await answer.fill("はい、お願いします");
+    await answer.press("Enter");
+    await answer.fill("いいえ、大丈夫です");
+    await press("Say it");
+    await shot("exercise-talk");
+    await press("Check");
+    await see(/^Saved\. /);
+
+    await press("Next");
+    await tab.getByLabel("Your text").fill("京都に行ったことがあります。");
+    await tab
+      .getByRole("listitem")
+      .filter({ hasText: "〜たことがある" })
+      .getByText("used", { exact: true })
+      .waitFor();
+    await press("I don't know");
+    await see("No problem. Here it is");
+
+    // After the last one, everything that waits goes to the agent in one message.
+    await press("Next");
+    await writeIn(pad, "口");
+    await press("Check");
+    await see("You can use these now. Watch how you say sorry at work.");
+    await tab.waitForTimeout(600);
+    await shot("exercise-results");
+    const sent = new Store(join(dir, name)).turns(id).at(-1)!;
+    expect(sent.attachments.map((a) => a.name)).toEqual(["exercise-8.png"]);
+    await tab
+      .getByRole("button", { name: /^Saying sorry.*Not yet/ })
+      .last()
+      .click();
+    await see("申し訳ありません。10分遅れます。");
+    await see("Checked on example.com");
+    await shot("exercise-judged");
+
+    // Another day.
+    const db = new Database(join(dir, name, "library.db"));
+    db.exec(
+      "UPDATE practice SET state = json_set(state, '$.due', '2020-01-01') WHERE skill LIKE '%sorry%'",
+    );
+    db.close();
+    await tab.reload();
+    await see("1 thing to practice today");
+    await shot("practice-notice");
+    await press("More");
+    await tab.getByRole("menuitem", { name: "Practice, 1" }).click();
+    const panel = tab.getByRole("dialog");
+    await panel.getByText("Due today, 1").waitFor();
+    await shot("practice-panel");
+    await panel.getByRole("button", { name: "Stop asking" }).last().click();
+    // A double click is not a yes.
+    await tab.waitForTimeout(600);
+    await panel.getByRole("button", { name: "Stop asking?" }).click();
+    await panel.getByText("Learning, 6").waitFor();
+    await panel.getByRole("button", { name: "Practice 1 thing" }).click();
+    await tab.getByLabel("To your boss").waitFor();
+    await tab.getByText("1 thing to practice today").waitFor({ state: "hidden" });
+    await tab.goto(server.url.href);
+    expect(errors.filter((e) => !e.includes("Failed to load resource"))).toEqual([]);
+    await tab.close();
+  },
+  60_000,
+);
+
+test("a pen draws with its pressure, and the hand beside it does not", async () => {
+  const server = start("pen");
+  const store = new Store(join(dir, "pen"));
+  const { id } = store.createSpace("Japanese", "learn");
+  const { tab } = await open(server.url, 1280, 800);
+  const box = tab.getByPlaceholder(/^Ask, or type/);
+  await box.fill("Let me draw");
+  await box.press("Enter");
+  const pad = tab.locator("canvas");
+  await tab.getByText("Ready when the agent is done.").waitFor({ state: "hidden" });
+  await tab.getByText("Brush", { exact: true }).click();
+  await pad.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const at = (await pad.boundingBox())!;
+  const cdp = await tab.context().newCDPSession(tab);
+  const pen = (type: string, x: number, force: number) =>
+    cdp.send("Input.dispatchMouseEvent", {
+      type: type as "mouseMoved",
+      x: at.x + x,
+      y: at.y + at.height / 2,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+      pointerType: "pen",
+      force,
+    });
+  /** How tall the ink is in one column of the pad. */
+  const thick = (x: number) =>
+    pad.evaluate((el, left) => {
+      const canvas = el as HTMLCanvasElement;
+      const scale = canvas.width / canvas.clientWidth;
+      const { data } = canvas
+        .getContext("2d")!
+        .getImageData(Math.round(left * scale), 0, 1, canvas.height);
+      return data.filter((v, i) => i % 4 === 3 && v > 127).length;
+    }, x);
+  await pen("mousePressed", 40, 0.1);
+  for (let x = 40; x <= 340; x += 10) await pen("mouseMoved", x, x / 360);
+  // A hand comes down beside the pen.
+  await pad.dispatchEvent("pointerdown", {
+    pointerType: "touch",
+    pointerId: 9,
+    clientX: at.x + 50,
+    clientY: at.y + 50,
+  });
+  await pen("mouseReleased", 340, 0);
+  await tab.getByText("Pen found, with pressure.").waitFor();
+  await tab.getByLabel("Square to draw in, 1 stroke", { exact: true }).waitFor();
+  expect(await thick(300)).toBeGreaterThan((await thick(80)) * 1.5);
+  // The pad stays where it is when the line about the pen shows up.
+  expect((await pad.boundingBox())!.y).toBe(at.y);
+  await tab.getByRole("button", { name: "Check", exact: true }).click();
+  await tab.getByText("You can use these now").waitFor();
+  const card = store.turns(id)[0]!.cards[0]!;
+  const reply = card.kind === "exercises" && card.outcomes[0]!.reply;
+  expect(reply && reply.by === "draw" && reply.ink[0]!.some((p) => p[2]! > 0.8)).toBe(true);
+  await tab.close();
+}, 30_000);
