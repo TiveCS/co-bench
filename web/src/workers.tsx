@@ -158,7 +158,6 @@ export function WorkersPanel({
   workers,
   settings,
   onSettings,
-  repeats,
   ...rest
 }: Actions & {
   open: boolean;
@@ -167,7 +166,6 @@ export function WorkersPanel({
   models: ModelOption[];
   settings: WorkerSettings;
   onSettings: (settings: WorkerSettings) => void;
-  repeats: React.ReactNode;
 }) {
   const { models } = rest;
   const counts = Array.from({ length: MAX_WORKERS + 1 }, (_, n) => ({
@@ -199,8 +197,8 @@ export function WorkersPanel({
         <SheetBody>
           <div className="flex flex-col gap-6 pb-6">
             <p className="text-[15px] leading-6">
-              Workers do the research, so you can keep talking. They use the plan that answers your
-              chat.
+              Workers do long jobs, such as research, so you can keep talking. They use the plan
+              that answers your chat.
             </p>
             <div className="flex flex-col gap-3">
               <Setting
@@ -242,16 +240,10 @@ export function WorkersPanel({
                 )
               ) : (
                 <Callout tone="note">
-                  The agent does its research in the chat, and you wait for it.
+                  The agent does everything in the chat, and you wait for it.
                 </Callout>
               )}
             </div>
-            {repeats && (
-              <section className="flex flex-col gap-3">
-                <h3 className="text-[17px] font-medium">Repeats</h3>
-                {repeats}
-              </section>
-            )}
             {!!workers.length && (
               <section className="flex flex-col gap-3">
                 <h3 className="text-[17px] font-medium">In this space</h3>

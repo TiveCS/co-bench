@@ -23,6 +23,8 @@ export type Ask = {
   role: "main" | "worker";
   space: Space;
   question: string;
+  /** The user may not be there, so nothing that cannot be undone. */
+  alone: boolean;
   /** Each with the id it is kept under. */
   attachments: (Upload & { id: string })[];
   /** What the user points at, in words, with the picture when it is one. */
@@ -61,7 +63,7 @@ export type Pointed = { title: string; text: string; image: Image | null };
 
 /** What changes while a space is used, one text for each part. */
 export type Told = Partial<
-  Record<"today" | "user" | "roadmap" | "library" | "workers" | "jobs", string>
+  Record<"today" | "user" | "rules" | "roadmap" | "library" | "workers" | "jobs", string>
 >;
 
 /** The user's Google plan. */

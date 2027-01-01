@@ -120,6 +120,7 @@ function ask(more: Partial<Ask> = {}) {
     onSession: () => {},
     onTold: () => {},
     onRead: () => {},
+    alone: false,
     ...more,
   };
   return { full, steps, usage, store, space };
@@ -139,6 +140,7 @@ const turn = (question: string, model: string | null, more: Partial<Turn> = {}):
   planLimit: null,
   usage: model ? { model, effort: null, tokens: null } : null,
   workers: [],
+  repeat: null,
   startedAt: null,
   finishedAt: null,
   ...more,

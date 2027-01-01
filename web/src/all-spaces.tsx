@@ -1,5 +1,6 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { BooksIcon } from "@phosphor-icons/react/dist/csr/Books";
+import { RepeatIcon } from "@phosphor-icons/react/dist/csr/Repeat";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { useEffect, useState } from "react";
 import { PURPOSE_TEXT } from "../../shared/space-purpose.ts";
@@ -157,6 +158,7 @@ function SpaceCard({
   inbox,
   roadmap,
   usedAt,
+  unseen,
   answering,
   workers,
   onOpen,
@@ -195,6 +197,12 @@ function SpaceCard({
           "Not used yet"
         )}
       </p>
+      {!!unseen.length && (
+        <p className="flex items-start gap-1.5 text-[14px] leading-5 text-info">
+          <RepeatIcon size={16} className="mt-0.5 shrink-0" aria-hidden />
+          <span className="min-w-0 break-words">{`New: ${unseen.join(", ")}`}</span>
+        </p>
+      )}
       {!!covers.length && (
         <div className="grid grid-cols-4 gap-1 overflow-hidden rounded-lg">
           {covers.map((cover) => (

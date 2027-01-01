@@ -1,6 +1,6 @@
 import type { KeptCard } from "../../shared/cards.ts";
 import type { JobStatus, Vacancy } from "../../shared/jobs.ts";
-import type { Schedule, When } from "../../shared/schedule.ts";
+import type { Schedule, ScheduleInput } from "../../shared/schedule.ts";
 import type {
   Added,
   Attachment,
@@ -164,8 +164,27 @@ export const api = {
     call<void>(`/spaces/${id}/jobs`, { id: job.id, status, note }),
   schedule: (id: string, s: Schedule, action: "run" | "delete") =>
     call<void>(`/spaces/${id}/schedules/${s.id}/${action}`, {}),
-  changeSchedule: (id: string, s: Schedule, change: Partial<When & { paused: boolean }>) =>
-    call<void>(`/spaces/${id}/schedules/${s.id}/change`, change),
+  addSchedule: (
+    id: string,
+    { title, brief, when, background, ...rest }: ScheduleInput & Partial<Schedule>,
+    choice: Choice,
+  ) =>
+    call<void>(`/spaces/${id}/schedules`, {
+      title,
+      brief,
+      when,
+      background,
+      skill: rest.skill,
+      paused: rest.paused,
+      choice,
+    }),
+  changeSchedule: (
+    id: string,
+    s: Schedule,
+    change: Partial<ScheduleInput & { paused: boolean; choice: Choice }>,
+  ) => call<void>(`/spaces/${id}/schedules/${s.id}/change`, change),
+  setRules: (id: string, rules: string) => call<void>(`/spaces/${id}/rules`, { rules }),
+  seen: (id: string) => call<void>(`/spaces/${id}/seen`, {}),
   overview: () => call<SpaceSummary[]>("/overview"),
   /** Without a space, this looks through all of them. */
   search: (id: string | null, query: string) =>
@@ -201,13 +220,13 @@ export const api = {
       req.send(form);
     }),
   addLink: (id: string, url: string) => call<Added>(`/spaces/${id}/add/link`, { url }),
-  move: (id: string, s: Source, folder: string | null) =>
-    call<void>(`/spaces/${id}/sources/${s.id}/move`, { folder }),
+  move: (id: string, sources: Source[], folder: string | null) =>
+    call<void>(`/spaces/${id}/move`, { ids: sources.map((s) => s.id), folder }),
   label: (id: string, sources: Source[], label: string, on: boolean) =>
     call<void>(`/spaces/${id}/labels`, { ids: sources.map((s) => s.id), label, on }),
-  /** Puts another space's source in this space's library, or takes it out again. */
-  shelve: (id: string, s: Source, on: boolean) =>
-    call<void>(`/spaces/${id}/sources/${s.id}/shelf`, { on }),
+  /** Puts sources in this space's library, or takes them out again. */
+  shelve: (id: string, sources: Source[], on: boolean) =>
+    call<void>(`/spaces/${id}/shelf`, { ids: sources.map((s) => s.id), on }),
   tick: (id: string, task: string, done: boolean) =>
     call<void>(`/spaces/${id}/roadmap/tick`, { id: task, done }),
   /** Co-Bench does not ask again whether the user is stuck on this task. */

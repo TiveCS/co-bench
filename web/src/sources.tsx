@@ -21,6 +21,7 @@ import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { WaveformIcon } from "@phosphor-icons/react/dist/csr/Waveform";
+import { FolderSimplePlusIcon } from "@phosphor-icons/react/dist/csr/FolderSimplePlus";
 import { TagIcon } from "@phosphor-icons/react/dist/csr/Tag";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { use, useEffect, useState } from "react";
@@ -56,6 +57,7 @@ import { splitPages } from "../../shared/pdf-pages.ts";
 import { type Adding, AddSources } from "./adding.tsx";
 import { api } from "./api.ts";
 import { CardView } from "./cards.tsx";
+import { FolderPicker } from "./folder-picker.tsx";
 import { Inbox } from "./inbox.tsx";
 import { hasLabels, LabelEditor, LabelFilter } from "./label-filter.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -334,8 +336,8 @@ export function Library({
   onSaveFind: (find: Find) => Promise<void>;
   onDismiss: (finds: Find[]) => void;
   onRead: (source: Source) => void;
-  onShelve: (source: Source, on: boolean) => void;
-  onMove: (source: Source, folder: string | null) => void;
+  onShelve: (sources: Source[], on: boolean) => void;
+  onMove: (sources: Source[], folder: string | null) => void;
   onLabel: (sources: Source[], label: string, on: boolean) => void;
   onAsk: (question: string) => void;
 }) {
@@ -422,7 +424,7 @@ export function Library({
             <SourceCard
               source={source}
               onRead={onRead}
-              onShelve={onShelve}
+              onShelve={(s, on) => onShelve([s], on)}
               mover={
                 <>
                   <LabelEditor
@@ -437,7 +439,7 @@ export function Library({
                     className="w-full"
                     options={places.map((name) => ({ value: name, label: name }))}
                     value={source.folder}
-                    onValueChange={(to) => onMove(source, to)}
+                    onValueChange={(to) => onMove([source], to)}
                     onCreate={(written) => {
                       const name = tidyFolder(written) ?? written;
                       return { value: name, label: name };
@@ -617,7 +619,7 @@ export function Library({
                             </span>
                             <Button
                               aria-label={`Restore ${source.title}`}
-                              onClick={() => onShelve(source, true)}
+                              onClick={() => onShelve([source], true)}
                             >
                               Restore
                             </Button>
@@ -661,6 +663,25 @@ export function Library({
                         Labels
                       </Button>
                     </LabelPicker>
+                    <FolderPicker folders={places} onPick={(to) => onMove(mine, to)}>
+                      <Button
+                        aria-label="Move to a folder"
+                        leadingIcon={<FolderSimplePlusIcon size={16} />}
+                        disabled={!mine.length}
+                      >
+                        Move
+                      </Button>
+                    </FolderPicker>
+                    <Button
+                      leadingIcon={<TrashIcon size={16} />}
+                      disabled={!mine.length}
+                      onClick={() => {
+                        setTicked(chosen.filter((s) => !s.here));
+                        onShelve(mine, false);
+                      }}
+                    >
+                      Delete
+                    </Button>
                     {ask && (
                       <Button
                         variant="primary"
@@ -681,7 +702,8 @@ export function Library({
                   )}
                   {mine.length < chosen.length && (
                     <p className="px-1.5 text-[14px] text-fg-2">
-                      Labels go only on the {mine.length} in this space’s library.
+                      Labels, moving and deleting count only for the {mine.length} in this space’s
+                      library.
                     </p>
                   )}
                 </div>

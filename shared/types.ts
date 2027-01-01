@@ -75,6 +75,7 @@ export type StepKind =
   | "worker"
   | "jobs"
   | "schedule"
+  | "rules"
   | "shorten"
   | "summary"
   | "listen";
@@ -154,29 +155,31 @@ export type Turn = {
   usage: AnswerUsage | null;
   /** The finished workers this answer tells about. It then has no question from the user. */
   workers: Pick<Worker, "id" | "title">[];
+  /** The schedule that asked this, and not the user. */
+  repeat: Pick<Schedule, "id" | "title"> | null;
   startedAt: string | null;
   finishedAt: string | null;
 };
 
 /** What each model is suggested for when the agent picks one for a worker. */
 export const MODEL_JOBS = {
-  haiku: "a simple job, such as finding five videos",
-  sonnet: "normal research",
-  opus: "sources that disagree, or a mistake that would cost the user a lot, such as a roadmap",
+  haiku: "a simple job, such as finding five videos or sorting a folder",
+  sonnet: "normal research and writing",
+  opus: "hard thinking, sources that disagree, or a mistake that would cost the user a lot, such as a roadmap",
 };
 
 export const MAX_WORKERS = 4;
 
 /** Applies to every space. */
 export type WorkerSettings = {
-  /** How many run at once. With 0 the agent does its research in the conversation. */
+  /** How many run at once. With 0 the agent does everything in the conversation. */
   max: number;
   /** Null lets the agent suggest one for each job. */
   model: string | null;
   effort: Effort | null;
 };
 
-/** One piece of research that runs beside the conversation. */
+/** One job that runs beside the conversation. */
 export type Worker = {
   id: string;
   spaceId: string;
@@ -218,6 +221,7 @@ export type SpaceEvent =
   | { workers: Worker[] }
   | { jobs: Vacancy[]; schedules: Schedule[] };
 
+export const MAX_RULES = 4_000;
 export const MAX_FACT = 200;
 
 /** One thing known about the user. A topic holds one fact, so newer news replaces the older. */
@@ -246,6 +250,8 @@ export type SpaceView = {
   /** Set when it is time to ask whether the user is stuck. */
   stuck: Stuck | null;
   teaching: Teaching | null;
+  /** How the user wants the agent to work here, in their own words. */
+  rules: string;
   turns: Turn[];
   queue: Queue;
   /** Newest first. */
@@ -268,6 +274,8 @@ export type SpaceSummary = {
   inbox: number;
   roadmap: Roadmap | null;
   usedAt: string | null;
+  /** What ran by itself and was not seen yet. */
+  unseen: string[];
   answering: boolean;
   /** How many workers are running. */
   workers: number;

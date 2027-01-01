@@ -101,14 +101,35 @@ The library has one row of labels to swipe. When they do not fit, "All labels" o
 yourself, open it and choose "Edit labels". The agent labels sources too, but it leaves yours alone unless you ask it to
 change them.
 
-To label many at once, press "Select several", tick them or take all, and press "Labels".
+To change many at once, press "Select several", tick them or take all, and press "Labels", "Move" or "Delete". Moving and
+deleting can be undone.
 
 ## Workers
 
-The agent hands research to workers, so you can keep talking. Each one shows above the prompt box with what it does now, and
+The agent hands long jobs to workers, such as research, a summary of twenty sources or sorting the library, so you can
+keep talking. Each one shows above the prompt box with what it does now, and
 the agent tells you the result when it is done. Under "Workers" you set how many run at once, from off to four, and which
 model they use. You can also say it for one job, such as "use Opus for this" or "do it yourself". Workers use the plan
-that answers your chat. Nothing starts by itself after Co-Bench was closed.
+that answers your chat. One that was still working when Co-Bench closed starts again only when you press "Try again".
+
+## What runs by itself
+
+Anything you can type in the chat can also run at a set time: once, on some days of the week, or once a month. Ask for it,
+such as "give me a short practice every morning at 8", or press "New" under "Repeats" in the three dots menu. There you also
+change, pause, delete or start one.
+
+- It runs in the chat, or with "Work in the background" in a worker, which is better for long jobs.
+- The answer waits in its space, and "All spaces" marks what you have not seen. There are no notifications.
+- When you have not seen the last answer, the next one is left out. A run also waits while the agent is answering, while it
+  waits for your answer, and while your plan's limit is nearly used up.
+- Nothing is deleted while you are away. The agent can only suggest it.
+
+Co-Bench has to be running at that time. If it was off, each one catches up once when it starts.
+
+## Your own rules
+
+Tell the agent how you want things in a space, such as "from now on, show code in Python", or write it under "Rules" in the three
+dots menu. In a space for learning, that page also shows how the subject is taught and where that comes from.
 
 ## Finding jobs, again and again
 
@@ -118,6 +139,7 @@ dots menu:
 
 - **Recommended**: the few to apply to now, each with the reason.
 - **Your gaps**: what the ads ask for and you lack. "Learn this" starts a roadmap for it.
+- **What each ad asks**: open a job to see it with the numbers, such as "5+ years of backend", next to what you have.
 - **Pay**: the average, with the number of ads behind it. Nothing is estimated.
 - **All jobs**: mark one as Interested, Applied or Not for me. The next search learns from your reason.
 

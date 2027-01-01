@@ -395,7 +395,7 @@ export class LibraryTools {
       );
     this.#store.setTeaching(this.#spaceId, teaching);
     this.#onStep({ kind: "teaching", detail: subject });
-    return "Saved. The user can read them under About you. Teach by them from now on.";
+    return "Saved. The user can read them under Rules. Teach by them from now on.";
   }
 
   setPurpose(purpose: SpacePurpose): string {

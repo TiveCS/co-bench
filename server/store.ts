@@ -37,7 +37,7 @@ import {
 import type { Teaching } from "../shared/teaching.ts";
 import { type ReadySubject, readyTeaching } from "./ready-teaching.ts";
 import { type JobInput, jobKey, type JobStatus, type Vacancy } from "../shared/jobs.ts";
-import type { Schedule } from "../shared/schedule.ts";
+import type { Schedule, When } from "../shared/schedule.ts";
 import type { SpacePurpose } from "../shared/space-purpose.ts";
 import { asText, type Card, type CardOf, type KeptCard } from "../shared/cards.ts";
 import type { Bucket } from "./bucket.ts";
@@ -100,9 +100,18 @@ const RECENT_WORKERS = 20;
 
 type TurnRow = Omit<
   Turn,
-  "steps" | "cards" | "sources" | "usage" | "planLimit" | "attachments" | "workers" | "about"
+  | "steps"
+  | "cards"
+  | "sources"
+  | "usage"
+  | "planLimit"
+  | "attachments"
+  | "workers"
+  | "about"
+  | "repeat"
 > & {
   planLimit: string | null;
+  repeat: string | null;
   workers: string;
   about: string;
   steps: string;
@@ -123,7 +132,7 @@ const DELETED_SPACES = "(SELECT id FROM spaces WHERE deletedAt IS NOT NULL)";
 const ALIVE = `((s.deletedAt IS NULL AND s.spaceId NOT IN ${DELETED_SPACES})
   OR s.id IN (SELECT sourceId FROM shared WHERE spaceId NOT IN ${DELETED_SPACES}))`;
 const TURN =
-  "id, spaceId, question, about, status, steps, answer, cards, sourceIds, error, planLimit, usage, workers, startedAt, finishedAt";
+  "id, spaceId, question, about, status, steps, answer, cards, sourceIds, error, planLimit, usage, workers, repeat, startedAt, finishedAt";
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
@@ -459,6 +468,21 @@ export class Store {
         COMMIT;
       `);
     }
+    if (version < 27) {
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE schedules ADD COLUMN rule TEXT NOT NULL DEFAULT '';
+        UPDATE schedules SET rule = json_object('every', 'week', 'days', json(days), 'time', time);
+        ALTER TABLE schedules DROP COLUMN days;
+        ALTER TABLE schedules DROP COLUMN time;
+        ALTER TABLE schedules ADD COLUMN background INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE turns ADD COLUMN repeat TEXT;
+        ALTER TABLE spaces ADD COLUMN seenAt TEXT NOT NULL DEFAULT '';
+        ALTER TABLE spaces ADD COLUMN rules TEXT NOT NULL DEFAULT '';
+        PRAGMA user_version = 27;
+        COMMIT;
+      `);
+    }
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -611,6 +635,31 @@ export class Store {
     this.#db.query("UPDATE spaces SET purpose = ? WHERE id = ?").run(purpose, id);
   }
 
+  rules(id: string): string {
+    return (this.#db.query("SELECT rules FROM spaces WHERE id = ?").get(id) as { rules: string })
+      .rules;
+  }
+
+  setRules(id: string, rules: string) {
+    this.#db.query("UPDATE spaces SET rules = ? WHERE id = ?").run(rules, id);
+  }
+
+  /** The user has its conversation in front of them now. */
+  setSeen(id: string) {
+    this.#db.query("UPDATE spaces SET seenAt = ? WHERE id = ?").run(new Date().toISOString(), id);
+  }
+
+  /** What schedules had answered and the user has not looked at, oldest first. */
+  unseen(spaceId: string): NonNullable<Turn["repeat"]>[] {
+    const rows = this.#db
+      .query(
+        `SELECT repeat FROM turns WHERE spaceId = ? AND repeat IS NOT NULL AND status = 'done'
+         AND finishedAt > (SELECT seenAt FROM spaces WHERE id = spaceId) ORDER BY rowid`,
+      )
+      .all(spaceId) as { repeat: string }[];
+    return rows.map((row) => JSON.parse(row.repeat));
+  }
+
   /** Every space at a glance, the one used last first. */
   overview(): SpaceSummary[] {
     const active = this.#db.query(
@@ -641,6 +690,7 @@ export class Store {
           inbox: this.inbox(space.id).length,
           roadmap: this.roadmap(space.id),
           usedAt,
+          unseen: [...new Set(this.unseen(space.id).map((r) => r.title))],
           answering: !!answering,
           workers: this.workers(space.id).filter((w) => w.status === "running").length,
         };
@@ -657,6 +707,7 @@ export class Store {
       roadmap: this.roadmap(space.id),
       stuck: this.stuck(space.id),
       teaching: this.teaching(space.id),
+      rules: this.rules(space.id),
       turns: this.turns(space.id),
       queue: this.queue(space.id),
       workers: this.workers(space.id),
@@ -1263,17 +1314,23 @@ export class Store {
         `SELECT ${TURN} FROM turns WHERE spaceId = ? AND status NOT IN ('waiting', 'canceled') ORDER BY rowid`,
       )
       .all(spaceId) as TurnRow[];
-    return rows.map(({ steps, cards, sourceIds, usage, planLimit, workers, about, ...row }) => ({
-      ...row,
-      planLimit: planLimit === null ? null : (JSON.parse(planLimit) as Turn["planLimit"]),
-      workers: JSON.parse(workers) as Turn["workers"],
-      about: JSON.parse(about) as Subject[],
-      attachments: this.#attachments(row.id),
-      steps: JSON.parse(steps) as Step[],
-      cards: JSON.parse(cards) as Card[],
-      usage: usage === null ? null : (JSON.parse(usage) as AnswerUsage),
-      sources: (JSON.parse(sourceIds) as string[]).flatMap((id) => this.source(spaceId, id) ?? []),
-    }));
+    return rows.map((stored) => {
+      const { steps, cards, sourceIds, usage, planLimit, workers, about, repeat, ...row } = stored;
+      return {
+        ...row,
+        repeat: repeat === null ? null : (JSON.parse(repeat) as Turn["repeat"]),
+        planLimit: planLimit === null ? null : (JSON.parse(planLimit) as Turn["planLimit"]),
+        workers: JSON.parse(workers) as Turn["workers"],
+        about: JSON.parse(about) as Subject[],
+        attachments: this.#attachments(row.id),
+        steps: JSON.parse(steps) as Step[],
+        cards: JSON.parse(cards) as Card[],
+        usage: usage === null ? null : (JSON.parse(usage) as AnswerUsage),
+        sources: (JSON.parse(sourceIds) as string[]).flatMap(
+          (id) => this.source(spaceId, id) ?? [],
+        ),
+      };
+    });
   }
 
   #attachments(turnId: string): Attachment[] {
@@ -1375,11 +1432,17 @@ export class Store {
       data: string;
       checked: number;
     })[];
-    return rows.map(({ data, checked, ...row }) => ({
-      ...(JSON.parse(data) as JobInput),
-      ...row,
-      checked: !!checked,
-    }));
+    return rows.map(({ data, checked, ...row }) => {
+      // Those saved by an earlier version do not have everything.
+      const job = JSON.parse(data) as JobInput;
+      return {
+        ...job,
+        experience: job.experience ?? null,
+        gaps: job.gaps.map((g) => ({ ...g, asks: g.asks ?? "", has: g.has ?? null })),
+        ...row,
+        checked: !!checked,
+      };
+    });
   }
 
   /** The same ad, or the same job at the same company found on another site. */
@@ -1451,10 +1514,10 @@ export class Store {
     return this.#schedules("spaceId = ? AND id = ?", spaceId, id)[0] ?? null;
   }
 
-  /** Those whose time has come, in spaces that are not deleted. */
+  /** Those whose time has come, or that the user started while they could not run yet, in spaces that are not deleted. */
   dueSchedules(now: Date) {
     return this.#schedules(
-      `paused = 0 AND COALESCE(startAt, nextAt) <= ? AND spaceId NOT IN ${DELETED_SPACES}`,
+      `COALESCE(startAt, nextAt) <= ? AND spaceId NOT IN ${DELETED_SPACES}`,
       now.toISOString(),
     );
   }
@@ -1462,16 +1525,22 @@ export class Store {
   #schedules(where: string, ...values: string[]): { schedule: Schedule; main: Choice }[] {
     const rows = this.#db
       .query(
-        `SELECT id, spaceId, title, brief, skill, days, time, zone, paused, nextAt, waits, lastAt, main
+        `SELECT id, spaceId, title, brief, skill, rule, background, zone, paused, nextAt, waits, lastAt, main
          FROM schedules WHERE ${where} ORDER BY rowid`,
       )
-      .all(...values) as (Omit<Schedule, "days" | "paused"> & {
-      days: string;
+      .all(...values) as (Omit<Schedule, "when" | "paused" | "background"> & {
+      rule: string;
+      background: number;
       paused: number;
       main: string;
     })[];
-    return rows.map(({ days, paused, main, ...row }) => ({
-      schedule: { ...row, days: JSON.parse(days) as number[], paused: !!paused },
+    return rows.map(({ rule, background, paused, main, ...row }) => ({
+      schedule: {
+        ...row,
+        when: JSON.parse(rule) as When,
+        background: !!background,
+        paused: !!paused,
+      },
       main: JSON.parse(main) as Choice,
     }));
   }
@@ -1484,10 +1553,10 @@ export class Store {
     const id = s.id ?? randomUUID();
     this.#db
       .query(
-        `INSERT INTO schedules (id, spaceId, title, brief, skill, days, time, zone, paused, main, nextAt)
+        `INSERT INTO schedules (id, spaceId, title, brief, skill, rule, background, zone, paused, main, nextAt)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET title = excluded.title, brief = excluded.brief, skill = excluded.skill,
-           days = excluded.days, time = excluded.time, zone = excluded.zone, paused = excluded.paused,
+           rule = excluded.rule, background = excluded.background, zone = excluded.zone, paused = excluded.paused,
            main = excluded.main, nextAt = excluded.nextAt, startAt = NULL, waits = NULL`,
       )
       .run(
@@ -1496,8 +1565,8 @@ export class Store {
         s.title,
         s.brief,
         s.skill,
-        JSON.stringify(s.days),
-        s.time,
+        JSON.stringify(s.when),
+        Number(s.background),
         s.zone,
         Number(s.paused),
         JSON.stringify(main),
@@ -1512,6 +1581,13 @@ export class Store {
         "UPDATE schedules SET lastAt = ?, nextAt = ?, startAt = NULL, waits = NULL WHERE id = ?",
       )
       .run(at.toISOString(), nextAt, id);
+  }
+
+  /** It was due, but this time is left out. */
+  skipSchedule(id: string, nextAt: string | null, why: string) {
+    this.#db
+      .query("UPDATE schedules SET nextAt = ?, startAt = NULL, waits = ? WHERE id = ?")
+      .run(nextAt, why, id);
   }
 
   /** It is due, but starts later. */
@@ -1657,6 +1733,31 @@ export class Store {
     return id;
   }
 
+  /** The turn that answers what a schedule asks. */
+  addRepeat({ id, spaceId, title, brief, skill }: Schedule, choice: Choice): string {
+    const turnId = this.addWaiting(spaceId, {
+      question: brief,
+      attachments: [],
+      about: [],
+      skill,
+      choice,
+    });
+    this.#db
+      .query("UPDATE turns SET repeat = ? WHERE id = ?")
+      .run(JSON.stringify({ id, title }), turnId);
+    return turnId;
+  }
+
+  /** What the last worker of this schedule reported, apart from reports that start with `except`. */
+  lastReport(schedule: string, except: string): string | null {
+    const row = this.#db
+      .query(
+        "SELECT report FROM workers WHERE schedule = ? AND report NOT LIKE ? || '%' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(schedule, except) as { report: string } | null;
+    return row?.report ?? null;
+  }
+
   addWaiting(spaceId: string, asked: NewPrompt): string {
     const id = randomUUID();
     this.#db
@@ -1729,9 +1830,9 @@ export class Store {
     const { question, attachments, about, skill, choice } = this.queue(spaceId).waiting.find(
       (w) => w.id === id,
     )!;
-    const { workers } = this.#db.query("SELECT workers FROM turns WHERE id = ?").get(id) as {
-      workers: string;
-    };
+    const { workers, repeat } = this.#db
+      .query("SELECT workers, repeat FROM turns WHERE id = ?")
+      .get(id) as { workers: string; repeat: string | null };
     const startedAt = new Date().toISOString();
     this.#db
       .query(
@@ -1753,6 +1854,7 @@ export class Store {
       planLimit: null,
       usage: null,
       workers: JSON.parse(workers),
+      repeat: repeat === null ? null : JSON.parse(repeat),
       startedAt,
       finishedAt: null,
     };

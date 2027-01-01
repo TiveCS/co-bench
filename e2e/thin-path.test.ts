@@ -1453,7 +1453,7 @@ test.concurrent.each([
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     await ask(tab, "How will you teach me?");
     await tab.getByText("By rules for drawing.").waitFor();
-    await fromMenu(tab, "About you");
+    await fromMenu(tab, "Rules");
     const panel = tab.getByRole("dialog");
     await panel.getByRole("heading", { name: /How Drawing is taught here/ }).waitFor();
     await panel.getByText("Ready made").waitFor();
@@ -2010,6 +2010,9 @@ test.concurrent.each([
   async (width, height) => {
     const server = start(`about-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
+    // Set once: one that is set right before a request can come too late for it.
+    let offline = false;
+    await tab.route("**/ask", (route) => (offline ? route.abort() : route.continue()));
     await create(tab, "Drawing");
     await tab.getByRole("heading", { name: "What are you stuck on?" }).waitFor();
     const box = tab.getByRole("textbox", { name: /message/i });
@@ -2156,7 +2159,7 @@ test.concurrent.each([
 
     // A waiting question keeps its tags, and they can be taken off.
     await box.fill("Why this one?");
-    await tab.route("**/ask", (route) => route.abort(), { times: 1 });
+    offline = true;
     await tab.keyboard.press("Enter");
     // A question that did not get through comes back with its tags.
     await tab.waitForFunction(() => document.querySelector("textarea")?.value === "Why this one?");
@@ -2316,11 +2319,11 @@ test.concurrent.each([
     // A reload in the middle loses nothing.
     await tab.reload();
 
-    await tab.getByRole("button", { name: "Research done: hands" }).waitFor({ timeout: 15_000 });
+    await tab.getByRole("button", { name: "Done: hands" }).waitFor({ timeout: 15_000 });
     await tab.getByText("I would do the same.").waitFor();
     await tab.getByRole("button", { name: "Library, 1" }).waitFor();
     await shot("workers-3-told");
-    await tab.getByRole("button", { name: "Research done: hands" }).click();
+    await tab.getByRole("button", { name: "Done: hands" }).click();
     await tab.getByText("Most teachers start with one flat box for the palm.").waitFor();
     await tab.getByRole("heading", { name: "What the agent asked for" }).waitFor();
     await tab.keyboard.press("Escape");
@@ -2340,7 +2343,7 @@ test.concurrent.each([
     await shot("workers-5-panel");
     await panel.getByRole("combobox", { name: "Workers at once" }).click();
     await tab.getByRole("option", { name: "Off" }).click();
-    await panel.getByText("The agent does its research in the chat").waitFor();
+    await panel.getByText("The agent does everything in the chat").waitFor();
     await tab.reload();
     await ask(tab, "Look into eyes");
     await tab.getByText("because workers are off").waitFor();
@@ -2782,7 +2785,7 @@ test.concurrent(
       .waitFor();
     await shot("gemini-8-worker");
     await tab.keyboard.press("Escape");
-    await tab.getByRole("button", { name: "Research done: hands" }).waitFor({ timeout: 15_000 });
+    await tab.getByRole("button", { name: "Done: hands" }).waitFor({ timeout: 15_000 });
 
     await ask(tab, "everything is used up");
     await tab.getByText(/limit for Gemini is reached\. Gemini is back/).waitFor();
@@ -2828,7 +2831,7 @@ test("jobs come by themselves, with the best ones, the gaps and the pay on top",
   await jobs.getByRole("region", { name: "Pay" }).getByText("from 4 ads").waitFor();
   await jobs.getByText("These are too few ads to rely on.").waitFor();
   // No course gives ten years of work.
-  expect(await jobs.getByRole("button", { name: "Learn 10 years of work" }).count()).toBe(0);
+  expect(await jobs.getByRole("button", { name: "Learn Years of work" }).count()).toBe(0);
   await shot("jobs");
   const table = jobs.getByRole("table");
   expect(await table.getByRole("row").count()).toBe(1 + 5);
@@ -2841,7 +2844,8 @@ test("jobs come by themselves, with the best ones, the gaps and the pay on top",
 
   await table.getByRole("button", { name: /Go developer/ }).click();
   const one = tab.getByRole("dialog", { name: "Go developer" });
-  await one.getByText("Go, required").waitFor();
+  await one.getByText("1+ year of Go, or 3+ of another typed language").waitFor();
+  await one.getByText("You have: Python, about 3 years").waitFor();
   await one.getByRole("button", { name: "Not for me" }).click();
   await one.getByRole("textbox", { name: "Why not?" }).fill("Too little pay");
   await one.getByRole("button", { name: "Save" }).click();
@@ -3031,7 +3035,8 @@ test.each([320, 360])(
         skills: [word, word],
         fit: "strong",
         why: link,
-        gaps: [{ name: word, required: true, learn: true }],
+        experience: link,
+        gaps: [{ name: word, asks: link, has: word.repeat(3), required: true, learn: true }],
       },
       true,
     );
@@ -3041,8 +3046,8 @@ test.each([320, 360])(
         title: word.repeat(2),
         brief: link,
         skill: "job-research",
-        days: [1, 2, 4, 6],
-        time: "07:00",
+        when: { every: "week", days: [1, 2, 4, 6], time: "07:00" },
+        background: true,
         zone: "UTC",
         paused: true,
         nextAt: null,
@@ -3050,6 +3055,7 @@ test.each([320, 360])(
       { model: null, effort: null },
     );
     store.saveFact(id, { topic: word, text: link, everywhere: true });
+    store.setRules(id, `${link}\n${word.repeat(3)}`);
     // A finger is not a mouse: some controls grow for it.
     const tab = await browser.newPage({
       viewport: { width, height: 740 },
@@ -3104,6 +3110,16 @@ test.each([320, 360])(
             .click(),
       ],
       ["about you", () => fromMenu(tab, "About you")],
+      ["rules", () => fromMenu(tab, "Rules")],
+      ["repeats", () => fromMenu(tab, "Repeats")],
+      [
+        "repeat form",
+        async () => {
+          await fromMenu(tab, "Repeats");
+          await tab.getByRole("button", { name: /^More for Super/ }).click();
+          await tab.getByRole("menuitem", { name: "Change" }).click();
+        },
+      ],
       ["workers", () => tab.getByRole("button", { name: "Workers" }).click()],
       ["usage", () => tab.getByRole("button", { name: /^Usage/ }).click()],
       ["all spaces", () => fromMenu(tab, "All spaces")],
@@ -3129,10 +3145,116 @@ test.each([320, 360])(
 );
 
 test.concurrent.each([
+  [1280, 900],
+  [360, 740],
+])(
+  "anything can run by itself, and its answer comes in the chat (%i wide)",
+  async (width, height) => {
+    const server = start(`repeats-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Drawing");
+    await fromMenu(tab, "Repeats");
+    const panel = tab.getByRole("dialog", { name: "Repeats" });
+    await panel.getByText("Nothing runs by itself yet").waitFor();
+    await shot("repeats-1-empty");
+    await panel.getByRole("button", { name: "A short practice every morning" }).click();
+    await shot("repeats-2-form");
+    await panel.getByRole("radio", { name: "Monthly" }).click();
+    await panel.getByRole("combobox", { name: "Day of the month" }).click();
+    await tab.getByRole("option", { name: "31" }).click();
+    await panel.getByText("it runs on the last day").waitFor();
+    await panel.getByRole("radio", { name: "Once" }).click();
+    await panel.getByLabel("Date").fill("2020-01-02");
+    await panel.getByRole("button", { name: "Save" }).click();
+    await panel.getByText("That time has already passed.").waitFor();
+    await shot("repeats-3-once");
+    await panel.getByRole("radio", { name: "Weekly" }).click();
+    await panel.getByRole("button", { name: "Save" }).click();
+    await panel.getByText("Every day at 08:00, in the chat").waitFor();
+
+    await panel.getByRole("button", { name: "New" }).click();
+    await panel.getByLabel("What should it do?").fill("Compare my last two drawings");
+    await panel.getByRole("switch").click();
+    await panel.getByRole("button", { name: "Save" }).click();
+    await panel.getByText("Every day at 08:00, in the background").waitFor();
+    const row = panel.getByRole("listitem").filter({ hasText: "Compare my last two drawings" });
+    await row.getByRole("button", { name: /^More for/ }).click();
+    await tab.getByRole("menuitem", { name: "Delete" }).click();
+    await row.waitFor({ state: "detached" });
+    await tab.getByRole("button", { name: "Undo" }).click();
+    await row.getByText("Next: ").waitFor();
+    await shot("repeats-4-list");
+
+    await panel.getByRole("button", { name: "Run now" }).first().click();
+    await tab.keyboard.press("Escape");
+    await tab.getByText("Your practice for today").waitFor();
+    await shot("repeats-5-answer");
+    // Its prompt is on the Repeats page, and not shown as something the user said.
+    expect(await tab.getByText("Give me a 10 minute practice").count()).toBe(0);
+
+    // What runs while the user is somewhere else is marked until they look.
+    await fromMenu(tab, "All spaces");
+    await tab.evaluate(async () => {
+      const [space] = await (await fetch("/api/spaces")).json();
+      const { schedules } = await (await fetch(`/api/spaces/${space.id}`)).json();
+      const run = `/api/spaces/${space.id}/schedules/${schedules[0].id}/run`;
+      await fetch(run, { method: "POST", headers: { "content-type": "application/json" } });
+    });
+    await tab.getByText("New: A short practice every morning").waitFor({ timeout: 15_000 });
+    await shot("repeats-6-new");
+    await tab.getByRole("button", { name: "Drawing", exact: true }).click();
+    await tab.getByText("Your practice for today").first().waitFor();
+    await tab.waitForTimeout(500);
+    await fromMenu(tab, "All spaces");
+    await tab.getByRole("button", { name: "Drawing", exact: true }).waitFor();
+    expect(await tab.getByText(/^New: /).count()).toBe(0);
+    expect(errors.filter((e) => !e.includes("400"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1280, 800],
+  [360, 740],
+])(
+  "the user's own rules come from the chat or the page (%i wide)",
+  async (width, height) => {
+    const server = start(`rules-${width}`);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await create(tab, "Work", "General");
+    await ask(tab, "From now on show code in Python");
+    await tab.getByRole("button", { name: "Rule kept" }).click();
+    const panel = tab.getByRole("dialog", { name: "Rules" });
+    const box = panel.getByRole("textbox", { name: "Your rules" });
+    expect(await box.inputValue()).toBe("show code in Python");
+    expect(await panel.getByRole("button", { name: "Save" }).isDisabled()).toBe(true);
+    await box.fill("show code in Python\nend with one thing to try");
+    await shot("rules");
+    await panel.getByRole("button", { name: "Save" }).click();
+    await tab.getByText("It counts from your next question.").waitFor();
+    await tab.reload();
+    await fromMenu(tab, "Rules");
+    expect(await box.inputValue()).toBe("show code in Python\nend with one thing to try");
+
+    await tab.keyboard.press("Escape");
+    await panel.waitFor({ state: "detached" });
+    await ask(tab, "Practice with me every morning");
+    await tab.getByRole("button", { name: "See what repeats" }).click();
+    await tab.getByRole("dialog", { name: "Repeats" }).getByText("Morning practice").waitFor();
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
   [1280, 800],
   [360, 780],
 ])(
-  "labels go on many sources at once (%i wide)",
+  "many sources get labels, move and go at once (%i wide)",
   async (width, height) => {
     const server = start(`many-${width}`);
     const { tab, errors, shot } = await open(server.url, width, height);
@@ -3169,6 +3291,23 @@ test.concurrent.each([
       ["Beginner", "Japanese", "This week"],
       ["Beginner", "This week"],
     ]);
+
+    await library.getByRole("button", { name: "Select several" }).click();
+    await bar.getByRole("button", { name: "Select all 2" }).click();
+    await bar.getByRole("combobox", { name: "Move to a folder" }).click();
+    await tab.getByRole("combobox", { name: "Find or name a folder" }).fill("Later/Hands");
+    await shot("many-3-move");
+    await tab.getByRole("option", { name: "Create “Later / Hands”" }).click();
+    await tab.getByText("Moved to Later / Hands").waitFor();
+    await library.getByRole("button", { name: /^Later/ }).waitFor();
+    await tab.getByRole("button", { name: "Undo" }).click();
+    await library.getByRole("button", { name: /^Later/ }).waitFor({ state: "detached" });
+    await bar.getByRole("button", { name: "Delete" }).click();
+    await library.getByText("Nothing saved yet").waitFor();
+    await shot("many-4-deleted");
+    await tab.getByRole("button", { name: "Undo" }).last().click();
+    await library.getByText("Nothing saved yet").waitFor({ state: "detached" });
+    expect(await view()).toHaveLength(2);
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);

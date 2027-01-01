@@ -154,6 +154,7 @@ const ask = (question: string, more: Partial<Ask> = {}) => {
     onUsage: nothing,
     onSession: (id) => store.setSession(spaceId, id),
     onTold: (now) => store.setTold(spaceId, now),
+    alone: false,
     onRead: (now) => store.setRead(spaceId, now),
     ...more,
   });

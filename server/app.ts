@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   EFFORTS,
   MAX_FACT,
+  MAX_RULES,
   MAX_SUBJECTS,
   MAX_WAITING,
   MAX_WORKERS,
@@ -20,7 +21,7 @@ import { type Access, Lock } from "./lock.ts";
 import { isPdf } from "./pdf.ts";
 import type { Look, Reader } from "./reader.ts";
 import { JOB_STATUSES } from "../shared/jobs.ts";
-import { isZone, WhenInput } from "../shared/schedule.ts";
+import { isZone, ScheduleInput } from "../shared/schedule.ts";
 import { SkillError, type Skills } from "./skills.ts";
 import type { Image, Store } from "./store.ts";
 import {
@@ -65,7 +66,10 @@ const LabelInput = z.object({
   label: z.string().trim().min(1).max(MAX_LABEL),
   on: z.boolean(),
 });
-const MoveInput = z.object({ folder: z.string().trim().min(1).max(MAX_FOLDER).nullable() });
+const MoveInput = z.object({
+  ids: z.array(z.string()).min(1).max(10_000),
+  folder: z.string().trim().min(1).max(MAX_FOLDER).nullable(),
+});
 const DismissInput = z.object({ ids: z.array(z.string()).min(1), dismissed: z.boolean() });
 const SpaceInput = z.object({
   name: z.string().trim().min(1).max(60),
@@ -74,7 +78,8 @@ const SpaceInput = z.object({
 const SettleInput = z.object({ use: z.enum(["new", "old"]) });
 const AskedInput = z.object({ id: z.string() });
 const TickInput = z.object({ id: z.string(), done: z.boolean() });
-const ShelfInput = z.object({ on: z.boolean() });
+const ShelfInput = z.object({ ids: z.array(z.string()).min(1).max(10_000), on: z.boolean() });
+const RulesInput = z.object({ rules: z.string().trim().max(MAX_RULES) });
 const ModelName = z
   .string()
   .regex(/^[\w.[\]-]{1,80}$/)
@@ -141,7 +146,23 @@ const JobChange = z.object({
   status: z.enum(JOB_STATUSES),
   note: z.string().trim().max(300).nullable(),
 });
-const ScheduleChange = z.object({ paused: z.boolean(), ...WhenInput.shape }).partial();
+const ScheduleForm = ScheduleInput.extend({
+  choice: ChoiceInput,
+  skill: z.string().nullable(),
+  paused: z.boolean(),
+}).partial({ skill: true, paused: true });
+const ScheduleChange = ScheduleForm.partial();
+
+const badSchedule = () =>
+  Response.json({ error: "Say what it should do, and pick a day and a time." }, { status: 400 });
+function trySchedule(save: () => unknown) {
+  try {
+    save();
+    return new Response(null, { status: 204 });
+  } catch (error) {
+    return Response.json({ error: (error as Error).message }, { status: 400 });
+  }
+}
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 
@@ -458,6 +479,25 @@ export function serve({
           return new Response(null, { status: 204 });
         }),
       },
+      "/api/spaces/:id/rules": {
+        POST: inSpace(async (space, req) => {
+          const input = RulesInput.safeParse(await req.json().catch(() => null));
+          if (!input.success)
+            return Response.json(
+              { error: `Keep the rules under ${MAX_RULES.toLocaleString("en")} characters.` },
+              { status: 400 },
+            );
+          store.setRules(space.id, input.data.rules);
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/spaces/:id/seen": {
+        POST: inSpace((space) => {
+          store.setSeen(space.id);
+          turns.schedules.look();
+          return new Response(null, { status: 204 });
+        }),
+      },
       "/api/spaces/:id/restore": {
         POST: inSpace((space) => {
           store.restoreSpace(space);
@@ -585,6 +625,13 @@ export function serve({
           return new Response(null, { status: 204 });
         }),
       },
+      "/api/spaces/:id/schedules": {
+        POST: inSpace(async (space, req) => {
+          const form = ScheduleForm.safeParse(await req.json().catch(() => null));
+          if (!form.success) return badSchedule();
+          return trySchedule(() => turns.schedules.add(space.id, form.data));
+        }),
+      },
       "/api/spaces/:id/schedules/:schedule/:action": {
         POST: inSpace(async (space, req, params) => {
           const id = params.schedule!;
@@ -595,12 +642,8 @@ export function serve({
               return Response.json({ error: "It is running already." }, { status: 409 });
           } else if (params.action === "change") {
             const change = ScheduleChange.safeParse(await req.json().catch(() => null));
-            if (!change.success)
-              return Response.json(
-                { error: "Pick at least one day, and a time." },
-                { status: 400 },
-              );
-            schedules.change(space.id, id, change.data);
+            if (!change.success) return badSchedule();
+            return trySchedule(() => schedules.change(space.id, id, change.data));
           } else if (params.action === "delete") schedules.remove(space.id, id);
           else return notFound();
           return new Response(null, { status: 204 });
@@ -657,11 +700,14 @@ export function serve({
           }
         }),
       },
-      "/api/spaces/:id/sources/:source/move": {
-        POST: inSpace(async (space, req, params) => {
+      "/api/spaces/:id/move": {
+        POST: inSpace(async (space, req) => {
           const move = MoveInput.safeParse(await req.json().catch(() => null));
-          if (!move.success || !store.source(space.id, params.source)?.here) return notFound();
-          store.moveSources(space.id, [params.source], move.data.folder);
+          if (!move.success) return notFound();
+          // One that was deleted meanwhile, such as in another tab, does not stop the others.
+          const ids = move.data.ids.filter((id) => store.source(space.id, id)?.here);
+          if (!ids.length) return notFound();
+          store.moveSources(space.id, ids, move.data.folder);
           return new Response(null, { status: 204 });
         }),
       },
@@ -670,19 +716,18 @@ export function serve({
           const edit = LabelInput.safeParse(await req.json().catch(() => null));
           if (!edit.success) return notFound();
           const { ids, label, on } = edit.data;
-          // One that was deleted meanwhile, such as in another tab, does not stop the others.
           if (!store.editLabel(space.id, ids, label, on)) return notFound();
           return new Response(null, { status: 204 });
         }),
       },
-      "/api/spaces/:id/sources/:source/shelf": {
-        POST: inSpace(async (space, req, params) => {
+      "/api/spaces/:id/shelf": {
+        POST: inSpace(async (space, req) => {
           const shelf = ShelfInput.safeParse(await req.json().catch(() => null));
           if (!shelf.success) return notFound();
-          const id = params.source!;
-          if (shelf.data.on) {
-            if (!store.putBack(space.id, id)) return notFound();
-          } else store.remove(space.id, id);
+          const { ids, on } = shelf.data;
+          if (on) {
+            if (!ids.filter((id) => store.putBack(space.id, id)).length) return notFound();
+          } else for (const id of ids) store.remove(space.id, id);
           return new Response(null, { status: 204 });
         }),
       },

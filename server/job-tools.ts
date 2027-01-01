@@ -3,12 +3,13 @@ import {
   gapsOf,
   isOpen,
   jobKey,
+  lacksNumbers,
   JOB_STATUS_TEXT,
   type JobInput,
   type JobStatus,
   type Vacancy,
 } from "../shared/jobs.ts";
-import { type When, whenText } from "../shared/schedule.ts";
+import { type Schedule, type ScheduleInput, whenText } from "../shared/schedule.ts";
 import type { Choice, Step } from "../shared/types.ts";
 import { Gone, type Look } from "./reader.ts";
 import type { Schedules } from "./schedules.ts";
@@ -28,6 +29,7 @@ const line = (j: Vacancy) =>
     j.status !== "new" && JOB_STATUS_TEXT[j.status],
     j.note && `because: ${j.note}`,
     !isOpen(j) && "closed",
+    isOpen(j) && j.status !== "no" && lacksNumbers(j) && "numbers missing",
     `found ${j.foundAt.slice(0, 10)}`,
     j.url,
   ]
@@ -127,31 +129,29 @@ export class JobTools {
     return changed ? `Changed ${changed}.` : "No saved job has that id.";
   }
 
-  schedule(
-    input: When & {
-      id?: string;
-      title: string;
-      brief: string;
-      skill: string | null;
-      paused: boolean;
-    },
-  ): string {
+  schedule({
+    id,
+    ...input
+  }: ScheduleInput & Pick<Schedule, "skill" | "paused"> & { id?: string }): string {
     const { schedules, main } = this.#repeating();
-    const saved = schedules.save(this.#spaceId, input, main);
-    this.#onStep({ kind: "schedule", detail: `${saved.title}, ${whenText(saved)}` });
-    return `${input.id ? "Changed" : "Set"}, with id ${saved.id}. ${whenText(saved)}, ${saved.zone} time. ${saved.nextAt ? `It runs next at ${saved.nextAt} UTC.` : "It is paused."} It has not run yet, so offer to run it now when the user wants results today.`;
+    const saved = id
+      ? schedules.change(this.#spaceId, id, { ...input, choice: main })
+      : schedules.add(this.#spaceId, { ...input, choice: main });
+    if (!saved) throw new Error("There is no schedule with that id.");
+    this.#onStep({ kind: "schedule", detail: `${saved.title}, ${whenText(saved.when)}` });
+    return `${id ? "Changed" : "Set"}, with id ${saved.id}. ${whenText(saved.when)}, ${saved.zone} time. ${saved.nextAt ? `It runs next at ${saved.nextAt} UTC.` : "It is paused."} Offer to run it now when the user wants a result today.`;
   }
 
   runNow(id: string): string {
     if (!this.#repeating().schedules.run(this.#spaceId, id))
       throw new Error("It is running already, or there is no schedule with that id.");
-    return "Started. You get its result in a later message, so do not guess what it will find.";
+    return "It starts now, or right after this answer. You get to it in a later message, so do not guess what comes out.";
   }
 
   unschedule(id: string): string {
     if (!this.#repeating().schedules.remove(this.#spaceId, id))
       throw new Error("There is no schedule with that id.");
-    return "Deleted. What it found is still there.";
+    return "Deleted. What it made or found is still there.";
   }
 
   /** In a few lines, for the start of a message. */
@@ -168,7 +168,7 @@ export class JobTools {
         .schedules(this.#spaceId)
         .map(
           (s) =>
-            `- Repeats: "${s.title}", id ${s.id}, ${whenText(s)}, ${s.zone} time${s.paused ? ", paused" : ""}`,
+            `- Runs by itself: "${s.title}", id ${s.id}, ${whenText(s.when)}, ${s.zone} time, ${s.background ? "by a worker" : "in this conversation"}${s.paused ? ", paused" : ""}`,
         ),
     ].join("\n");
   }
