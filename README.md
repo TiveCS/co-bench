@@ -59,9 +59,9 @@ YouTube refuses transcripts to servers in data centers, but not to your PC at ho
 2. It shows one command. Run that on the server in the folder of Co-Bench, as the user you sign in with.
 3. Press Enter on the PC, and start Co-Bench again on the server.
 
-The PC then connects by itself when you sign in to Windows. While it is off, a new video shows "Waiting for your PC" and
-gets its transcript later. So do videos that were saved as a link only. Videos without English or Japanese captions stay a
-link.
+The PC then connects by itself when you sign in to Windows. Videos that were saved as a link only get their transcript too,
+one after another. While videos wait, a line at the top of the library says whether your PC is connected and why they wait,
+with a button to try now. Videos without English or Japanese captions stay a link.
 
 Through the PC, the server reaches `www.youtube.com` and nothing else at home. The PC's key cannot open a terminal on the
 server. To undo it, run the second line again with `-Remove` at the end.

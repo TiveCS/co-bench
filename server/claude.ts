@@ -577,7 +577,7 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
     ),
     tool(
       "read_source",
-      "Read the saved text or transcript of one source. For a picture the user gave you, this also shows the picture. For a web page, pass picture to look at one of the pictures inside it. For a PDF, pass page to read from that page, or picture with a page number to look at the page itself.",
+      "Read the saved text or transcript of one source. For a video that still waits for its transcript, this fetches it through the user's PC right away. For a picture the user gave you, this also shows the picture. For a web page, pass picture to look at one of the pictures inside it. For a PDF, pass page to read from that page, or picture with a page number to look at the page itself.",
       {
         id: z.string(),
         start: z.number().int().min(0).optional(),
@@ -585,6 +585,8 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
         picture: z.number().int().min(1).optional(),
       },
       async (a) => {
+        const waits = await library.fetchNow(a.id);
+        if (waits) return text(waits);
         const picture = await library.picture(a.id, a.picture);
         const read = text(a.picture ? library.caption(a.id, a.picture) : library.read(a.id, a));
         return picture

@@ -377,8 +377,8 @@ export class Turns {
   }
 
   /** To every space, because a source can be in several libraries. */
-  publishLibrary() {
-    for (const spaceId of this.#listeners.keys()) this.#tell(spaceId, { library: true });
+  publishEverywhere(event: SpaceEvent) {
+    for (const spaceId of this.#listeners.keys()) this.#tell(spaceId, event);
   }
 
   publishPlans(spaceId: string) {

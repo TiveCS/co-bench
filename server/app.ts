@@ -16,6 +16,7 @@ import {
   type GeminiStatus,
   type Session,
   type Space,
+  type SpaceView,
 } from "../shared/types.ts";
 import { addFile, addLink, linkIn } from "./adding.ts";
 import { type Agent, AgentError } from "./agent.ts";
@@ -279,7 +280,8 @@ export function serve({
   const lock = new Lock(store, access.password);
   const turns = new Turns(store, agent, reader, look, skills);
   turns.schedules.start();
-  if (pc) new Transcripts(store, pc, () => turns.publishLibrary()).start();
+  const transcripts = pc && new Transcripts(store, pc, (event) => turns.publishEverywhere(event));
+  if (transcripts) transcripts.start();
   else store.stopWaiting();
 
   /** Other websites open in the same browser must not reach this program, by any name for this computer. */
@@ -555,7 +557,14 @@ export function serve({
           return new Response(null, { status: 204 });
         }),
       },
-      "/api/spaces/:id": { GET: inSpace((space) => Response.json(store.view(space))) },
+      "/api/spaces/:id": {
+        GET: inSpace((space) =>
+          Response.json({
+            ...store.view(space),
+            pc: transcripts?.status() ?? null,
+          } satisfies SpaceView),
+        ),
+      },
       "/api/spaces/:id/ask": {
         POST: inSpace(async (space, req) => {
           if (!store.spaces().some((s) => s.id === space.id))
@@ -655,6 +664,12 @@ export function serve({
           else if (params.action === "tell") turns.tell(space.id);
           else if (params.action === "dismiss") store.dismissWorker(space.id, id);
           else return notFound();
+          return new Response(null, { status: 204 });
+        }),
+      },
+      "/api/transcripts/try": {
+        POST: local(() => {
+          transcripts?.tryNow();
           return new Response(null, { status: 204 });
         }),
       },

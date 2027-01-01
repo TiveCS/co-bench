@@ -40,8 +40,9 @@ import { findVideos } from "./youtube.ts";
 const PAGE = 8_000;
 /** A page is read once and not kept, so it comes in larger parts than a saved source. */
 const OPEN_PAGE = 30_000;
-const WAITS =
-  "Transcripts come through the user's PC. It is off now, or YouTube wants a pause. Co-Bench adds the transcript by itself later.";
+/** What the agent can say about a transcript that did not come yet. */
+const waits = (why = "The PC has not been asked yet.") =>
+  `Transcripts come through the user's PC. This one did not come now: ${why} Co-Bench keeps trying and adds it by itself. The top of the library shows how far it is, with a button to try now.`;
 const LIST_PAGE = 40;
 /** This many of the best matches come with the paragraphs that match. The rest get one line. */
 const IN_FULL = 3;
@@ -165,7 +166,7 @@ export class LibraryTools {
     if (text === null && source.pages)
       return `This PDF has ${source.pages} pages, and they are pictures without text. Look at one with picture set to its page number.`;
     if (text === null && source.waiting)
-      return `The transcript of this video is not here yet. ${WAITS} You have not read it, so do not describe what is inside.`;
+      return `The transcript of this video is not here yet. ${waits()} You have not read it, so do not describe what is inside.`;
     if (text === null)
       return "Only the link was saved for this source. You have not read it, so do not describe what is inside.";
     this.#opened.add(id);
@@ -181,12 +182,24 @@ export class LibraryTools {
     );
   }
 
+  /** Tries a waiting transcript at once, because the user is asking about it. Returns what to say when it does not come. */
+  async fetchNow(id: string): Promise<string | null> {
+    const source = this.#require(id);
+    if (!source.waiting || !source.url) return null;
+    this.#onStep({ kind: "open", detail: source.title });
+    const { text, later, missing } = await this.#reader(source.url);
+    if (later)
+      return `The transcript of this video is not here yet. ${waits(missing)} You have not read it, so do not describe what is inside.`;
+    this.#store.endWait(id, text);
+    return null;
+  }
+
   /** Reads a page to judge it. Saving is a separate decision. */
   async openPage(url: string, start: number): Promise<string> {
     this.#onStep({ kind: "open", detail: URL.parse(url)?.hostname ?? "" });
     const { text, title, missing, later } = await this.#reader(url);
     if (!text && later)
-      return `This video cannot be read now. ${WAITS} That is only for videos that are saved.`;
+      return `This video cannot be read now. ${waits(missing)} That is only for videos that are saved.`;
     if (!text) return missing ?? "This page has no text that can be read.";
     const part = text.slice(start, start + OPEN_PAGE);
     const end = start + part.length;
@@ -211,7 +224,7 @@ export class LibraryTools {
     if (source.pages && !source.hasCopy)
       return `Saved with id ${source.id}. ${this.read(source.id)} Look before you say what is inside.`;
     if (source.waiting)
-      return `Saved with id ${source.id}, without its transcript. ${WAITS} You only know its title and description, so do not say what is inside.`;
+      return `Saved with id ${source.id}, without its transcript. ${waits(page.missing)} You only know its title and description, so do not say what is inside.`;
     return source.hasCopy
       ? `Saved with id ${source.id}. ${source.pages ? `It has ${source.pages} pages, marked in its text as [Page 1] and so on. ` : ""}${source.pictures.length ? `It has ${source.pictures.length} pictures inside, marked in its text as picture:1 and so on. ` : ""}It starts: ${page.text!.slice(0, 600)}`
       : `Saved the link only, with id ${source.id}. Its words could not be read: ${page.missing ?? "nothing was found."} You only know its title and description, so do not say what is inside.`;

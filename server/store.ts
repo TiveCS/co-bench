@@ -850,7 +850,7 @@ export class Store {
       .toSorted((a, b) => (b.usedAt ?? "").localeCompare(a.usedAt ?? ""));
   }
 
-  view(space: Space): SpaceView {
+  view(space: Space): Omit<SpaceView, "pc"> {
     return {
       space,
       sources: this.sources(space.id),

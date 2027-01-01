@@ -132,28 +132,35 @@ export async function readTranscript(id: string): Promise<Said> {
     return { text: null, missing: "The user's PC is not connected.", later: "away" };
   const dir = await mkdtemp(join(tmpdir(), "co-bench-"));
   try {
-    const { problems, failed } = await ytDlp(
-      [
-        "--no-playlist",
-        "--skip-download",
-        "--write-subs",
-        "--write-auto-subs",
-        "--sub-langs",
-        "en,ja,en-orig,ja-orig",
-        "--sub-format",
-        "vtt",
-        "-o",
-        join(dir, "video"),
-        "--",
-        `https://www.youtube.com/watch?v=${id}`,
-      ],
-      60,
-      pc,
-    );
-    const files = (await readdir(dir)).filter((f) => f.endsWith(".vtt"));
-    // "-orig" is the language that is actually spoken in the video.
-    const best = files.find((f) => f.includes("-orig")) ?? files[0];
-    const text = best && transcript(await Bun.file(join(dir, best)).text());
+    const get = (...which: string[]) =>
+      ytDlp(
+        [
+          "--no-playlist",
+          "--skip-download",
+          ...which,
+          "--sub-format",
+          "vtt",
+          "-o",
+          join(dir, "video"),
+          "--",
+          `https://www.youtube.com/watch?v=${id}`,
+        ],
+        60,
+        pc,
+      );
+    const saved = async () => {
+      const file = (await readdir(dir)).find((f) => f.endsWith(".vtt"));
+      return file ? transcript(await Bun.file(join(dir, file)).text()) : "";
+    };
+    // "-orig" is the language spoken in the video. Plain "en" or "ja" can also be a translation that YouTube makes on
+    // the spot, and it refuses those to programs.
+    let { problems, failed } = await get("--write-auto-subs", "--sub-langs", "en-orig,ja-orig");
+    let text = await saved();
+    if (!text && !failed) {
+      // Captions that people wrote, for a video without automatic ones.
+      ({ problems, failed } = await get("--write-subs", "--sub-langs", "en.*,ja.*"));
+      text = await saved();
+    }
     if (text) return { text };
     if (refused(problems))
       return { text: null, missing: REFUSED, ...(pc && { later: "refused" as const }) };
@@ -161,7 +168,8 @@ export async function readTranscript(id: string): Promise<Said> {
       console.error(`The transcript of ${id} did not come: ${problems.trim().slice(-500)}`);
       return {
         text: null,
-        missing: "The transcript could not be fetched.",
+        missing:
+          problems.match(/^ERROR: (.{1,300})/m)?.[1] ?? "The transcript could not be fetched.",
         ...(pc && { later: "failed" as const }),
       };
     }

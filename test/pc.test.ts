@@ -51,7 +51,12 @@ function pretend(answers: Record<string, Said | (() => Said)>) {
     },
   };
   let changes = 0;
-  const transcripts = new Transcripts(store, pc, () => void changes++, 0);
+  const transcripts = new Transcripts(
+    store,
+    pc,
+    (event) => void ("library" in event && changes++),
+    0,
+  );
   return { pc, asked, transcripts, changes: () => changes };
 }
 
@@ -64,12 +69,14 @@ test("a waiting video gets its transcript once the PC is on, and can then be fou
   pc.on = false;
   await transcripts.fetch();
   expect(asked).toEqual([]);
+  expect(transcripts.status()).toMatchObject({ state: "away", waiting: 1, seenAt: null });
   pc.on = true;
   await transcripts.fetch();
   expect(now(id)).toMatchObject({ waiting: false, hasCopy: true });
   expect(store.text(now(id))).toBe("[0:00] The thumb starts low.");
   expect(store.search(space, "thumb").map((h) => h.source.id)).toEqual([id]);
   expect(changes()).toBe(1);
+  expect(transcripts.status()).toMatchObject({ state: "idle", waiting: 0 });
   await transcripts.fetch();
   expect(asked).toHaveLength(1);
 });
@@ -94,6 +101,9 @@ test("when YouTube refuses, the rest waits instead of asking on", async () => {
   await transcripts.fetch();
   await transcripts.fetch();
   expect(asked).toHaveLength(1);
+  const { state, nextAt } = transcripts.status();
+  expect(state).toBe("resting");
+  expect(Date.parse(nextAt!)).toBeGreaterThan(Date.now());
   expect(ids.map((id) => now(id).waiting)).toEqual([true, true]);
 });
 
@@ -112,11 +122,13 @@ test("a PC that goes to sleep halfway does not count as a failure, but three fai
     await transcripts.fetch();
   }
   expect(now(id).waiting).toBe(true);
+  expect(transcripts.status().state).toBe("away");
   sleeps = false;
   pc.on = true;
   await transcripts.fetch();
   await transcripts.fetch();
   expect(now(id).waiting).toBe(true);
+  expect(transcripts.status()).toMatchObject({ state: "failed", problem: "Broke." });
   await transcripts.fetch();
   expect(now(id)).toMatchObject({ waiting: false, hasCopy: false });
 });
@@ -137,10 +149,33 @@ test("the agent is told that the words still come, and not to guess them", async
   const url = "https://www.youtube.com/watch?v=aaaaaaaaaaa";
   const told = await tools.save({ url, title: "Hands", reason: "R", labels: [], folder: null });
   expect(told).toContain("do not say what is inside");
-  expect(told).toContain("adds the transcript by itself");
+  expect(told).toContain("adds it by itself");
   const [{ id }] = store.sources(space) as [Source];
-  expect(tools.read(id)).toContain("not here yet");
+  expect(await tools.fetchNow(id)).toContain("Off.");
   expect(await tools.openPage(url, 0)).toContain("cannot be read now");
+});
+
+test("asking about a waiting video fetches it at once", async () => {
+  const { id } = save("aaaaaaaaaaa");
+  const tools = new LibraryTools(
+    store,
+    async () => ({ kind: "video", image: null, text: "[0:00] The palm is a box." }),
+    space,
+    () => {},
+  );
+  expect(await tools.fetchNow(id)).toBeNull();
+  expect(tools.read(id)).toContain("The palm is a box.");
+});
+
+test("after YouTube refused, the user can go on at once", async () => {
+  const { id } = save("aaaaaaaaaaa");
+  let answer: Said = { text: null, missing: "No.", later: "refused" };
+  const { transcripts } = pretend({ aaaaaaaaaaa: () => answer });
+  await transcripts.fetch();
+  answer = { text: "Words" };
+  transcripts.tryNow();
+  while (now(id).waiting) await Bun.sleep(1);
+  expect(store.text(now(id))).toBe("Words");
 });
 
 const listening = (server: Server) =>

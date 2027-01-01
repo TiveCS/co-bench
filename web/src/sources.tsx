@@ -27,6 +27,7 @@ import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { use, useEffect, useRef, useState } from "react";
 import type { KeptCard } from "../../shared/cards.ts";
 import {
+  type PcStatus,
   type Find,
   KEEP_DELETED_DAYS,
   MAX_SUBJECTS,
@@ -35,6 +36,7 @@ import {
   type Subject,
 } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
+import { PcLine } from "./pc-line.tsx";
 import { Callout } from "@/components/ui/callout";
 import { Combobox } from "@/components/ui/combobox";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -107,7 +109,7 @@ function Subtitle({ source }: { source: Source }) {
     <>
       <Icon size={16} className="me-1.5 inline-block align-[-3px]" aria-hidden />
       {[
-        source.waiting ? "Waiting for your PC" : name,
+        source.waiting ? "Waiting for its transcript" : name,
         ...(pages ? [pages] : []),
         ...source.labels,
         ...(source.from ? [`From ${source.from}`] : []),
@@ -124,7 +126,7 @@ export function opens(source: Source): string | null {
 }
 
 const WAITING =
-  "Its transcript comes through your PC. Co-Bench fetches it by itself once your PC is on and YouTube lets it.";
+  "Its transcript is not here yet. Co-Bench fetches it through your PC by itself. The top of the library shows how far it is.";
 
 /** Why the agent cannot search inside. A picture needs no reason. */
 const NO_COPY: Partial<Record<Source["kind"], string>> = {
@@ -421,6 +423,7 @@ export function Library({
   onLabel,
   onAsk,
   target,
+  pc,
 }: {
   spaceId: string;
   sources: Source[];
@@ -440,6 +443,7 @@ export function Library({
   onAsk: (question: string) => void;
   /** The source to open the library at. Each press is a new one. */
   target: { id: string } | null;
+  pc: PcStatus | null;
 }) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -637,6 +641,7 @@ export function Library({
                   Add
                 </Button>
               </div>
+              {pc && sources.some((s) => s.waiting) && <PcLine status={pc} />}
               <LabelFilter
                 sources={scope.map((hit) => hit.source).filter(ofType)}
                 picked={labels}
