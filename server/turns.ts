@@ -12,6 +12,7 @@ import { ClaimTools } from "./claims.ts";
 import { JobTools } from "./job-tools.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
+import { TableTools } from "./table-tools.ts";
 import type { Look, Reader } from "./reader.ts";
 import { Schedules } from "./schedules.ts";
 import type { Skills } from "./skills.ts";
@@ -50,6 +51,7 @@ export class Turns {
       change: (spaceId) => this.#publishWorkers(spaceId),
       done: (spaceId) => this.#next(spaceId),
       jobs: (spaceId) => this.publishJobs(spaceId),
+      tables: (spaceId) => this.publishTables(spaceId),
     });
     this.schedules = new Schedules(
       store,
@@ -278,6 +280,17 @@ export class Turns {
           { schedules: this.schedules, main: asked.choice },
         ),
         claims,
+        tables: new TableTools(
+          this.#store,
+          space.id,
+          !!turn.repeat,
+          onStep,
+          () => this.publishTables(space.id),
+          (card) => {
+            this.#store.showTable(turn, card);
+            this.publish(turn);
+          },
+        ),
         signal: abort.signal,
         onStep,
         onText,
@@ -350,6 +363,13 @@ export class Turns {
     this.#tell(spaceId, {
       jobs: this.#store.jobs(spaceId),
       schedules: this.#store.schedules(spaceId),
+    });
+  }
+
+  publishTables(spaceId: string) {
+    this.#tell(spaceId, {
+      tables: this.#store.tables(spaceId),
+      deletedTables: this.#store.deletedTables(spaceId),
     });
   }
 

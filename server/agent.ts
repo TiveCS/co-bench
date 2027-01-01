@@ -15,6 +15,7 @@ import type { JobTools } from "./job-tools.ts";
 import type { LibraryTools } from "./library-tools.ts";
 import type { ProfileTools } from "./profile-tools.ts";
 import type { Image } from "./store.ts";
+import type { TableTools } from "./table-tools.ts";
 import type { Skills } from "./skills.ts";
 import type { Recording, Upload } from "./uploads.ts";
 import type { WorkerDesk } from "./workers.ts";
@@ -45,6 +46,7 @@ export type Ask = {
   profile: ProfileTools;
   jobs: JobTools;
   claims: ClaimTools;
+  tables: TableTools;
   /** Lets Gemini hear or watch a file and answer one question about it. Null for a worker. */
   listen: GeminiAccount["listen"] | null;
   /** Hands work to workers. Null for a worker itself, and when the user turned them off. */
@@ -66,7 +68,7 @@ export type Pointed = { title: string; text: string; image: Image | null };
 /** What changes while a space is used, one text for each part. */
 export type Told = Partial<
   Record<
-    "today" | "user" | "rules" | "roadmap" | "library" | "practice" | "workers" | "jobs",
+    "today" | "user" | "rules" | "roadmap" | "library" | "practice" | "workers" | "jobs" | "tables",
     string
   >
 >;

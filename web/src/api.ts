@@ -1,4 +1,5 @@
 import type { Reply } from "../../shared/exercises.ts";
+import type { Edit, NewColumn } from "../../shared/tables.ts";
 import type { Claim } from "../../shared/claims.ts";
 import type { KeptCard } from "../../shared/cards.ts";
 import type { JobStatus, Vacancy } from "../../shared/jobs.ts";
@@ -167,6 +168,15 @@ export const api = {
   removeFact: (id: string, fact: Fact) => call<void>(`/spaces/${id}/facts/remove`, fact),
   /** Schedules mean the time on the user's own clock. */
   setZone: () => call<void>("/zone", { zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  addTable: (id: string, name: string, columns: NewColumn[]) =>
+    call<{ id: string }>(`/spaces/${id}/tables`, { name, columns }),
+  /** Answers with what takes it back. */
+  editTable: (id: string, table: string, edits: Edit[]) =>
+    call<{ id: string }>(`/spaces/${id}/tables/${table}/edit`, { edits }),
+  table: (id: string, table: string, action: "delete" | "restore" | "seen") =>
+    call<{ id: null }>(`/spaces/${id}/tables/${table}/${action}`, {}),
+  undoTable: (id: string, changes: string[]) =>
+    call<{ id: null }>(`/spaces/${id}/tables/undo`, { changes }),
   decideJob: (id: string, job: Vacancy, status: JobStatus, note: string | null) =>
     call<void>(`/spaces/${id}/jobs`, { id: job.id, status, note }),
   schedule: (id: string, s: Schedule, action: "run" | "delete") =>

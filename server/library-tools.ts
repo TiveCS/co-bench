@@ -59,6 +59,9 @@ export type CardInput = Omit<SaveInput, "url" | "title"> & { id: string; replace
 
 export type FileInput = Omit<SaveInput, "url"> & { id: string; text: string };
 
+const CROWDED_FROM = 8;
+const NEARLY_ALL = 0.75;
+
 /** What the agent can do with one space's library during one turn. Every method returns text for the agent. */
 export class LibraryTools {
   /** Sources the answer shows as cards. */
@@ -668,8 +671,20 @@ export class LibraryTools {
           ...inner.map(([name, all]) => `  - ${name}: ${all.length}`),
         ];
       }),
+      ...this.#crowded(tops, folders, sources.length),
       ...loose.map((s) => `- Not in a folder: "${s.title}", id ${s.id}`),
     ].join("\n");
+  }
+
+  /** A folder around all the others sorts nothing. Learning spaces group by lessons, own work and notes instead. */
+  #crowded(tops: Map<string, Source[]>, folders: Map<string | null, Source[]>, all: number) {
+    if (this.#store.space(this.#spaceId)?.purpose === "learn" || all < CROWDED_FROM) return [];
+    return [...tops].flatMap(([top, inside]) => {
+      const inner = [...folders.keys()].filter((name) => name !== top && isInFolder(name, top));
+      return inner.length > 1 && inside.length >= all * NEARLY_ALL
+        ? [`- "${top}" holds nearly everything, ${inside.length} of ${all}, so it sorts nothing.`]
+        : [];
+    });
   }
 
   show(ids: string[]): string {

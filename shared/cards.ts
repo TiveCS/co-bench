@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Claim } from "./claims.ts";
 import type { Exercises } from "./exercises.ts";
+import type { TableCard } from "./tables.ts";
 import { PurposeInput, purposeText } from "./purpose.ts";
 
 // What the agent can put under an answer. It fills in the content, and the page decides how it looks.
@@ -171,15 +172,17 @@ export type Card =
   | ({ kind: "questions" } & Filled<typeof QuestionsInput>)
   | ({ kind: "review" } & Filled<typeof ReviewInput>)
   | ({ kind: "exercises" } & Exercises)
+  /** What the agent did with a table, or a chart of it. The page draws it as it is now. */
+  | ({ kind: "table" } & TableCard)
   /** What was held against its page. Each answer has one at most. */
   | { kind: "claims"; title: string; claims: Claim[] }
   /** Marks where the roadmap was shown. The page draws it as it is now. */
   | { kind: "roadmap"; title: string };
 export type CardOf<K extends Card["kind"]> = Extract<Card, { kind: K }>;
-/** Questions end with their answer. The roadmap has its own place, reviews stay on its tasks, exercises come back, and claims stay with their note. */
+/** Questions end with their answer. The roadmap has its own place, reviews stay on its tasks, exercises come back, tables have their own page, and claims stay with their note. */
 export type KeptCard = Exclude<
   Card,
-  { kind: "questions" | "roadmap" | "review" | "exercises" | "claims" }
+  { kind: "questions" | "roadmap" | "review" | "exercises" | "claims" | "table" }
 >;
 
 /** The card in words, for searching and for the agent to read again. */

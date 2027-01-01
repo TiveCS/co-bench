@@ -9,6 +9,7 @@ import { ClaimTools } from "../server/claims.ts";
 import { JobTools } from "../server/job-tools.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { ProfileTools } from "../server/profile-tools.ts";
+import { TableTools } from "../server/table-tools.ts";
 import { Skills } from "../server/skills.ts";
 import { standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
@@ -157,6 +158,7 @@ const ask = (question: string, more: Partial<Ask> = {}) => {
       nothing,
       nothing,
     ),
+    tables: new TableTools(store, spaceId, false, nothing, () => {}),
     desk: null,
     signal: new AbortController().signal,
     onStep: nothing,

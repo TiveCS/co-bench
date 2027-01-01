@@ -141,6 +141,17 @@ claims were found on their page. Open the proof to read the exact words, and pre
 not on the page never count as proof. A note keeps the checks for the links in it. It shows that the page says so, not that
 the page is right.
 
+## Tables
+
+For what piles up: a practice log, prices, words you keep missing. Ask "keep a log of my practice", or start an empty one
+under "Tables" in the menu with the three dots. Every space can have them.
+
+- You and the agent fill the same table. On a PC, press a cell to change it. On a phone, tap a row.
+- Each answer shows what the agent changed, with an Undo. Taking that back leaves what you changed since.
+- Mark a column "Only I fill this in" and the agent leaves it alone, unless you ask.
+- A number can be shown as a chart, by a choice or over days.
+- A table you delete can be restored for 30 days.
+
 ## What runs by itself
 
 Anything you can type in the chat can also run at a set time: once, on some days of the week, or once a month. Ask for it,

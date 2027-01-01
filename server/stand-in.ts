@@ -104,6 +104,15 @@ const QUIZ: ItemInput[] = [
   },
 ];
 
+const LOG: [string, string, number, string, string, boolean, string?][] = [
+  ["Fists from the front", "2026-12-20", 25, "Hands", "Hard", false],
+  ["Boxes in a row", "2026-12-22", 15, "Boxes", "Okay", true],
+  ["Open hand", "2026-12-24", 35, "Hands", "Hard", false, "https://example.com/box-hands"],
+  ["Face, three quarters", "2026-12-27", 40, "Faces", "Hard", true],
+  ["Boxes that turn", "2026-12-29", 20, "Boxes", "Easy", true],
+  ["Hand with a cup", "2026-12-31", 45, "Hands", "Okay", true],
+];
+
 const EXTRA = [
   {
     url: "https://example.com/thumbs",
@@ -694,6 +703,7 @@ export const standIn = (pause = 700): Agent => ({
     desk,
     jobs,
     claims,
+    tables,
     listen,
     question,
     skill,
@@ -802,6 +812,44 @@ export const standIn = (pause = 700): Agent => ({
         paused: false,
       });
       return write("I look every Monday at 07:00. Press **Run now** to start today.");
+    }
+    if (question === "Keep a log of my drawing") {
+      await step();
+      tables.make(
+        "Drawing log",
+        [
+          { name: "What", kind: "text" },
+          { name: "Day", kind: "day" },
+          { name: "Minutes", kind: "number", unit: "min" },
+          { name: "Kind", kind: "choice", choices: ["Hands", "Faces", "Boxes"] },
+          { name: "Felt", kind: "choice", choices: ["Hard", "Okay", "Easy"], mine: true },
+          { name: "Keep", kind: "tick" },
+          { name: "Lesson", kind: "link" },
+        ],
+        LOG.map(([What, Day, Minutes, Kind, Felt, Keep, Lesson = null]) => ({
+          What,
+          Day,
+          Minutes,
+          Kind,
+          Felt,
+          Keep,
+          Lesson,
+        })),
+      );
+      return write("Here it is. Tell me what you drew, and I add it.");
+    }
+    if (question.startsWith("Log ")) {
+      await step();
+      const [, id = ""] = tables.outline().match(/"Drawing log", id (\S+),/) ?? [];
+      tables.change({
+        id,
+        rows: [
+          { cells: { What: "Face from below", Day: "2027-01-01", Minutes: 30, Kind: "Faces" } },
+        ],
+      });
+      if (question.includes("chart")) tables.show(id, { number: "Minutes", by: "Kind" });
+      if (question.includes("days")) tables.show(id, { number: "Minutes", by: "Day" });
+      return write("Added. I left **Felt** empty, because only you know that.");
     }
     if (question.startsWith("Look widely into ")) {
       if (!desk) return write("I looked into it here, because workers are off.");

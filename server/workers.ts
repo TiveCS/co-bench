@@ -13,6 +13,7 @@ import { ClaimTools } from "./claims.ts";
 import { JobTools } from "./job-tools.ts";
 import { LibraryTools } from "./library-tools.ts";
 import { ProfileTools } from "./profile-tools.ts";
+import { TableTools } from "./table-tools.ts";
 import type { Look, Reader } from "./reader.ts";
 import type { Skills } from "./skills.ts";
 import type { Store } from "./store.ts";
@@ -54,6 +55,7 @@ export class Workers {
   #onChange: (spaceId: string) => void;
   #onDone: (spaceId: string) => void;
   #onJobs: (spaceId: string) => void;
+  #onTables: (spaceId: string) => void;
   #look: Look;
 
   constructor(
@@ -62,7 +64,7 @@ export class Workers {
     reader: Reader,
     look: Look,
     skills: Skills,
-    on: Record<"change" | "done" | "jobs", (spaceId: string) => void>,
+    on: Record<"change" | "done" | "jobs" | "tables", (spaceId: string) => void>,
   ) {
     this.#store = store;
     this.#agent = agent;
@@ -71,6 +73,7 @@ export class Workers {
     this.#onChange = on.change;
     this.#onDone = on.done;
     this.#onJobs = on.jobs;
+    this.#onTables = on.tables;
     this.#look = look;
   }
 
@@ -145,6 +148,9 @@ export class Workers {
       onStep,
       (all) => this.#store.setWorkerClaims(worker.id, all),
     );
+    const tables = new TableTools(this.#store, spaceId, true, onStep, () =>
+      this.#onTables(spaceId),
+    );
     let report: string | null = null;
     try {
       report = await this.#agent.ask({
@@ -168,6 +174,7 @@ export class Workers {
         profile: new ProfileTools(this.#store, spaceId, onStep),
         jobs,
         claims,
+        tables,
         desk: null,
         signal: abort.signal,
         onStep,

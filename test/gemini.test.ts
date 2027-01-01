@@ -12,6 +12,7 @@ import { ClaimTools } from "../server/claims.ts";
 import { JobTools } from "../server/job-tools.ts";
 import { LibraryTools } from "../server/library-tools.ts";
 import { ProfileTools } from "../server/profile-tools.ts";
+import { TableTools } from "../server/table-tools.ts";
 import { Skills } from "../server/skills.ts";
 import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
@@ -123,6 +124,7 @@ function ask(more: Partial<Ask> = {}) {
       onStep,
       () => {},
     ),
+    tables: new TableTools(store, space.id, false, onStep, () => {}),
     desk: null,
     signal: new AbortController().signal,
     onStep,

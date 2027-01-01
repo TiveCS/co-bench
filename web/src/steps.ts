@@ -22,6 +22,7 @@ export const STEP: Record<StepKind, string> = {
   summary: "Continuing from a short summary",
   practice: "Judging your answers",
   check: "Checking claims on their pages",
+  table: "Filling a table",
   listen: "Gemini listens to your file",
   shorten: "Shortening the earlier conversation",
 };
