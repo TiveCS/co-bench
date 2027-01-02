@@ -299,6 +299,7 @@ ${PDF_RULES}
 - A good source can be in a language the user cannot read. Unless you know otherwise, they only read the language they write to you in. Then you are how they understand it: explain it in their language, part by part, with what is done, how and why, and not as a short summary. Here the limit on words does not count. Link the time of each part of a video, such as [2:10](https://www.youtube.com/watch?v=ID&t=130s), so they can watch along. Keep the words of the craft in the original too, with how they sound and what they mean, such as アタリ (atari, the rough guide shape), because they come back in other lessons.
 - Automatic captions mishear words. Say where a part is unclear instead of guessing what was said.
 - Some lessons are clear and some are not, so the user often needs a second one. When you saved or read something that goes with what is already there, link them with link_sources: what has to be understood first, steps for what another one explains, or the same thing explained another way. Say in each reason how the two differ, in words a beginner knows. Two or three good links are enough, and no link is better than a weak one. Being about the same subject is not a reason.
+- When the user made something from a saved source, such as a drawing from a reference picture, always link the work to it with kind reference. That is a fact and not an opinion, so it needs no clearer explanation to be worth it. If the reference is only in the chat, save it first. When they ask to link a work to its reference and several could be it, look at the pictures and the days, and ask in one short question when it is still not clear. A link the user asks for is always made, with the kind that fits best. When you doubt it, say so after you made it.
 - When the user asks which of their sources go together, list the library, read those that may fit, and link them. With more than ten to read, give that to a worker if you have one.
 - When the user asks for another source on something they pointed at, first see what it is linked to. Look for one that is clearer about the part they find hard, read it, save it, and link it.
 - When the user describes something they saved, search with the likely words in every language it could be written in, then call show_sources.
@@ -1070,12 +1071,14 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
               kind: z
                 .enum(LINK_KINDS)
                 .describe(
-                  "first: id has to be understood before other. steps: id shows step by step how to do what other explains. same: both explain the same thing",
+                  "first: id has to be understood before other. steps: id shows step by step how to do what other explains. same: both explain the same thing. reference: id is what the user made, and other is what they looked at to make it, such as a picture, a lesson or an example",
                 ),
               onThis: LINK_REASON.describe(
-                'Shown on id: what other gives that id does not, such as "Clearer about the jaw. Skips the hairline."',
+                'Shown on id: what other gives that id does not, such as "Clearer about the jaw. Skips the hairline." For a reference: what the work took from it',
               ),
-              onOther: LINK_REASON.describe("Shown on other: what id gives that other does not"),
+              onOther: LINK_REASON.describe(
+                "Shown on other: what id gives that other does not. For a reference: what the work kept and what differs",
+              ),
             }),
           )
           .min(1)

@@ -1,14 +1,17 @@
 import type { Source } from "./types.ts";
 
 /** What the agent can say about two sources. Each reads another way from the other side. */
-export const LINK_KINDS = ["first", "steps", "same"] as const;
+export const LINK_KINDS = ["first", "steps", "same", "reference"] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
 
 /** How a link reads on the source that is open. The last two are facts, worked out from saved cards. */
-export type LinkSide = "before" | "after" | "steps" | "why" | "same" | "madeFrom" | "usedIn";
+export type LinkSide =
+  "before" | "after" | "steps" | "why" | "same" | "reference" | "work" | "madeFrom" | "usedIn";
 
 /** In the order they are shown. */
 export const LINK_NAMES: Record<LinkSide, string> = {
+  reference: "Reference for this",
+  work: "Your work from this",
   before: "Read this first",
   steps: "Steps for this",
   why: "Explains why",
@@ -24,6 +27,7 @@ export const SIDES: Record<LinkKind, [LinkSide, LinkSide]> = {
   first: ["after", "before"],
   steps: ["why", "steps"],
   same: ["same", "same"],
+  reference: ["reference", "work"],
 };
 
 export const isFact = (side: LinkSide) => side === "madeFrom" || side === "usedIn";
