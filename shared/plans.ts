@@ -11,17 +11,20 @@ const MAX_TITLE = 140;
 export const MAX_GOAL = 80;
 const MAX_HOW = 600;
 const MAX_WAIT = 80;
+export const MAX_UPDATE = 300;
+const MAX_UPDATES = 200;
 
 const isDay = (day: string) => {
   const at = new Date(`${day}T00:00:00Z`);
   return !Number.isNaN(at.valueOf()) && at.toISOString().startsWith(day);
 };
-const Day = z
+export const RealDay = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .refine(isDay, "No such day")
-  .or(z.literal(""))
-  .describe("The day it has to be done, such as 2027-01-31. Empty takes it away");
+  .refine(isDay, "No such day");
+const Day = RealDay.or(z.literal("")).describe(
+  "The day it has to be done, such as 2027-01-31. Empty takes it away",
+);
 
 /** What a task can say. Empty text means nothing. */
 const TaskValues = {
@@ -99,11 +102,21 @@ export const PlanInput = {
 };
 export type PlanInput = z.infer<z.ZodObject<typeof PlanInput>>;
 
+/** Something the user did for a task, on a day of their own clock. */
+const Update = z.object({
+  id: z.string().min(1).max(40),
+  day: RealDay,
+  note: z.string().trim().max(MAX_UPDATE),
+});
+export type Update = z.infer<typeof Update>;
+
 export type Task = Omit<z.infer<typeof TaskInput>, "id"> & {
   id: string;
   done: boolean;
-  /** When it was ticked. Missing for what was ticked before this was saved. */
+  /** When it was ticked, or only the day when that was corrected. Missing for what was ticked before this was saved. */
   doneAt?: string;
+  /** What was done for it so far, in any order. */
+  updates?: Update[];
   /** The user wrote it or changed it, so the agent does not drop it. */
   mine?: boolean;
   /** Co-Bench asks only once whether the user is stuck here. */
@@ -137,6 +150,21 @@ export const doneShare = (plan: Pick<Plan, "stages">) => {
   const tasks = tasksOf(plan);
   return tasks.length ? Math.round((tasks.filter((t) => t.done).length / tasks.length) * 100) : 0;
 };
+
+/** From the first to the last day the user worked on it, or null when nothing is known. */
+export function workedOn(
+  task: Task,
+  /** The days its work was reviewed, which count as well. */
+  reviewed: string[],
+  dayOf: (moment: string) => string,
+): { from: string; to: string } | null {
+  const days = [
+    ...(task.updates ?? []).map((u) => u.day),
+    ...reviewed,
+    ...(task.doneAt ? [dayOf(task.doneAt)] : []),
+  ].toSorted();
+  return days.length ? { from: days[0]!, to: days.at(-1)! } : null;
+}
 
 const DAY = 86_400_000;
 export const daysUntil = (day: string, today: string) =>
@@ -197,13 +225,14 @@ const Id = z.string().min(1).max(40);
 const Values = z.object({
   ...TaskValues,
   done: z.boolean(),
-  /** Only given when a tick is brought back, with the time it had. */
-  doneAt: z.iso.datetime().or(z.literal("")).optional(),
+  /** Given when a tick is brought back, with the time it had, or with the right day when that is corrected. */
+  doneAt: z.iso.datetime().or(RealDay).or(z.literal("")).optional(),
 });
 const Whole = Values.partial({ done: true }).extend({
   id: Id,
   mine: z.boolean().optional(),
   asked: z.boolean().optional(),
+  updates: z.array(Update).max(MAX_UPDATES).optional(),
 });
 const At = z.number().int().min(0).optional();
 /** One change by hand, or by the agent when the plan as a whole stays. */
@@ -219,6 +248,9 @@ export const PlanEdit = z.discriminatedUnion("do", [
     at: At,
   }),
   z.object({ do: z.literal("remove task"), id: Id }),
+  /** Adds one, or changes the one with the same id. */
+  z.object({ do: z.literal("set update"), id: Id, update: Update }),
+  z.object({ do: z.literal("remove update"), id: Id, update: Id }),
   z.object({
     do: z.literal("add stage"),
     id: Id,
@@ -289,6 +321,25 @@ export function editPlan<T extends Content>(
       const { stage, at, task } = find(edit.id);
       stage.tasks.splice(at, 1);
       undo.unshift({ do: "add task", stage: stage.id, task, at });
+    } else if (edit.do === "set update") {
+      const { task } = find(edit.id);
+      const old = task.updates?.find((u) => u.id === edit.update.id);
+      const rest = (task.updates ?? []).filter((u) => u !== old);
+      if (rest.length >= MAX_UPDATES)
+        throw new PlanError(`A task keeps ${MAX_UPDATES} updates at most.`);
+      task.updates = [...rest, edit.update];
+      undo.unshift(
+        old
+          ? { do: "set update", id: task.id, update: old }
+          : { do: "remove update", id: task.id, update: edit.update.id },
+      );
+    } else if (edit.do === "remove update") {
+      const { task } = find(edit.id);
+      const old = task.updates?.find((u) => u.id === edit.update);
+      if (!old) continue;
+      task.updates = task.updates!.filter((u) => u !== old);
+      if (!task.updates.length) delete task.updates;
+      undo.unshift({ do: "set update", id: task.id, update: old });
     } else if (edit.do === "add stage") {
       if (plan.stages.some((s) => s.id === edit.id)) continue;
       if (plan.stages.length >= MAX_STAGES)

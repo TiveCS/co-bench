@@ -10,7 +10,7 @@ import {
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { PlanInput } from "../shared/plans.ts";
+import { MAX_UPDATE, PlanInput, RealDay } from "../shared/plans.ts";
 import {
   ComparisonInput,
   MapInput,
@@ -253,6 +253,8 @@ A plan is what the user wants to reach, in stages with tasks they tick off. A sp
 - To tick, add, move or change single tasks, call change_plan, and leave the rest alone. When the user tells you that something happened, such as "the owner sent the contract", update the task it is about. Tick only what they really finished.
 - When they ask what to do today, look at today and at every plan: what is late or due first, then the first open task that does not wait. Name one to three, not all.
 - When a day has passed, say so once, without blame, and ask if it is done or needs a new day.
+- Every task keeps its own history with days: each update, each review and when it was finished. When the user says that they worked on a task, or sends work for it that you do not review, add an update with change_plan. A review and a tick count by themselves. Take today, unless they name another day. When you cannot tell which task they mean, ask. When it belongs to no task, leave it.
+- When they ask when they did something or how long it took, the days are in the plans part and in read_plan, and every earlier message has its day in read_conversation. Never ask them for a day you can look up.
 - Delete a plan or remove tasks only when the user asks.
 
 These are for plans that teach:
@@ -607,8 +609,9 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
       "Read what was said earlier in this space, when you no longer have it. Pass words to find the messages that hold all of them, or the number of a message to read it in full, with its cards and the pictures the user sent.",
       { words: z.string().min(1).optional(), message: z.number().int().min(1).optional() },
       async (a) => {
-        if (!a.message) return text(findInConversation(ask.history, a.words ?? ""));
-        const earlier = openMessage(ask.history, a.message);
+        if (!a.message)
+          return text(findInConversation(ask.history, a.words ?? "", (at) => library.dayOf(at)));
+        const earlier = openMessage(ask.history, a.message, (at) => library.dayOf(at));
         const pictures = await Promise.all(earlier.pictures.map((p) => library.sent(p.id)));
         return {
           content: [
@@ -874,6 +877,27 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
               id: z.string(),
               stage: STAGE,
               done: z.boolean().optional().describe("True ticks it, false opens it again"),
+              doneDay: RealDay.optional().describe(
+                "The day it was finished, only when that was not today, or to correct it",
+              ),
+              update: z
+                .object({
+                  id: z.string().optional().describe("Only to correct this update"),
+                  day: RealDay.optional().describe("Only when it was not today"),
+                  note: z
+                    .string()
+                    .trim()
+                    .max(MAX_UPDATE)
+                    .optional()
+                    .describe("What they did, in a few of their own words"),
+                })
+                .optional()
+                .describe("Adds what the user did for this task to its history"),
+              removeUpdates: z
+                .array(z.string())
+                .max(20)
+                .optional()
+                .describe("Ids of updates the user wants gone"),
             }),
           )
           .max(40)
@@ -1181,7 +1205,7 @@ export function claude(cwd: string, run = query): Omit<Agent, "gemini"> {
     },
 
     async ask(ask) {
-      if (ask.sessionId && isCostly(ask.read) && summary(ask.history)) {
+      if (ask.sessionId && isCostly(ask.read) && ask.history.some((t) => t.answer)) {
         ask.onStep({
           kind: "summary",
           detail: "You were away for over an hour. This uses less of your plan.",
@@ -1310,6 +1334,7 @@ async function runTurn(
     const told = sessionId ? ask.told : {};
     // The conversation holds this once Claude starts to answer.
     let sent: Told | null = { ...told, ...tellNow(ask) };
+    const dayOf = (moment: string) => ask.tools.dayOf(moment);
     const onAnswering = () => {
       if (sent && ask.role === "main") ask.onTold(sent);
       sent = null;
@@ -1326,9 +1351,10 @@ async function runTurn(
       start,
       content(
         ask,
-        [news(ask, told), sessionId ? whileAway(missed(ask.history)) : summary(ask.history)].filter(
-          (before) => before !== null,
-        ),
+        [
+          news(ask, told),
+          sessionId ? whileAway(missed(ask.history), dayOf) : summary(ask.history, dayOf),
+        ].filter((before) => before !== null),
       ),
       {
         ...options(cwd, abort, ask.skills),

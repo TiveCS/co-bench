@@ -12,6 +12,8 @@ export type ChecklistTask = {
   id: string;
   title: string;
   description?: React.ReactNode;
+  /** A short line under the title, also while the row is closed. */
+  note?: string;
   /** Longer content under the description. */
   details?: React.ReactNode;
   /** Shown beside the title in place of the minutes. */
@@ -155,6 +157,7 @@ function TaskRow({ task, done, setTask }: { task: ChecklistTask; done: boolean; 
                   )}
                 />
               </span>
+              {task.note && <span className="mt-0.5 block text-[14px] leading-5 text-fg-2">{task.note}</span>}
             </span>
             {task.optional && (
               <span className="shrink-0 rounded-full border border-line-2 px-1.5 py-px text-[10.5px] leading-[14px] text-fg-3">Optional</span>

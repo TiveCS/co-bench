@@ -191,6 +191,9 @@ const ALIVE = `((s.deletedAt IS NULL AND s.spaceId NOT IN ${DELETED_SPACES})
 const TURN =
   "id, spaceId, question, about, status, steps, answer, cards, sourceIds, error, planLimit, usage, workers, repeat, startedAt, finishedAt";
 
+/** Such as a day that the user corrected. It has no time, so no zone can move it. */
+const isDayOnly = (moment: string) => moment.length === 10;
+
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
 const sameLabel = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -1227,6 +1230,16 @@ export class Store {
     return null;
   }
 
+  /** The days on which work for each task was reviewed. */
+  reviewDays(spaceId: string): Map<string, string[]> {
+    const days = new Map<string, string[]>();
+    for (const turn of this.turns(spaceId))
+      for (const card of turn.cards)
+        if (card.kind === "review" && card.taskId && turn.startedAt)
+          days.set(card.taskId, [...(days.get(card.taskId) ?? []), this.dayOf(turn.startedAt)]);
+    return days;
+  }
+
   /** What the user thought of their work on this task, when no review answered it yet. */
   selfReview(spaceId: string, taskId: string): SelfReview | null {
     for (const turn of this.turns(spaceId).toReversed()) {
@@ -1749,6 +1762,7 @@ export class Store {
 
   /** A saved moment on the user's own clock, such as "Jan 1, 2027, 21:04". */
   localTime(iso: string): string {
+    if (isDayOnly(iso)) return iso;
     return new Date(iso).toLocaleString("en-US", {
       timeZone: this.zone(),
       month: "short",
@@ -1762,6 +1776,7 @@ export class Store {
 
   /** The day it was on the user's own clock. */
   dayOf(iso: string): string {
+    if (isDayOnly(iso)) return iso;
     return Temporal.Instant.from(iso).toZonedDateTimeISO(this.zone()).toPlainDate().toString();
   }
 
