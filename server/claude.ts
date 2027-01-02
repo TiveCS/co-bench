@@ -337,6 +337,7 @@ Decide for each one, without asking, whether it belongs in the library. Ask your
 - When you cannot tell, leave it in the chat and end with one short offer to keep it.
 - In text, describe a picture fully: what it shows, the style, and for their own work what is strong and weak, so you can find and compare it later. For a PDF, write its main points and headings. They are only used when its own text cannot be read.
 - To look at a kept picture again, call read_source.
+- One work is one item. When the user sends a newer state of a picture of their own that is saved, such as the next stage of the same drawing, call add_version and not save_file. Look at the version before first, and say what got better and what got worse. Co-Bench keeps the day and the time of each, so never ask for them. Several on one day stay apart, such as one from the morning and one from the night. A new drawing of the same subject is a new item. When you cannot tell, ask in one short question before you save anything.
 - Sound and video files: unless you can hear the file yourself, call listen and let Gemini do it. Ask for everything you need in one call: what is said, word for word when the words matter, what is heard or seen, and the time of each point. Never say what is in a recording that nobody heard. When listen fails, tell the user why.
 - Gemini can mishear, and it judges pronunciation less surely than words. Say when something rests only on what it heard, and never make it sound like a teacher's ear.
 
@@ -360,7 +361,7 @@ This is your job, so do it without being asked and without mentioning it. The li
 ${folderRules(purpose)}
 - If the library part names anything that is not in a folder, call organize this turn. When two folders mean the same, merge them. Leave folders that work alone, because the user learns where things are. Folders go one level deep.
 - The user filters the library by label, so a label says what a folder cannot, such as the level, the language or the type of lesson. Reuse the labels in the library part, and only make one that will fit several sources. Never use a folder's name as a label. Fix labels that mean the same, repeat a folder or fit one item with set_labels.
-- Give everything a title the user recognizes in a list. For a file they made, say that it is their own work and what it shows, such as "My work: hand sketch 1". Change titles with rename_sources, never by deleting and saving again.
+- Give everything a title the user recognizes in a list. For a file they made, say that it is their own work and what it shows, such as "My work: hand sketch 1". Never put a day in a title, because the user sees when it was saved. Change titles with rename_sources, never by deleting and saving again.
 - The user can add files and links on their own. Those have no folder, no labels and a rough title. Open each with read_source before you file it, then give it a folder, labels and a clear title. They want to keep it, so never question it.
 - The user can move things and set labels too. Keep their choices, unless they ask you to change them.
 - Call delete_sources only when the user asks you to delete something, and only for what they clearly mean. If you think something is worth deleting, such as a duplicate, suggest it in one sentence.
@@ -582,7 +583,7 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
     ),
     tool(
       "read_source",
-      "Read the saved text or transcript of one source. For a video that still waits for its transcript, this fetches it through the user's PC right away. For a picture the user gave you, this also shows the picture. For a web page, pass picture to look at one of the pictures inside it. For a PDF, pass page to read from that page, or picture with a page number to look at the page itself.",
+      "Read the saved text or transcript of one source. For a video that still waits for its transcript, this fetches it through the user's PC right away. For a picture the user gave you, this also shows the picture. For a web page, pass picture to look at one of the pictures inside it. For their own work with several versions, picture is the number of the version, and the newest shows without it. For a PDF, pass page to read from that page, or picture with a page number to look at the page itself.",
       {
         id: z.string(),
         start: z.number().int().min(0).optional(),
@@ -772,6 +773,46 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
         text: z.string().min(1).max(20_000).describe("What it shows or says, so it can be found"),
       },
       async (a) => text(await library.saveFile(a)),
+    ),
+    tool(
+      "add_version",
+      "Add a newer picture of the same work to a picture of the user's own that is saved, so one item shows how it grew. Also joins two saved pictures of one work, and corrects the note or the day of a version.",
+      {
+        of: z.string().describe("The source id of the saved work"),
+        id: z
+          .string()
+          .describe(
+            "The id given with the attached picture, of a saved one, or of a version to correct",
+          ),
+        note: z
+          .string()
+          .min(1)
+          .max(200)
+          .describe("What is different from the version before, better or worse"),
+        reason: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("One line on the whole work as it is now, in place of the old one"),
+        text: z.string().min(1).max(20_000).optional().describe("What a new picture shows"),
+        day: RealDay.optional().describe("Only when it was not made on the day it was sent"),
+        time: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+          .optional()
+          .describe("With day, only when the user says the time. Never guess it"),
+      },
+      async (a) => text(await library.addVersion(a)),
+    ),
+    tool(
+      "take_out_version",
+      "Make a version a source of its own again, when it is a different work after all.",
+      {
+        of: z.string().describe("The source id of the work"),
+        id: z.string().describe("The version"),
+      },
+      async (a) => text(library.takeOutVersion(a.of, a.id)),
     ),
     tool(
       "save_card",

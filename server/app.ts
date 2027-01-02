@@ -1007,6 +1007,21 @@ export function serve({
             : notFound();
         }),
       },
+      // PUT also undoes DELETE.
+      "/api/spaces/:id/sources/:source/versions/:version": {
+        PUT: inSpace((space, _req, { source: id, version }) => {
+          const both = [id, version].map((one) => store.source(space.id, one));
+          if (both.some((s) => s?.kind !== "image" || s.spaceId !== space.id)) return notFound();
+          store.setVersion(space.id, both[0]!.id, version);
+          turns.publishEverywhere({ library: true });
+          return new Response(null, { status: 204 });
+        }),
+        DELETE: inSpace((space, _req, { source: id, version }) => {
+          if (!store.takeOutVersion(space.id, id, version)) return notFound();
+          turns.publishEverywhere({ library: true });
+          return new Response(null, { status: 204 });
+        }),
+      },
       "/api/spaces/:id/sources/:source/claims": {
         GET: inSpace((space, _req, params) => {
           const source = store.source(space.id, params.source);
@@ -1054,13 +1069,17 @@ export function serve({
         GET: inSpace(async (space, _req, params) => {
           const source = store.source(space.id, params.source);
           const image = source && (await store.picture(source, Number(params.number)));
-          return image ? picture(image) : notFound();
+          if (!image) return notFound();
+          const shown = picture(image);
+          // Another version can take this number later.
+          if (source.versions.length) shown.headers.set("cache-control", "private, no-cache");
+          return shown;
         }),
       },
       "/api/spaces/:id/sources/:source/image": {
         GET: inSpace(async (space, _req, params) => {
           const source = store.source(space.id, params.source);
-          const image = source && (await store.image(source));
+          const image = source && (await store.image(source, params.source));
           return image ? picture(image) : notFound();
         }),
       },

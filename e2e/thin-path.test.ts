@@ -1033,6 +1033,13 @@ test.concurrent.each([
     await library.getByRole("group", { name: "Filter by label" }).waitFor();
     // Folders are on the screen, so a label that says the same as one stays out of the row.
     expect(await chip("Hands").count()).toBe(0);
+    // A wide library has room for all of them.
+    if (width > 768) {
+      const edge = library.getByRole("separator", { name: "Resize panel" });
+      await edge.press("Home");
+      for (let i = 0; i < 3; i++) await edge.press("Shift+ArrowLeft");
+      await tab.waitForTimeout(500);
+    }
     const rowHeight = await library
       .getByRole("group", { name: "Filter by label" })
       .evaluate((row) => row.getBoundingClientRect().height);
@@ -1610,6 +1617,93 @@ test.concurrent.each([
     const link = panel.getByRole("link", { name: "Study: Tracing or copying" });
     expect(await link.getAttribute("href")).toStartWith("https://");
     await shot("98-teaching");
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent.each([
+  [1536, 800],
+  [390, 844],
+])(
+  "a drawing shows how it grew, in a window that uses the screen (%i wide)",
+  async (width, height) => {
+    const name = `grew-${width}`;
+    const store = new Store(join(dir, name));
+    const { id: space } = store.createSpace("Drawing", "learn");
+    const head = (more: string) => ({
+      bytes: new TextEncoder().encode(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="900" height="1200" fill="none" stroke="#222" stroke-width="4"><circle cx="150" cy="150" r="100"/><path d="M150 50V330M50 150H250"/>${more}</svg>`,
+      ),
+      type: "image/svg+xml",
+    });
+    const jaw = '<path d="M52 170Q60 280 150 340Q240 280 248 170"/>';
+    const face = `${jaw}<ellipse cx="105" cy="190" rx="22" ry="14"/><ellipse cx="195" cy="190" rx="22" ry="14"/><path d="M125 285Q150 300 175 285"/>`;
+    const draw = (title: string, more: string) =>
+      store.saveSource(space, {
+        url: null,
+        title,
+        kind: "image",
+        reason: title,
+        labels: ["Beginner"],
+        folder: null,
+        text: title,
+        image: head(more),
+      }).id;
+    const ids = ["", jaw, face].map((more, i) => draw(`My work: front view head ${i + 1}`, more));
+    const notes = ["Guidelines only", "The jaw is in, but too wide", "Eyes and mouth are in"];
+    ids.forEach((id, i) =>
+      store.setVersion(space, ids[0]!, id, { note: notes[i], day: `2026-12-0${i + 1}` }),
+    );
+    for (const n of [1, 2, 3, 4]) draw(`Hand ${n}`, "");
+    const server = start(name);
+    const { tab, errors, shot } = await open(server.url, width, height);
+    await tab.getByRole("button", { name: "Library, 5" }).click();
+    const library = tab.getByRole("dialog", { name: "Library" });
+    const card = library.getByRole("button", { name: /front view head 1/ });
+    await card.getByText(/Dec 1(, 2026)? to Dec 3(, 2026)? · 3 versions/).waitFor();
+    await tab.waitForTimeout(500);
+    await shot("grew-1-library");
+    expect(await tooWide(tab)).toEqual([]);
+    await card.click();
+    const item = tab.getByRole("dialog", { name: "My work: front view head 1" });
+    const shown = item.getByRole("region", { name: "Versions" }).locator("[aria-current]");
+    await item.getByRole("button", { name: /Show Dec 3/ }).waitFor();
+    await tab.waitForTimeout(700);
+    await shot("grew-2-open");
+    expect(await tooWide(tab)).toEqual([]);
+    const picture = await item.locator("img").first().boundingBox();
+    const versions = await item.getByRole("region", { name: "Versions" }).boundingBox();
+    if (width > 768) expect(versions!.x).toBeGreaterThan(picture!.x + 400);
+
+    await item.getByRole("button", { name: /Show Dec 2/ }).click();
+    await item.getByRole("button", { name: "Not the same work, take it out" }).click();
+    await item.getByText("Taken out.").waitFor();
+    // The library changed behind it, and the window stays open.
+    await library.getByText("front view head 2").waitFor({ state: "attached" });
+    expect(await item.isVisible()).toBe(true);
+    expect(store.source(space, ids[1]!)!.versions).toEqual([]);
+    await item.getByRole("button", { name: "Undo" }).click();
+    await item.getByRole("button", { name: /Show Dec 2/ }).waitFor();
+    expect(await shown.count()).toBe(1);
+
+    // A press outside closes one window at a time.
+    if (width > 768) {
+      await tab.mouse.click(20, 400);
+      await item.waitFor({ state: "hidden" });
+      expect(await library.isVisible()).toBe(true);
+      expect((await library.boundingBox())!.x).toBeGreaterThan(width * 0.14);
+      await tab.mouse.click(60, 400);
+      await library.waitFor({ state: "hidden" });
+      await tab.setViewportSize({ width: 900, height });
+      await tab.getByRole("button", { name: "Library, 5" }).click();
+      await tab.waitForTimeout(500);
+      expect((await library.boundingBox())!.x).toBeGreaterThan(900 * 0.13);
+      await tab.mouse.click(30, 400);
+      await library.waitFor({ state: "hidden" });
+    }
     expect(errors).toEqual([]);
     await tab.close();
     await server.stop(true);
@@ -4661,6 +4755,7 @@ test.each([1280, 390])(
     const { tab, errors, shot } = await open(server.url, width, 740);
     await tab.getByRole("button", { name: "Library, 1" }).click();
     await tab.getByRole("button", { name: /^How to draw a basic head/ }).click();
+    await tab.getByText(/Saved today \d\d:\d\d · Video · Head/).waitFor();
     const again = tab.getByRole("button", { name: "Fetch transcript again" });
     await again.click();
     await tab.getByRole("menuitem", { name: "Japanese" }).waitFor();
@@ -4818,12 +4913,23 @@ test.each([1280, 390])(
     await shot(`${name}-2`);
     await tab.getByRole("button", { name: "Undo" }).last().click();
     await panel.getByText(`${text(4)} to ${text(0)}`).waitFor();
+    // Two on one day, each with its time.
+    for (const note of ["In the morning", "At night"]) {
+      await history.getByRole("button", { name: "Add an update" }).click();
+      await history.getByLabel("What did you do?").fill(note);
+      await history.getByRole("button", { name: "Save" }).click();
+      await history
+        .getByRole("button", { name: new RegExp(`^Change: ${note}, Today \\d\\d:\\d\\d`) })
+        .waitFor();
+    }
     await tab.reload();
     expect(store.plans(id)[0]!.stages[0]!.tasks[0]).toMatchObject({
       done: true,
       updates: [
         { day: day(2), note: "Five more hands" },
         { day: day(4), note: "Three hands from my left hand" },
+        { day: day(0), note: "In the morning" },
+        { day: day(0), note: "At night" },
       ],
     });
     expect(errors).toEqual([]);

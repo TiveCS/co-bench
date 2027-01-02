@@ -55,6 +55,8 @@ import {
 } from "@/components/ui/morph-dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { dayKey, dayTitle, timeText, timeTitle } from "./time.ts";
+import { Versions, versionsText } from "./versions.tsx";
 import { CalmSearch } from "./calm-search.tsx";
 import { BackTitle } from "./back-title.tsx";
 import { folderName, isInFolder, tidyFolder, topFolder } from "../../shared/folders.ts";
@@ -72,7 +74,7 @@ import type { Claim } from "../../shared/claims.ts";
 import { ClaimList, ClaimsBadge } from "./claims.tsx";
 import { Markdown } from "./markdown.tsx";
 import { LabelPicker } from "./label-filter.tsx";
-import { Masonry } from "./masonry.tsx";
+import { HoldCards, Masonry } from "./masonry.tsx";
 import { PictureCarousel, PictureViewer, type Shown } from "./pictures.tsx";
 
 const KINDS = {
@@ -104,14 +106,17 @@ const kindOf = (source: Source) =>
       }
     : KINDS[source.kind];
 
-function Subtitle({ source }: { source: Source }) {
+/** The day comes first, because a narrow card cuts off the end. */
+function Subtitle({ source, when }: { source: Source; when: string }) {
   const { Icon, name } = kindOf(source);
   const pages = source.pages && `${source.pages} ${source.pages === 1 ? "page" : "pages"}`;
   return (
     <>
       <Icon size={16} className="me-1.5 inline-block align-[-3px]" aria-hidden />
       {[
-        source.waiting ? "Waiting for its transcript" : name,
+        ...(source.waiting ? ["Waiting for its transcript"] : []),
+        source.versions.length ? versionsText(source.versions) : when,
+        ...(source.waiting ? [] : [name]),
         ...(pages ? [pages] : []),
         ...source.labels,
         ...(source.from ? [`From ${source.from}`] : []),
@@ -123,7 +128,8 @@ function Subtitle({ source }: { source: Source }) {
 export function opens(source: Source): string | null {
   if (source.kind === "pdf" || source.original) return api.original(source);
   if (source.url) return source.url;
-  if (source.attachmentId) return api.file(source.spaceId, source.attachmentId);
+  if (source.attachmentId && !source.versions.length)
+    return api.file(source.spaceId, source.attachmentId);
   return source.kind === "image" ? api.image(source) : null;
 }
 
@@ -150,7 +156,12 @@ export function SourceCard({
   /** The control that moves it to another folder, where moving makes sense. */
   mover?: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const hold = use(HoldCards);
+  const [open, setNow] = useState(false);
+  const setOpen = (next: boolean) => {
+    setNow(next);
+    hold?.(next);
+  };
   /** Linked sources opened from here, one after the other. */
   const [path, setPath] = useState<Source[]>([]);
   const at = path.at(-1) ?? source;
@@ -188,13 +199,13 @@ export function SourceCard({
               {source.title}
             </MorphDialogTitle>
             <MorphDialogSubtitle
-              className={`mt-1 text-[14px] text-fg-2 ${source.waiting ? "whitespace-normal!" : ""}`}
+              className={`mt-1 text-[14px] text-fg-2 ${source.waiting || source.versions.length ? "whitespace-normal!" : ""}`}
             >
-              <Subtitle source={source} />
+              <Subtitle source={source} when={dayTitle(dayKey(source.savedAt))} />
             </MorphDialogSubtitle>
           </span>
         </MorphDialogTrigger>
-        <MorphDialogContent width={520}>
+        <MorphDialogContent width={picturesOf(at).length ? 1040 : 620}>
           <SourceDetails
             key={`${at.id} ${visit}`}
             source={at}
@@ -232,15 +243,32 @@ function SourceDetails({
 } & Pick<React.ComponentProps<typeof SourceCard>, "onRead" | "onShelve" | "mover">) {
   const link = opens(source);
   const pictures = picturesOf(source);
+  const { versions } = source;
+  const [picked, setPicked] = useState(0);
+  // A new version shows at once, and one that is taken out leaves its place to the newest.
+  const [count, setCount] = useState(-1);
+  if (count !== versions.length) {
+    setCount(versions.length);
+    setPicked(0);
+  }
+  const ofTheirs = source.kind === "image";
+  /** The shape of the user's own picture, so a tall drawing gets a tall place. */
+  const [shape, setShape] = useState(1);
   const top = useRef<HTMLDivElement>(null);
   // The one before was scrolled down to its links.
   useEffect(() => {
     if (back) top.current?.scrollIntoView({ block: "start" });
   }, [back]);
   return (
-    <div ref={top}>
+    <div
+      ref={top}
+      // On a PC the picture stays on the left while the rest scrolls.
+      className={
+        pictures.length ? "md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] md:gap-x-2" : ""
+      }
+    >
       {back && (
-        <div className="p-2 pr-11">
+        <div className="col-span-full p-2 pr-11">
           <Button
             variant="ghost"
             className="max-w-full min-w-0"
@@ -252,24 +280,42 @@ function SourceDetails({
         </div>
       )}
       {!!pictures.length && (
-        <MorphDialogImage aspect="8 / 5">
-          <PictureCarousel
-            label={`Pictures of ${source.title}`}
-            pictures={pictures}
-            cover={source.hasImage && !source.pages && !source.cardId ? "object-cover" : undefined}
-          />
-        </MorphDialogImage>
+        <div
+          className="[--shape:8/5] md:sticky md:top-2 md:self-start md:data-tall:[--shape:var(--tall)]"
+          data-tall={ofTheirs || !!source.pages || undefined}
+          style={{ "--tall": source.pages ? 0.75 : shape } as React.CSSProperties}
+          onLoadCapture={({ target }) => {
+            if (ofTheirs && target instanceof HTMLImageElement && target.naturalHeight)
+              setShape(Math.min(1.6, Math.max(0.8, target.naturalWidth / target.naturalHeight)));
+          }}
+        >
+          <MorphDialogImage aspect="var(--shape)">
+            <PictureCarousel
+              label={`Pictures of ${source.title}`}
+              pictures={pictures}
+              cover={
+                source.hasImage && !source.pages && !source.cardId && !versions.length
+                  ? `object-cover ${ofTheirs ? "bg-white md:object-contain!" : ""}`
+                  : undefined
+              }
+              {...(versions.length && {
+                at: picked,
+                onAt: setPicked,
+              })}
+            />
+          </MorphDialogImage>
+        </div>
       )}
-      <div className="flex flex-col gap-3 p-4">
+      <div className="flex min-w-0 flex-col gap-3 p-4">
         <div>
           {/* Without a picture or a way back above it, the title shares its line with the close button. */}
           <MorphDialogTitle
-            className={`text-[22px] leading-7 font-medium ${back || pictures.length ? "" : "pr-6"}`}
+            className={`text-[22px] leading-7 font-medium ${back ? "" : pictures.length ? "md:pr-6" : "pr-6"}`}
           >
             {source.title}
           </MorphDialogTitle>
-          <MorphDialogSubtitle className="text-[15px] text-fg-2">
-            <Subtitle source={source} />
+          <MorphDialogSubtitle className="text-[15px] leading-5! whitespace-normal! text-fg-2">
+            <Subtitle source={source} when={`Saved ${timeText(source.savedAt)}`} />
           </MorphDialogSubtitle>
         </div>
         <MorphDialogFade className="flex flex-col items-start gap-4">
@@ -314,6 +360,7 @@ function SourceDetails({
               </Button>
             )}
           </div>
+          {source.here && <Versions source={source} at={picked} onPick={setPicked} />}
           {source.here && (mover ?? <WhereButton source={source} onGo={onLeave} />)}
           <Links source={source} onOpen={onOpen} onLeave={onLeave} />
         </MorphDialogFade>
@@ -337,6 +384,15 @@ function picturesOf(source: Source): Shown[] {
       alt: `Page ${i + 1} of ${source.title}`,
       about: about(i + 1, `Page ${i + 1}, ${source.title}`),
     }));
+  if (source.versions.length)
+    return source.versions
+      .map(({ id, at, note }, i) => ({
+        src: api.picture(source.spaceId, id),
+        alt: `${source.title}, ${timeText(at)}`,
+        caption: `${timeTitle(at)}. ${note}`,
+        about: about(i + 1, `${source.title.slice(0, 150)}, ${timeText(at)}`),
+      }))
+      .toReversed();
   return [
     ...(source.hasImage
       ? [
@@ -451,6 +507,7 @@ export function Library({
   target: { id: string } | null;
   pc: PcStatus | null;
 }) {
+  const room = Math.round(window.innerWidth * (window.innerWidth < 768 ? 1 : 0.85));
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const wanted = query.trim();
@@ -612,7 +669,13 @@ export function Library({
   );
   return (
     <Sheet open={view !== null} onOpenChange={(open) => !open && onView(null)}>
-      <SheetContent defaultWidth={520} maxWidth={760} resizable>
+      {/* On a PC there is always a strip beside it to press, which closes it. */}
+      <SheetContent
+        defaultWidth={Math.min(1100, room)}
+        maxWidth={Math.min(1400, room)}
+        className="md:max-w-[85%]"
+        resizable
+      >
         <SheetHeader>
           <SheetTitle>Library</SheetTitle>
         </SheetHeader>

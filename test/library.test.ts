@@ -40,6 +40,9 @@ const source = (over: Partial<NewSource>): NewSource => ({
 });
 const titles = (query: string) => store.search(space, query).map((h) => h.source.title);
 
+/** Takes a library back to before one item could hold several versions. */
+const UNVERSION = `DROP VIEW shelves; DROP INDEX versionsOf; ALTER TABLE sources DROP COLUMN versionOf; ALTER TABLE sources DROP COLUMN versionNote; ALTER TABLE sources DROP COLUMN madeOn; CREATE VIEW shelves AS SELECT spaceId, id AS sourceId, folder, savedAt AS addedAt FROM sources WHERE deletedAt IS NULL UNION ALL SELECT spaceId, sourceId, folder, addedAt FROM shared;`;
+
 test("finds a source by words that are only inside it", () => {
   store.saveSource(space, source({ title: "Hands", text: "The thumb starts low on the palm." }));
   store.saveSource(
@@ -560,7 +563,9 @@ test("a task keeps the days it was worked on, on the user's clock", () => {
     tools.changePlan({ id, change: [{ id: "t", ...change }] } as never);
   fix({ update: { id: first!.id, day: "2026-12-30" }, doneDay: "2027-01-02" });
   expect(task()).toMatchObject({ done: true, doneAt: "2027-01-02" });
-  expect(task()!.updates).toContainEqual({ id: first!.id, day: "2026-12-30", note: "Ten hands" });
+  expect(task()!.updates).toContainEqual(
+    expect.objectContaining({ id: first!.id, day: "2026-12-30", note: "Ten hands" }),
+  );
   expect(() => fix({ update: { day: "2027-01-04" } })).toThrow("still to come");
   expect(() => fix({ update: { id: "nope" } })).toThrow("no update");
   // A new version of the plan does not lose them.
@@ -960,7 +965,7 @@ test("a space made before purposes existed is for learning", () => {
   new Store(old).close();
   const db = new Database(join(old, "library.db"));
   db.exec(
-    "ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL); ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; DROP TABLE links; ALTER TABLE sources DROP COLUMN waiting; PRAGMA user_version = 10;",
+    `ALTER TABLE spaces DROP COLUMN purpose; DROP TABLE teaching; DROP TABLE library; DROP TABLE signIns; ALTER TABLE sources DROP COLUMN pictures; ALTER TABLE turns DROP COLUMN skill; ALTER TABLE turns DROP COLUMN choice; ALTER TABLE spaces DROP COLUMN queuePause; DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL); ALTER TABLE sources DROP COLUMN original; ALTER TABLE sources DROP COLUMN pages; ALTER TABLE sources DROP COLUMN fileHash; DROP TABLE workers; ALTER TABLE turns DROP COLUMN workers; ALTER TABLE turns DROP COLUMN planLimit; ALTER TABLE sources DROP COLUMN labelEdits; ALTER TABLE spaces DROP COLUMN told; ALTER TABLE turns DROP COLUMN about; DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; DROP TABLE links; ALTER TABLE sources DROP COLUMN waiting; ${UNVERSION} PRAGMA user_version = 10;`,
   );
   db.exec("INSERT INTO spaces (id, name) VALUES ('a', 'Drawing')");
   db.close();
@@ -988,7 +993,7 @@ test("Gemini answers from before its reused tokens were counted right are put ri
   store.close();
   const db = new Database(join(dir, "library.db"));
   db.exec(
-    "DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE workers DROP COLUMN team; ALTER TABLE workers DROP COLUMN claims; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; DROP TABLE links; ALTER TABLE sources DROP COLUMN waiting; DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL); PRAGMA user_version = 23",
+    `DROP TABLE vacancies; DROP TABLE schedules; ALTER TABLE workers DROP COLUMN schedule; ALTER TABLE library DROP COLUMN zone; ALTER TABLE attachments DROP COLUMN mime; ALTER TABLE spaces DROP COLUMN read; ALTER TABLE turns DROP COLUMN repeat; ALTER TABLE spaces DROP COLUMN seenAt; ALTER TABLE spaces DROP COLUMN rules; DROP TABLE practice; ALTER TABLE workers DROP COLUMN team; ALTER TABLE workers DROP COLUMN claims; ALTER TABLE sources DROP COLUMN claims; DROP TABLE tableChanges; DROP TABLE tables; DROP TABLE links; ALTER TABLE sources DROP COLUMN waiting; ${UNVERSION} DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL); PRAGMA user_version = 23`,
   );
   db.close();
   const read = () => store.turns(space).map((t) => t.usage!.tokens!.read);
@@ -1093,6 +1098,7 @@ test("the library list comes in pages, and one folder at a time", () => {
     () => {},
   );
   const first = JSON.parse(tools.list());
+  expect(first.sources[0].saved).toBe(store.today());
   expect([first.total, first.sources.length, first.more]).toEqual([
     45,
     40,
@@ -1268,7 +1274,7 @@ test("repeats from before they could be monthly keep their days and time", () =>
      DROP TABLE plans; CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL);
      INSERT INTO schedules (id, spaceId, title, brief, zone, paused, main, days, time)
        VALUES ('s', '${space}', 'Jobs', 'Find jobs', 'Asia/Tokyo', 0, '{}', '[1,4]', '07:30');
-     DROP TABLE links; ALTER TABLE sources DROP COLUMN waiting; PRAGMA user_version = 26`.replaceAll(
+     DROP TABLE links; ALTER TABLE sources DROP COLUMN waiting; ${UNVERSION} PRAGMA user_version = 26`.replaceAll(
       "TEXT NOT NULL",
       "TEXT NOT NULL DEFAULT ''",
     ),
@@ -1289,7 +1295,7 @@ test("a roadmap from before plans becomes the first plan, with its ticks and its
       { name: "Lines", result: "R", tasks: [{ id: `t-${goal}`, title: "Line", how: "H", done }] },
     ],
   });
-  db.exec(`DROP TABLE plans; DROP TABLE links; ALTER TABLE sources DROP COLUMN waiting; PRAGMA user_version = 30;
+  db.exec(`DROP TABLE plans; DROP TABLE links; ALTER TABLE sources DROP COLUMN waiting; ${UNVERSION} PRAGMA user_version = 30;
     CREATE TABLE roadmaps (spaceId TEXT PRIMARY KEY, roadmap TEXT NOT NULL, movedAt TEXT NOT NULL)`);
   db.query("INSERT INTO roadmaps VALUES (?, ?, ?)").run(
     space,
@@ -1449,4 +1455,99 @@ test("a tick keeps its time, also when it is taken back and undone", () => {
   const off = editPlan(on.after, [tick(false)]);
   expect(off.after).toEqual(plan);
   expect(editPlan(off.after, off.undo).after).toEqual(on.after);
+});
+
+test("one drawing keeps its versions by day, and each can come out again", async () => {
+  const sent = (byte: number) => ({
+    kind: "image" as const,
+    name: `head-${byte}.webp`,
+    bytes: new Uint8Array([byte]),
+    width: 1,
+    height: 1,
+  });
+  const turn = startTurn(store, space, "My head", [sent(1), sent(2), sent(3)]);
+  const [first, second, third] = turn.attachments.map((a) => a.id);
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  const about = { labels: ["Mine"], folder: "My work / Head" };
+  await tools.saveFile({
+    ...about,
+    id: first!,
+    title: "My work: head",
+    reason: "Guidelines, 30% done",
+    text: "A ball with a cross",
+  });
+  const work = store.sources(space)[0]!;
+  expect(work.versions).toEqual([]);
+  await tools.addVersion({ of: work.id, id: first!, note: "x" }).then(
+    () => expect.unreachable(),
+    (e: Error) => expect(e.message).toContain("already"),
+  );
+
+  // The second comes from the chat. The third was kept as an item of its own before.
+  await tools.addVersion({
+    of: work.id,
+    id: second!,
+    note: "The jaw is in, but too wide",
+    reason: "Half done",
+    text: "A jawline",
+  });
+  await tools.saveFile({ ...about, id: third!, title: "Finished", reason: "Done", text: "Hair" });
+  const alone = store.sources(space).find((s) => s.title === "Finished")!;
+  await tools.addVersion({ of: work.id, id: alone.id, note: "Hair, and a narrower jaw" });
+  await tools.addVersion({ of: work.id, id: work.id, note: "Guidelines", day: "2026-12-30" });
+  const now = store.sources(space);
+  expect(now.map((s) => [s.id, s.reason])).toEqual([[work.id, "Half done"]]);
+  const { versions } = now[0]!;
+  expect(versions.map((v) => v.note)).toEqual([
+    "Guidelines",
+    "The jaw is in, but too wide",
+    "Hair, and a narrower jaw",
+  ]);
+  expect(versions[0]!.at).toBe("2026-12-30");
+  expect(versions[1]!.at).toBe(store.turns(space)[0]!.startedAt!);
+
+  // The newest stands for the whole, and every one can be looked at and found.
+  const byte = async (number?: number) => (await tools.picture(work.id, number))?.bytes[0];
+  expect([await byte(), await byte(1), await byte(2), await byte(3)]).toEqual([3, 1, 2, 3]);
+  expect(tools.caption(work.id, 1)).toContain("Version 1");
+  for (const word of ["jawline", "hair", "cross"])
+    expect(store.search(space, word).map((h) => h.source.id)).toEqual([work.id]);
+  expect(store.source(space, alone.id)?.id).toBe(work.id);
+  expect(() => tools.delete([alone.id])).toThrow("one version");
+
+  // Deleting and restoring keeps them together, and a sent picture is not saved twice.
+  store.remove(space, work.id);
+  expect(store.sources(space)).toEqual([]);
+  expect(store.deleted(space).map((s) => s.id)).toEqual([work.id]);
+  store.restore(space, work.id);
+  expect(store.sources(space)[0]!.versions).toHaveLength(3);
+  expect(
+    await tools.saveFile({ ...about, id: second!, title: "T", reason: "R", text: "x" }),
+  ).toContain("Already");
+
+  // Two of one day stay apart, in the order of their times on the user's clock.
+  const at = (id: string, time: string) =>
+    tools.addVersion({ of: work.id, id, note: time, day: "2026-12-31", time });
+  const [, jawline] = store.source(space, work.id)!.versions;
+  await at(alone.id, "21:30");
+  const told = await at(jawline!.id, "08:10");
+  expect(told).toContain('"at":"2026-12-31 08:10"');
+  expect(told).toContain('"at":"2026-12-31 21:30"');
+  expect(store.source(space, work.id)!.versions.map((v) => v.note)).toEqual([
+    "Guidelines",
+    "08:10",
+    "21:30",
+  ]);
+  expect(
+    tools.addVersion({ of: work.id, id: work.id, note: "x", day: "2999-01-01" }),
+  ).rejects.toThrow("still to come");
+
+  tools.takeOutVersion(work.id, alone.id);
+  expect(store.source(space, alone.id)).toMatchObject({ title: "Finished", versions: [] });
+  expect(store.source(space, work.id)!.versions).toHaveLength(2);
 });

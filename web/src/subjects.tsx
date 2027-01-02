@@ -62,7 +62,7 @@ export const sourceSubject = (source: Source): Subject => ({
   kind: "source",
   title: source.title.slice(0, 200),
   sourceId: source.id,
-  picture: source.hasImage ? 0 : null,
+  picture: source.hasImage ? source.versions.length : null,
   text: "",
 });
 
