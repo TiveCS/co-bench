@@ -1712,6 +1712,166 @@ test.concurrent.each([
 );
 
 test.concurrent(
+  "Ctrl+P reaches every page, source, skill, model and space without the mouse",
+  async () => {
+    const store = new Store(join(dir, "keys"));
+    const { id: space } = store.createSpace("Drawing", "learn");
+    store.createSpace("Japanese", "learn");
+    const save = (title: string, text: string) =>
+      store.saveSource(space, {
+        url: null,
+        title,
+        kind: "note",
+        reason: "To look up",
+        labels: [],
+        folder: null,
+        text,
+        image: null,
+      });
+    save("Basic head", "Start from a ball and cut its sides.");
+    save("Eyes", "The iris is hidden by the upper eyelid.");
+    const server = start("keys");
+    const { tab, errors, shot } = await open(server.url, 1280, 800);
+    const keys = tab.keyboard;
+    const panel = tab.getByRole("dialog", { name: "Go to anything" });
+    const box = tab.getByPlaceholder(/^Ask, or type/);
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+    await box.click();
+    const go = async (text: string, row: RegExp) => {
+      await keys.press("Control+p");
+      await panel.waitFor();
+      await keys.type(text);
+      await panel.locator("[data-highlighted]").filter({ hasText: row }).waitFor();
+      await keys.press("Enter");
+      await panel.waitFor({ state: "hidden" });
+    };
+    const isIn = (dialog: Locator) => dialog.evaluate((el) => el.contains(document.activeElement));
+    await keys.press("Control+p");
+    await panel.waitFor();
+    await shot("keys-1-empty");
+    await keys.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+    expect(await box.evaluate((el) => el === document.activeElement)).toBe(true);
+
+    // Each page opens over the one before, holds the focus, and gives it back.
+    const pages: [string, string][] = [
+      ["libr", "Library"],
+      ["practice", "Practice"],
+      ["cron", "Repeats"],
+      ["tables", "Tables"],
+      ["feedback", "Feedback"],
+      ["workers", "Workers"],
+      ["about you", "About you"],
+      ["rules", "Rules"],
+      ["plans", "Plans"],
+      ["usage", "Usage"],
+      ["marketplace", "Skills"],
+    ];
+    const problems: string[] = [];
+    for (const [text, name] of pages) {
+      await go(text, /./);
+      const front = tab.getByRole("dialog").last();
+      await front.waitFor();
+      await tab.waitForTimeout(450);
+      const titles = await tab
+        .getByRole("dialog")
+        .evaluateAll((all) =>
+          all.map(
+            (d) =>
+              d.getAttribute("aria-labelledby") &&
+              document.getElementById(d.getAttribute("aria-labelledby")!)?.textContent,
+          ),
+        );
+      if (titles.length !== 1) problems.push(`${name}: open are ${titles.join(", ")}`);
+      if (!(await isIn(front))) problems.push(`${name}: focus is outside (${titles})`);
+      for (let i = 0; i < 12; i++) await keys.press("Tab");
+      if (!(await isIn(front))) problems.push(`${name}: Tab leaves it`);
+    }
+    await keys.press("Escape");
+    await tab.getByRole("dialog").waitFor({ state: "hidden" });
+    await tab.waitForTimeout(200);
+    expect(problems).toEqual([]);
+    expect(await box.evaluate((el) => el === document.activeElement)).toBe(true);
+
+    await keys.press("Control+p");
+    await keys.type("eyelid");
+    await panel.getByText("Inside your sources").waitFor();
+    await shot("keys-3-inside");
+    await keys.press("Enter");
+    const source = tab.getByRole("dialog", { name: "Eyes" });
+    await source.waitFor();
+    await tab.waitForTimeout(500);
+    await shot("keys-4-source");
+    await go("high effort", /High effort/);
+    expect(await source.isVisible()).toBe(true);
+    await go("deep res", /Deep research/);
+    await source.waitFor({ state: "hidden" });
+    await keys.type("About eyes");
+    await tab.getByText("High", { exact: true }).first().waitFor();
+    await shot("keys-5-skill");
+    expect(await tab.getByRole("textbox", { name: "Message" }).inputValue()).toBe("About eyes");
+
+    // One Escape closes one window, and the card that opened it has the focus again.
+    await go("libr", /Library/);
+    const library = tab.getByRole("dialog", { name: "Library" });
+    await library.waitFor();
+    const card = library.getByRole("button", { name: /^Eyes/ }).first();
+    for (let i = 0; i < 40; i++) {
+      if (await card.evaluate((el) => el === document.activeElement)) break;
+      await keys.press("Tab");
+    }
+    await keys.press("Enter");
+    await source.waitFor();
+    await tab.waitForTimeout(400);
+    await keys.press("Escape");
+    await source.waitFor({ state: "hidden" });
+    expect(await library.isVisible()).toBe(true);
+    expect(await card.evaluate((el) => el === document.activeElement)).toBe(true);
+    await keys.press("Escape");
+    await library.waitFor({ state: "hidden" });
+
+    // What was used last is on top, also after a reload.
+    await tab.reload();
+    await box.waitFor();
+    await keys.press("Control+p");
+    await panel.getByText("Recent").waitFor();
+    await panel.locator("[data-highlighted]").filter({ hasText: "Library" }).waitFor();
+    await shot("keys-2-recent");
+    await keys.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+    await go("japan", /Japanese/);
+    await tab.getByText("Japanese").first().waitFor();
+    await tab.waitForTimeout(400);
+    await keys.type("Hi");
+    expect(await box.inputValue()).toBe("Hi");
+    await shot("keys-6-space");
+    await go("all spaces", /All spaces/);
+    await tab.waitForTimeout(300);
+    await keys.press("Control+p");
+    await panel.waitFor();
+    await shot("keys-7-all");
+    await keys.type("draw");
+    await keys.press("Enter");
+    await tab.getByRole("button", { name: "Library, 2" }).waitFor();
+
+    await tab.setViewportSize({ width: 360, height: 740 });
+    await tab.getByRole("button", { name: /^More/ }).click();
+    await tab.getByRole("menuitem", { name: "Go to anything" }).click();
+    await panel.waitFor();
+    await tab.waitForTimeout(400);
+    expect(await tooWide(tab)).toEqual([]);
+    await keys.type("e");
+    await tab.waitForTimeout(400);
+    expect(await tooWide(tab)).toEqual([]);
+    await shot("keys-8-phone");
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);
+
+test.concurrent(
   "the user sees when files cannot reach S3, and that nothing is lost",
   async () => {
     const gone = () => Promise.reject(new StorageError("S3 cannot be reached (Timeout)."));

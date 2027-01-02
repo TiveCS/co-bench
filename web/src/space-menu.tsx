@@ -6,6 +6,7 @@ import { RepeatIcon } from "@phosphor-icons/react/dist/csr/Repeat";
 import { ScalesIcon } from "@phosphor-icons/react/dist/csr/Scales";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { ChatCenteredTextIcon } from "@phosphor-icons/react/dist/csr/ChatCenteredText";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TableIcon } from "@phosphor-icons/react/dist/csr/Table";
 import { TargetIcon } from "@phosphor-icons/react/dist/csr/Target";
@@ -50,6 +51,7 @@ export function SpaceMenu({
   onTables,
   onJobs,
   onOverview,
+  onGo,
   onDelete,
   describe,
 }: {
@@ -68,6 +70,8 @@ export function SpaceMenu({
   /** Missing in a space that does not look for jobs. */
   onJobs?: () => void;
   onOverview: () => void;
+  /** Opens the list that reaches everything. */
+  onGo: () => void;
   onDelete: () => Promise<void>;
   describe: (error: unknown) => string;
 }) {
@@ -79,6 +83,9 @@ export function SpaceMenu({
           <DotsThreeIcon weight="bold" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          <DropdownMenuItem icon={<MagnifyingGlassIcon />} onClick={onGo}>
+            Go to anything
+          </DropdownMenuItem>
           <DropdownMenuItem icon={<SquaresFourIcon />} onClick={onOverview}>
             All spaces
           </DropdownMenuItem>

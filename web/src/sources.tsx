@@ -74,6 +74,7 @@ import type { Claim } from "../../shared/claims.ts";
 import { ClaimList, ClaimsBadge } from "./claims.tsx";
 import { Markdown } from "./markdown.tsx";
 import { LabelPicker } from "./label-filter.tsx";
+import { useLeave } from "./go-anywhere.tsx";
 import { HoldCards, Masonry } from "./masonry.tsx";
 import { PictureCarousel, PictureViewer, type Shown } from "./pictures.tsx";
 
@@ -162,9 +163,7 @@ export function SourceCard({
     setNow(next);
     hold?.(next);
   };
-  /** Linked sources opened from here, one after the other. */
-  const [path, setPath] = useState<Source[]>([]);
-  const at = path.at(-1) ?? source;
+  useLeave(() => open && setOpen(false));
   /** Opened again while it still closes, it would show what it knew before. */
   const [visit, setVisit] = useState(0);
   const [broken, setBroken] = useState(false);
@@ -187,9 +186,7 @@ export function SourceCard({
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (!next) return;
-          setPath([]);
-          setVisit((n) => n + 1);
+          if (next) setVisit((n) => n + 1);
         }}
       >
         <MorphDialogTrigger className="w-full">
@@ -205,21 +202,79 @@ export function SourceCard({
             </MorphDialogSubtitle>
           </span>
         </MorphDialogTrigger>
-        <MorphDialogContent width={picturesOf(at).length ? 1040 : 620}>
-          <SourceDetails
-            key={`${at.id} ${visit}`}
-            source={at}
-            back={path.length ? (path.at(-2) ?? source) : null}
-            onBack={() => setPath(path.slice(0, -1))}
-            onOpen={(next) => setPath([...path, next])}
-            onLeave={() => setOpen(false)}
-            onRead={onRead}
-            onShelve={onShelve}
-            mover={at === source ? mover : undefined}
-          />
-        </MorphDialogContent>
+        <SourceDialog
+          source={source}
+          visit={visit}
+          onLeave={() => setOpen(false)}
+          onRead={onRead}
+          onShelve={onShelve}
+          mover={mover}
+        />
       </MorphDialog>
     </AskAboutFrom>
+  );
+}
+
+/** A source opened from somewhere without a card. */
+export function SourceWindow({
+  source,
+  onClose,
+  onRead,
+}: {
+  /** Null when it is closed. */
+  source: Source | null;
+  onClose: () => void;
+  onRead: (source: Source) => void;
+}) {
+  /** It still shows while it closes. */
+  const [last, setLast] = useState(source);
+  const [visit, setVisit] = useState(0);
+  const [before, setBefore] = useState(source);
+  if (source !== before) {
+    setBefore(source);
+    if (source) setLast(source);
+    if (source && source.id !== before?.id) setVisit(visit + 1);
+  }
+  return (
+    <AskAboutFrom onLeave={onClose}>
+      <MorphDialog open={!!source} onOpenChange={(open) => !open && onClose()}>
+        {last && <SourceDialog source={last} visit={visit} onLeave={onClose} onRead={onRead} />}
+      </MorphDialog>
+    </AskAboutFrom>
+  );
+}
+
+function SourceDialog({
+  source,
+  visit,
+  mover,
+  ...rest
+}: {
+  source: Source;
+  /** Another number for each time it opens. */
+  visit: number;
+  onLeave: () => void;
+} & Pick<React.ComponentProps<typeof SourceCard>, "onRead" | "onShelve" | "mover">) {
+  /** Linked sources opened from here, one after the other. */
+  const [path, setPath] = useState<Source[]>([]);
+  const [seen, setSeen] = useState(visit);
+  if (seen !== visit) {
+    setSeen(visit);
+    setPath([]);
+  }
+  const at = path.at(-1) ?? source;
+  return (
+    <MorphDialogContent width={picturesOf(at).length ? 1040 : 620}>
+      <SourceDetails
+        key={`${at.id} ${visit}`}
+        source={at}
+        back={path.length ? (path.at(-2) ?? source) : null}
+        onBack={() => setPath(path.slice(0, -1))}
+        onOpen={(next) => setPath([...path, next])}
+        mover={at === source ? mover : undefined}
+        {...rest}
+      />
+    </MorphDialogContent>
   );
 }
 

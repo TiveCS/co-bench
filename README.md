@@ -125,6 +125,19 @@ three dots menu, shows what every space holds and searches all their libraries a
 Anything saved shows its folder as a button in the chat. Press it to open the library right there. "All types" in the library
 shows only one kind, such as notes, steps or videos.
 
+## Going anywhere with the keyboard
+
+Press Ctrl+P (Cmd+P on a Mac), type a few letters and press Enter. The list finds:
+
+- your spaces, and every page of this one, such as the library, plans and usage
+- sources, by title and by the words inside them
+- skills, models and effort levels
+
+Before you type, it shows what you used last. It opens over any window and from the prompt box. On a phone it is in the
+three dots menu, as **Go to anything**. The browser no longer prints with Ctrl+P while Co-Bench is in front.
+
+Tab, Enter and Esc work in every window. Esc closes one window at a time.
+
 ## Finding your way in a long chat
 
 Every question is a chapter. On a PC, the small lines at the left are your questions, and the list opens when you point at
@@ -187,7 +200,7 @@ picture in the chat and the agent adds it as a version. The item then shows the 
 shows each one with what changed. You can also ask the agent to join pictures you saved before, or to correct a day. Press
 **Not the same work, take it out** when two do not belong together.
 
-Some explanations are clear and some are not, so an opened source shows what else you saved about the same thing under **Goes with this**: what to read first, the steps for it, or another explanation, with one sentence on how the two differ. The agent links two sources only after reading both. It does so when it saves something new, and for older sources when you press **Look in my library**. **Made from** and **Used in** are facts, worked out from what a saved card was built on. Press the cross to remove a wrong link, and the agent does not add it again by itself.
+Some explanations are clear and some are not, so an opened source shows what else you saved about the same thing under **Goes with this**: what to read first, the steps for it, another explanation, or the reference you made your own work from, with one sentence on how the two differ. The agent links two sources only after reading both. It does so when it saves something new, and for older sources when you press **Look in my library**. **Made from** and **Used in** are facts, worked out from what a saved card was built on. Press the cross to remove a wrong link, and the agent does not add it again by itself.
 
 **Find another one** looks for an explanation that is different from this one.
 
