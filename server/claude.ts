@@ -22,6 +22,7 @@ import {
   type AnswerUsage,
   type Fact,
   type LoginStatus,
+  TRANSCRIPT_LANGUAGES,
   MAX_FACT,
   MAX_RULES,
   MODEL_JOBS,
@@ -945,6 +946,19 @@ export function libraryServer(ask: Ask, agent: "claude" | "gemini" = "claude") {
           .max(20),
       },
       async (a) => text(library.moveFolders(a.moves)),
+    ),
+    tool(
+      "fetch_transcript",
+      "Fetch the transcript of one saved YouTube video again, and replace the old one. Use it when the user asks, or when they agree that the saved one is in the wrong language.",
+      {
+        id: z.string(),
+        language: z
+          .enum(TRANSCRIPT_LANGUAGES)
+          .describe(
+            "spoken is the language of the person in the video, and the most accurate. Take en or ja only when the user asks for it.",
+          ),
+      },
+      async (a) => text(await library.fetchAgain(a.id, a.language)),
     ),
     tool(
       "rename_sources",

@@ -4,6 +4,8 @@ import { Callout } from "@/components/ui/callout";
 import { api } from "./api.ts";
 import { timeText } from "./time.ts";
 
+const SETUP = "https://github.com/TiveCS/co-bench#youtube-on-a-server";
+
 const videos = (n: number) => `${n} ${n === 1 ? "video" : "videos"}`;
 
 /** Why videos still wait for their transcript, and the way to go on at once. */
@@ -49,9 +51,14 @@ export function PcLine({ status }: { status: PcStatus }) {
         action={
           state !== "checking" &&
           state !== "fetching" && (
-            <Button className="ml-2" onClick={() => void api.tryTranscripts()}>
-              Try now
-            </Button>
+            <div className="ml-2 flex flex-wrap gap-2">
+              <Button onClick={() => void api.tryTranscripts()}>Try now</Button>
+              {state === "away" && (
+                <Button onClick={() => window.open(SETUP, "_blank", "noopener")}>
+                  How to set up your PC
+                </Button>
+              )}
+            </div>
           )
         }
       >

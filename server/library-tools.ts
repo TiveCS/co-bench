@@ -15,7 +15,7 @@ import {
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
 import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
 import type { Claim } from "../shared/claims.ts";
-import type { Find, Source, Step, Subject, Turn } from "../shared/types.ts";
+import type { Find, Source, Step, Subject, TranscriptLanguage, Turn } from "../shared/types.ts";
 import {
   isDue,
   isUnderstood,
@@ -35,6 +35,7 @@ import { hashOf } from "./adding.ts";
 import { pageAt, startOfPage } from "../shared/pdf-pages.ts";
 import { hasPicture, type Image, type Store } from "./store.ts";
 import { readUpload, type Recording } from "./uploads.ts";
+import { fetchAgain } from "./transcripts.ts";
 import { findVideos } from "./youtube.ts";
 
 const PAGE = 8_000;
@@ -192,6 +193,15 @@ export class LibraryTools {
       return `The transcript of this video is not here yet. ${waits(missing)} You have not read it, so do not describe what is inside.`;
     this.#store.endWait(id, text);
     return null;
+  }
+
+  async fetchAgain(id: string, language: TranscriptLanguage): Promise<string> {
+    const source = this.#require(id);
+    this.#onStep({ kind: "open", detail: source.title });
+    const why = await fetchAgain(this.#store, this.#reader, source, language);
+    if (why)
+      return `The transcript was not fetched again: ${why} ${source.hasCopy ? "The old one is still there." : "There is none yet."}`;
+    return "The new transcript is saved, and the old one is gone. Read it with read_source before you say what is in it, because what you read before does not count anymore.";
   }
 
   /** Reads a page to judge it. Saving is a separate decision. */

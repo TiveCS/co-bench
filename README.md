@@ -5,19 +5,46 @@ sources, saves the good ones with a readable copy, and finds them again when you
 
 It runs on your computer and uses your own Claude plan through Claude Code. It never uses an API key.
 
+## Which setup do you need?
+
+| Where it runs                                 | What to follow                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------- |
+| On your own computer or laptop                | [Run it](#run-it). Nothing else, because YouTube works there by itself. |
+| On a server, to reach it from every device    | [Run it](#run-it) there, then [On a server](#on-a-server)               |
+| On a server, and you want YouTube transcripts | Also [YouTube on a server](#youtube-on-a-server), once on your PC       |
+
 ## Run it
 
-1. Install [Bun](https://bun.com/docs/installation) 1.5 or newer. If you already have it, run `bun upgrade`.
-2. Install [Claude Code](https://code.claude.com/docs/en/setup), run `claude`, and sign in with your Claude plan.
-3. For YouTube transcripts, install [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation). On Windows: `winget install yt-dlp`. It also searches YouTube, with no key. When that stops working, update it: `winget upgrade yt-dlp`.
-4. In this folder:
+You need [Git](https://git-scm.com/downloads), [Bun](https://bun.com/docs/installation) 1.5 or newer,
+[Claude Code](https://code.claude.com/docs/en/setup) and, for YouTube,
+[yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation).
 
-```
-bun install
-bun start
-```
+1. Install them. On Windows, in PowerShell:
 
-Open http://localhost:4747. Your library is in the `Co-Bench` folder in your home folder.
+   ```
+   winget install Git.Git
+   winget install yt-dlp
+   powershell -c "irm bun.sh/install.ps1|iex"
+   irm https://claude.ai/install.ps1 | iex
+   ```
+
+2. Open a new terminal, so it finds them. Run `claude`, sign in with your Claude plan, and close it again.
+3. Get Co-Bench and start it:
+
+   ```
+   git clone https://github.com/TiveCS/co-bench
+   cd co-bench
+   bun install
+   bun start
+   ```
+
+4. Open http://localhost:4747. Your library is in the `Co-Bench` folder in your home folder.
+
+Next time, only `bun start` in that folder. To update, stop it with Ctrl+C and run `git pull`, `bun install` and `bun start`.
+When YouTube stops working, run `winget upgrade yt-dlp`.
+
+Each computer has its own library. For a second one, such as a laptop for work, do not copy the `.env` of the first,
+because both would then want the same S3 storage. To move a library instead, see "Another computer" below.
 
 ## On a server
 
@@ -56,12 +83,14 @@ YouTube refuses transcripts to servers in data centers, but not to your PC at ho
    powershell -ExecutionPolicy Bypass -File "$env:TEMP\youtube-pc.ps1"
    ```
 
-2. It shows one command. Run that on the server in the folder of Co-Bench, as the user you sign in with.
+2. It shows one command, which is copied already. Do not press Ctrl+C there, because that stops the script. Run the
+   command on the server in the folder of Co-Bench, as the user you sign in with.
 3. Press Enter on the PC, and start Co-Bench again on the server.
 
 The PC then connects by itself when you sign in to Windows. Videos that were saved as a link only get their transcript too,
 one after another. While videos wait, a line at the top of the library says whether your PC is connected and why they wait,
-with a button to try now. Videos without English or Japanese captions stay a link.
+with a button to try now. Videos without English or Japanese captions stay a link. A transcript in the wrong language can be
+replaced: open the video in the library and press "Fetch transcript again", or ask the agent.
 
 Through the PC, the server reaches `www.youtube.com` and nothing else at home. The PC's key cannot open a terminal on the
 server. To undo it, run the second line again with `-Remove` at the end.

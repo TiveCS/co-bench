@@ -36,6 +36,7 @@ import {
   type Subject,
 } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
+import { FetchAgainButton } from "./fetch-again.tsx";
 import { PcLine } from "./pc-line.tsx";
 import { Callout } from "@/components/ui/callout";
 import { Combobox } from "@/components/ui/combobox";
@@ -292,6 +293,7 @@ function SourceDetails({
             )}
             <AskAboutButton size="md" subjects={[sourceSubject(source)]} />
             <StillUnclearButton source={source} onLeave={onLeave} />
+            {source.kind === "video" && source.url && <FetchAgainButton source={source} />}
             {onShelve && (
               <Button
                 variant={source.here ? "ghost" : "secondary"}

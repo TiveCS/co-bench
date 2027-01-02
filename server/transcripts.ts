@@ -1,5 +1,6 @@
-import type { PcStatus, SpaceEvent } from "../shared/types.ts";
-import type { Store } from "./store.ts";
+import type { PcStatus, Source, SpaceEvent, TranscriptLanguage } from "../shared/types.ts";
+import type { Reader } from "./reader.ts";
+import { type Store, youtubeId } from "./store.ts";
 import type { Said } from "./youtube.ts";
 
 /** How videos are read through the user's PC. */
@@ -10,6 +11,25 @@ const EVERY = 60_000;
 const BETWEEN = 20_000;
 const REST = 60 * 60_000;
 const TRIES = 3;
+
+/** Fetches a transcript once more and puts it in the place of the old one, which stays when nothing came. Returns why not. */
+export async function fetchAgain(
+  store: Store,
+  reader: Reader,
+  source: Source,
+  language: TranscriptLanguage,
+): Promise<string | null> {
+  if (!source.url || !youtubeId(new URL(source.url)))
+    return "Only a YouTube video has a transcript to fetch.";
+  try {
+    const { text, missing } = await reader(source.url, language);
+    if (!text) return missing ?? "There was no transcript.";
+    store.setTranscript(source.id, text);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : "The transcript could not be fetched.";
+  }
+}
 
 /** Fetches the transcripts that wait for the PC, one after another, whenever it is connected. */
 export class Transcripts {
