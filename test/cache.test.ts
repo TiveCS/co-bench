@@ -286,7 +286,7 @@ test("after an hour away a long conversation goes on from a summary, a short one
   expect(store.session(spaceId).sessionId).not.toBe(sessionId);
   const [first, second] = asked.slice(-2);
   expect(first!.messages.filter((m) => m.role === "assistant")).toEqual([]);
-  expect(JSON.stringify(first!.messages)).toContain("(2) User: And a thumb?");
+  expect(JSON.stringify(first!.messages)).toMatch(/\(2\) \[[\d-]{10}\] User: And a thumb\?/);
   expect(parts(first!)).toEqual(["today", "user", "plans", "library"]);
   expect(JSON.stringify(second!.messages)).toContain("Message 2:");
 }, 60_000);

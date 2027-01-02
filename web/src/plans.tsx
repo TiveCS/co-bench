@@ -24,7 +24,7 @@ import { KEEP_DELETED_DAYS, MAX_PASSAGE, type Source, type Subject } from "../..
 import { ResultBadge, type Reviewed, TaskReviews } from "./review.tsx";
 import { AskAboutButton } from "./subjects.tsx";
 import { Field } from "./tables.tsx";
-import { timeText } from "./time.ts";
+import { TaskHistory, workedText } from "./task-history.tsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -289,11 +289,8 @@ function Tasks({ plan, stage, ...actions }: { stage: Stage } & OfPlan) {
           return {
             id: task.id,
             title: task.title,
-            description: (task.how || task.purpose || task.wait || when || task.doneAt) && (
+            description: (task.how || task.purpose || task.wait || when) && (
               <span className="[overflow-wrap:anywhere]">
-                {task.doneAt && (
-                  <span className="mb-1 block text-[14px]">Done {timeText(task.doneAt)}</span>
-                )}
                 {!task.done && (task.wait || when) && (
                   <span className="mb-1 block text-[14px]">
                     {[when && when.text, task.wait && `Waits until ${task.wait}`]
@@ -309,8 +306,15 @@ function Tasks({ plan, stage, ...actions }: { stage: Stage } & OfPlan) {
                 )}
               </span>
             ),
-            details: (seen || task.done) && (
+            note: workedText(task, seen ?? []),
+            details: (
               <>
+                <TaskHistory
+                  task={task}
+                  reviews={seen ?? []}
+                  today={today}
+                  onEdit={(edits, said) => onEdit(plan, edits, said)}
+                />
                 {seen && <TaskReviews reviews={seen} />}
                 {task.done && (
                   <Button
@@ -320,7 +324,7 @@ function Tasks({ plan, stage, ...actions }: { stage: Stage } & OfPlan) {
                       onEdit(plan, [{ do: "remove task", id: task.id }], `Deleted ${task.title}`)
                     }
                   >
-                    Delete
+                    Delete task
                   </Button>
                 )}
               </>

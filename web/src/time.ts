@@ -14,8 +14,12 @@ const dayText = (at: Date, now: Date) =>
     ...(at.getFullYear() !== now.getFullYear() && { year: "numeric" }),
   });
 
+/** Such as "2027-01-01", when only the day is known. */
+const isDay = (moment: string) => moment.length === 10;
+
 /** Short, for inside a sentence: "today 21:04", "yesterday 21:04", "Mon 09:00" in the days ahead, "Jan 1, 21:04". */
 export function timeText(iso: string, now = new Date()): string {
+  if (isDay(iso)) return dayTitle(iso, now);
   const at = new Date(iso);
   const clock = CLOCK.format(at);
   // A day is not always 24 hours long, so this rounds.
@@ -35,6 +39,7 @@ export const timeTitle = (iso: string) => {
 
 /** The day of a moment on this device, such as "2027-01-01". */
 export const dayKey = (iso: string) => {
+  if (isDay(iso)) return iso;
   const at = new Date(iso);
   const two = (n: number) => String(n).padStart(2, "0");
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
@@ -45,4 +50,10 @@ export function dayTitle(key: string, now = new Date()): string {
   const at = new Date(`${key}T00:00`);
   const days = Math.round((at.getTime() - midnight(now)) / 86_400_000);
   return days === 0 ? "Today" : days === -1 ? "Yesterday" : dayText(at, now);
+}
+
+/** "Dec 30 to Jan 2", or the day alone when it is one. */
+export function spanText({ from, to }: { from: string; to: string }, now = new Date()): string {
+  if (from === to) return dayTitle(from, now);
+  return `${dayText(new Date(`${from}T00:00`), now)} to ${dayText(new Date(`${to}T00:00`), now)}`;
 }

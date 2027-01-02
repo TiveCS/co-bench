@@ -98,7 +98,9 @@ test("Claude and Gemini both get it before the question, with the picture", () =
     { type: "image", source: { type: "base64", media_type: "image/webp", data: "AQ==" } },
     { type: "text", text: "Why?" },
   ]);
-  expect(geminiContent({ ...ask, history: [], skills: {} as never })).toEqual([
+  expect(
+    geminiContent({ ...ask, history: [], skills: {} as never, tools: { dayOf: String } }),
+  ).toEqual([
     { type: "text", text: "The user asks about this: Exactly page 2." },
     { type: "image", mimeType: "image/webp", data: "AQ==" },
     { type: "text", text: "Why?" },

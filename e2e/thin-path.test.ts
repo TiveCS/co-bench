@@ -3514,6 +3514,7 @@ test.each([320, 360])(
             day: "2027-01-01",
             wait: link.slice(0, 80),
             done: false,
+            updates: [{ id: "u", day: "2026-12-30", note: word.repeat(8) }],
           },
         ],
       })),
@@ -4743,3 +4744,91 @@ test("a search shows its hits with their pictures at once, and does not wait for
   await tab.close();
   await server.stop(true);
 }, 60_000);
+
+test.each([1280, 390])(
+  "a task shows from when to when it was worked on, and every day can be corrected (%i wide)",
+  async (width) => {
+    const name = `history-${width}`;
+    const store = new Store(join(dir, name));
+    const { id } = store.createSpace("Drawing", "learn");
+    const today = Temporal.Now.plainDateISO();
+    const day = (ago: number) => today.subtract({ days: ago }).toString();
+    const text = (ago: number) =>
+      today.subtract({ days: ago }).toLocaleString("en", {
+        month: "short",
+        day: "numeric",
+        ...(today.subtract({ days: ago }).year !== today.year && { year: "numeric" }),
+      });
+    store.addPlan(id, {
+      goal: "Draw a hand",
+      learning: false,
+      stages: [
+        {
+          id: "s",
+          name: "",
+          tasks: [
+            {
+              id: "t",
+              title: "Draw ten hands",
+              done: false,
+              updates: [{ id: "u", day: day(3), note: "Three hands from my left hand" }],
+            },
+            { id: "next", title: "Draw a fist", done: false },
+          ],
+        },
+      ],
+    });
+    const server = start(name);
+    const { tab, errors, shot } = await open(server.url, width, 800);
+    await (width < 640
+      ? fromMenu(tab, "Plans")
+      : tab.getByRole("button", { name: /^Plans/ }).click());
+    const panel = tab.getByRole("dialog");
+    await panel.getByText("Draw a hand").first().click();
+    await panel.getByText(`Started ${text(3)}`).waitFor();
+    const history = panel.getByRole("region", { name: "History" }).first();
+    await history.getByText("Three hands from my left hand").waitFor();
+
+    await history.getByRole("button", { name: "Add an update" }).click();
+    await history.getByLabel("What did you do?").fill("Five more hands");
+    await history.getByLabel("Day", { exact: true }).fill(day(-1));
+    expect(await history.getByRole("button", { name: "Save" }).isDisabled()).toBe(true);
+    await history.getByLabel("Day", { exact: true }).fill(day(2));
+    expect(await tooWide(tab)).toEqual([]);
+    await shot(`${name}-1`);
+    await history.getByRole("button", { name: "Save" }).click();
+    await history.getByText("Five more hands").waitFor();
+    await history.getByRole("button", { name: /^Change: Three hands/ }).click();
+    await history.getByLabel("Day", { exact: true }).fill(day(4));
+    await history.getByRole("button", { name: "Save" }).click();
+    await panel.getByText(`Started ${text(4)}`).waitFor();
+
+    await panel.getByRole("checkbox", { name: /Draw ten hands/ }).click();
+    await panel.getByText(`${text(4)} to ${text(0)}`).waitFor();
+    // Finished yesterday, and only ticked today. The next task opened by itself.
+    await tab.waitForTimeout(900);
+    await panel.getByRole("button", { name: /^Draw ten hands/ }).click();
+    await history.getByText("Finished").waitFor();
+    await history.getByRole("button", { name: /^Change: Finished/ }).click();
+    await history.getByLabel("Day", { exact: true }).fill(day(1));
+    await history.getByRole("button", { name: "Save" }).click();
+    await panel.getByText(`${text(4)} to ${text(1)}`).waitFor();
+    await tab.waitForTimeout(600);
+    expect(await tooWide(tab)).toEqual([]);
+    await shot(`${name}-2`);
+    await tab.getByRole("button", { name: "Undo" }).last().click();
+    await panel.getByText(`${text(4)} to ${text(0)}`).waitFor();
+    await tab.reload();
+    expect(store.plans(id)[0]!.stages[0]!.tasks[0]).toMatchObject({
+      done: true,
+      updates: [
+        { day: day(2), note: "Five more hands" },
+        { day: day(4), note: "Three hands from my left hand" },
+      ],
+    });
+    expect(errors).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
+);

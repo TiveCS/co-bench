@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dayKey, dayTitle, timeText } from "../web/src/time.ts";
+import { dayKey, dayTitle, spanText, timeText } from "../web/src/time.ts";
 
 test("a moment is told on the clock of the device, as short as it can be", () => {
   // Without a Z, this is the device's own time.
@@ -19,4 +19,12 @@ test("a day has the name you would use for it", () => {
   expect(name("2027-01-01T00:05:00")).toBe("Today");
   expect(name("2026-12-31T23:59:00")).toBe("Yesterday");
   expect(name("2026-12-20T09:00:00")).toBe("Dec 20, 2026");
+});
+
+test("a moment can be only a day, and a span names both ends", () => {
+  const now = new Date("2027-01-03T21:04:00");
+  expect(timeText("2027-01-01", now)).toBe("Jan 1");
+  expect(dayKey("2027-01-01")).toBe("2027-01-01");
+  expect(spanText({ from: "2027-01-01", to: "2027-01-03" }, now)).toBe("Jan 1 to Jan 3");
+  expect(spanText({ from: "2027-01-03", to: "2027-01-03" }, now)).toBe("Today");
 });

@@ -39,8 +39,12 @@ const asked = (t: Turn) =>
     .filter(Boolean)
     .join(" ");
 
-const exchange = (t: Turn, answer: string) =>
-  `${t.workers.length || t.repeat ? "" : "User: "}${asked(t)}\nYou: ${[answer, ...t.cards.map((c) => `[card: ${"title" in c ? c.title : c.questions.map((q) => q.text).join(" ")}]`)].join(" ")}`;
+/** Turns a moment into the day on the user's own clock. */
+type DayOf = (moment: string) => string;
+const dayOfTurn = (t: Turn, dayOf: DayOf) => (t.startedAt ? `[${dayOf(t.startedAt)}] ` : "");
+
+const exchange = (t: Turn, answer: string, dayOf: DayOf) =>
+  `${dayOfTurn(t, dayOf)}${t.workers.length || t.repeat ? "" : "User: "}${asked(t)}\nYou: ${[answer, ...t.cards.map((c) => `[card: ${"title" in c ? c.title : c.questions.map((q) => q.text).join(" ")}]`)].join(" ")}`;
 
 /** What Gemini answered since Claude last did. Claude's own conversation does not hold it. */
 export function missed(history: Turn[]): Turn[] {
@@ -48,16 +52,16 @@ export function missed(history: Turn[]): Turn[] {
   return history.slice(last + 1).filter((t) => isGemini(t.usage?.model));
 }
 
-export function whileAway(history: Turn[]): string | null {
+export function whileAway(history: Turn[], dayOf: DayOf): string | null {
   const past = history.filter((t) => t.answer).slice(-IN_FULL);
   if (!past.length) return null;
   return `While you were away, another model answered in this space, as you:\n\n${past
-    .map((t) => exchange(t, t.answer))
+    .map((t) => exchange(t, t.answer, dayOf))
     .join("\n\n")}\n\nThe user's new message follows.`;
 }
 
 /** The conversation so far, for a model that does not hold it. `history` has every turn of the space. */
-export function summary(history: Turn[]): string | null {
+export function summary(history: Turn[], dayOf: DayOf): string | null {
   const past = history
     .map((turn, i) => ({ turn, number: i + 1 }))
     .filter(({ turn }) => turn.answer);
@@ -65,12 +69,15 @@ export function summary(history: Turn[]): string | null {
   const older = past.slice(0, -IN_FULL);
   const lines = older
     .slice(-LINES)
-    .map(({ turn, number }) => `${number}. ${cut(asked(turn).replaceAll(/\s+/g, " "), 120, "…")}`);
+    .map(
+      ({ turn, number }) =>
+        `${number}. ${dayOfTurn(turn, dayOf)}${cut(asked(turn).replaceAll(/\s+/g, " "), 120, "…")}`,
+    );
   const full = past
     .slice(-IN_FULL)
     .map(
       ({ turn, number }) =>
-        `(${number}) ${exchange(turn, cut(turn.answer, MAX_ANSWER, `the rest is in message ${number}`))}`,
+        `(${number}) ${exchange(turn, cut(turn.answer, MAX_ANSWER, `the rest is in message ${number}`), dayOf)}`,
     );
   return [
     ...(lines.length ? [`What the user said longer ago, by number:\n${lines.join("\n")}`] : []),
@@ -90,19 +97,19 @@ const cardText = (turn: Turn) =>
 const everything = (t: Turn) => [`User: ${asked(t)}`, `You: ${t.answer}`, cardText(t)].join("\n");
 
 /** Every message that has all the words, newest first. */
-export function findInConversation(history: Turn[], words: string): string {
+export function findInConversation(history: Turn[], words: string, dayOf: DayOf): string {
   const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
   const hits = history
-    .map((turn, i) => ({ number: i + 1, text: everything(turn) }))
+    .map((turn, i) => ({ number: i + 1, day: dayOfTurn(turn, dayOf), text: everything(turn) }))
     .filter(({ text }) => wanted.every((w) => text.toLowerCase().includes(w)))
     .toReversed();
   if (!hits.length) return "No earlier message has all of these words. Try fewer, or other ones.";
   return hits
     .slice(0, 10)
-    .map(({ number, text }) => {
+    .map(({ number, day, text }) => {
       const at = text.toLowerCase().indexOf(wanted[0] ?? "");
       const from = Math.max(0, at - 150);
-      return `Message ${number}: …${text.slice(from, from + 400).replaceAll(/\s+/g, " ")}…`;
+      return `Message ${number}: ${day}…${text.slice(from, from + 400).replaceAll(/\s+/g, " ")}…`;
     })
     .join("\n\n");
 }
@@ -110,11 +117,12 @@ export function findInConversation(history: Turn[], words: string): string {
 export function openMessage(
   history: Turn[],
   number: number,
+  dayOf: DayOf,
 ): { text: string; pictures: Attachment[] } {
   const turn = history[number - 1];
   if (!turn) throw new Error(`There is no message ${number}. The last one is ${history.length}.`);
   return {
-    text: cut(everything(turn), MAX_OPENED, "the rest is left out"),
+    text: cut(dayOfTurn(turn, dayOf) + everything(turn), MAX_OPENED, "the rest is left out"),
     pictures: turn.attachments.filter((a) => a.image),
   };
 }

@@ -278,8 +278,8 @@ test("what the user thinks of their own work reaches the agent only after it has
   turns.ask(space, prompt("Review my work: Boxes.", { about: [own] }));
   await settle();
   const ask = running();
-  expect(summary(ask.history)).toContain("Review my work");
-  expect(summary(ask.history)).not.toContain("Good enough");
+  expect(summary(ask.history, (at) => at)).toContain("Review my work");
+  expect(summary(ask.history, (at) => at)).not.toContain("Good enough");
   const { tools, ...given } = ask;
   expect(given.about).toEqual([]);
   expect(JSON.stringify({ ...given, history: [] })).not.toContain("neat");

@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Card, CardOf, KeptCard } from "../shared/cards.ts";
-import { comingUp, editPlan, type PlanEdit, tasksOf } from "../shared/plans.ts";
+import { comingUp, editPlan, PlanEdit, tasksOf } from "../shared/plans.ts";
 import { z } from "zod";
 import { TeachingInput } from "../shared/teaching.ts";
 import { purposeRules } from "../server/purpose-rules.ts";
@@ -525,6 +525,83 @@ test("the roadmap keeps what the user finished when the agent changes it", () =>
   expect(store.plans(store.createSpace("Cloud", "learn").id)).toEqual([]);
 });
 
+test("a task keeps the days it was worked on, on the user's clock", () => {
+  const tools = new LibraryTools(
+    store,
+    () => Promise.reject(new Error("no web")),
+    space,
+    () => {},
+  );
+  store.setZone("Asia/Jakarta");
+  const { id } = store.addPlan(space, {
+    goal: "Draw",
+    learning: false,
+    stages: [{ id: "s", name: "", tasks: [{ id: "t", title: "Hands", done: false }] }],
+  });
+  const task = () => tasksOf(store.plan(space, id)!)[0];
+  const on = (moment: string, work: () => void) => {
+    setSystemTime(new Date(moment));
+    work();
+  };
+  // Just after midnight in Jakarta, and still the day before in UTC.
+  on("2026-12-31T17:30:00Z", () =>
+    tools.changePlan({ id, change: [{ id: "t", update: { note: "Ten hands" } }] }),
+  );
+  on("2027-01-02T05:00:00Z", () => tools.changePlan({ id, change: [{ id: "t", update: {} }] }));
+  expect(tools.plansNow()).toContain("worked on from 2027-01-01 to 2027-01-02");
+  on("2027-01-03T05:00:00Z", () => tools.changePlan({ id, change: [{ id: "t", done: true }] }));
+  expect(JSON.parse(tools.readPlan(id)).stages[0].tasks[0].workedOn).toEqual({
+    from: "2027-01-01",
+    to: "2027-01-03",
+  });
+  // The user corrects the days.
+  const [first] = task()!.updates!;
+  const fix = (change: object) =>
+    tools.changePlan({ id, change: [{ id: "t", ...change }] } as never);
+  fix({ update: { id: first!.id, day: "2026-12-30" }, doneDay: "2027-01-02" });
+  expect(task()).toMatchObject({ done: true, doneAt: "2027-01-02" });
+  expect(task()!.updates).toContainEqual({ id: first!.id, day: "2026-12-30", note: "Ten hands" });
+  expect(() => fix({ update: { day: "2027-01-04" } })).toThrow("still to come");
+  expect(() => fix({ update: { id: "nope" } })).toThrow("no update");
+  // A new version of the plan does not lose them.
+  const plan = (item: object) => ({
+    goal: "Draw",
+    learning: false,
+    stages: [{ name: "", tasks: [item as { title: string }] }],
+  });
+  expect(() => tools.setPlan(plan({ title: "Feet" }), { id })).toThrow('"Hands", id t');
+  tools.setPlan(plan({ title: "Both hands", id: "t" }), { id });
+  expect(task()!.updates).toHaveLength(2);
+  fix({ removeUpdates: task()!.updates!.map((u) => u.id) });
+  expect(task()!.updates).toBeUndefined();
+  setSystemTime();
+});
+
+test("an update can be taken back, also with the task or the part around it", () => {
+  const update = { id: "u", day: "2027-01-01", note: "Ten hands" };
+  const plan = {
+    goal: "G",
+    learning: false,
+    stages: [
+      { id: "a", name: "A", tasks: [{ id: "1", title: "One", done: false, updates: [update] }] },
+      { id: "b", name: "B", tasks: [] },
+    ],
+  };
+  for (const edit of [
+    { do: "set update", id: "1", update: { ...update, day: "2027-01-02" } },
+    { do: "set update", id: "1", update: { ...update, id: "v" } },
+    { do: "remove update", id: "1", update: "u" },
+    { do: "set task", id: "1", task: { done: true } },
+    { do: "remove task", id: "1" },
+    { do: "remove stage", id: "a" },
+  ] satisfies PlanEdit[]) {
+    const { after, undo } = editPlan(plan, [edit]);
+    expect(after).not.toEqual(plan);
+    // As it comes back from the page.
+    expect(editPlan(after, PlanEdit.array().parse(undo)).after).toEqual(plan);
+  }
+});
+
 test("labels ignore letter case, and the agent sees and fixes them", () => {
   const tools = new LibraryTools(
     store,
@@ -860,6 +937,8 @@ test("a review stays on its task, says both sides, and leaves the tick to the us
 
   tools.review({ ...base, result: "not yet", good: [], missing: [point] });
   expect(tools.plansNow()).toContain(`[to do] Box, id ${id}, last review: not yet`);
+  // Work that was reviewed counts as working on it.
+  expect(tools.plansNow()).toContain(`worked on from ${store.today()} to ${store.today()}`);
   const last = await tools.lastWork(id);
   expect(last.text).toContain("The far edges spread apart.");
   expect(last.pictures).toEqual([work.bytes]);

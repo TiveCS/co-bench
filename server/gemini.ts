@@ -245,7 +245,9 @@ const recording = ({ name, mime, bytes }: Recording, id: string) =>
 
 /** The question comes last. Antigravity would run one like "/usage" as its own command. */
 export function geminiContent(
-  ask: Pick<Ask, "history" | "attachments" | "about" | "question" | "skill" | "skills">,
+  ask: Pick<Ask, "history" | "attachments" | "about" | "question" | "skill" | "skills"> & {
+    tools: Pick<Ask["tools"], "dayOf">;
+  },
 ) {
   const text = (value: string) => ({ type: "text", text: value });
   const files = ask.attachments.map((file) => {
@@ -261,7 +263,7 @@ export function geminiContent(
           : { uri, mimeType: "text/plain", text: file.text },
     };
   });
-  const before = summary(ask.history);
+  const before = summary(ask.history, (at) => ask.tools.dayOf(at));
   const names = nameFiles(ask.attachments);
   const skill = ask.skill && ask.skills.text(ask.skill);
   return [

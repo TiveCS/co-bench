@@ -11,6 +11,8 @@ import {
   type PlanInput,
   type Task,
   tasksOf,
+  type Update,
+  workedOn,
 } from "../shared/plans.ts";
 import { PURPOSE_TEXT, type SpacePurpose } from "../shared/space-purpose.ts";
 import type { Teaching, TeachingPlan } from "../shared/teaching.ts";
@@ -499,10 +501,12 @@ export class LibraryTools {
     if (tasks.length > MAX_TASKS) throw new PlanError(`A plan holds ${MAX_TASKS} tasks at most.`);
     const kept = new Set(tasks.map((t) => t.id));
     const lost =
-      old && !startOver ? tasksOf(old).filter((t) => (t.done || t.mine) && !kept.has(t.id)) : [];
+      old && !startOver
+        ? tasksOf(old).filter((t) => (t.done || t.mine || t.updates) && !kept.has(t.id))
+        : [];
     if (lost.length)
       throw new PlanError(
-        `The user finished or wrote these, so keep them with their ids: ${lost.map((t) => `"${t.title}", id ${t.id}`).join("; ")}. To drop one they no longer want, use change_plan. Set startOver only when they want a new plan in place of this one.`,
+        `The user finished, worked on or wrote these, so keep them with their ids: ${lost.map((t) => `"${t.title}", id ${t.id}`).join("; ")}. To drop one they no longer want, use change_plan. Set startOver only when they want a new plan in place of this one.`,
       );
     // A plain list has nothing to look over first.
     const isDraft = !!old?.draft || (isNew && (!!old || input.learning || input.stages.length > 1));
@@ -534,7 +538,13 @@ export class LibraryTools {
     id: string;
     name?: string;
     add?: (Omit<Task, "id" | "done"> & { stage?: string })[];
-    change?: (Partial<Task> & { id: string; stage?: string })[];
+    change?: (Partial<Omit<Task, "updates">> & {
+      id: string;
+      stage?: string;
+      doneDay?: string;
+      update?: Partial<Update>;
+      removeUpdates?: string[];
+    })[];
     remove?: string[];
     deletePlan?: boolean;
   }): string {
@@ -563,14 +573,31 @@ export class LibraryTools {
         task: { ...task, id: shortId() },
       });
     }
-    for (const { id: task, stage, ...values } of change) {
+    for (const { id: task, stage, doneDay, update, removeUpdates = [], ...values } of change) {
       if (values.sourceId) this.#requireHere(values.sourceId);
-      edits.push({
-        do: "set task",
-        id: task,
-        task: values,
-        ...(stage !== undefined && { stage: stageOf(stage) }),
-      });
+      for (const day of [doneDay, update?.day])
+        if (day && day > this.#store.today())
+          throw new PlanError(`${day} is still to come, so nothing was done on it yet.`);
+      if (doneDay) Object.assign(values, { done: true, doneAt: doneDay });
+      if (Object.keys(values).length || stage !== undefined)
+        edits.push({
+          do: "set task",
+          id: task,
+          task: values,
+          ...(stage !== undefined && { stage: stageOf(stage) }),
+        });
+      if (update) {
+        const old = tasksOf(plan)
+          .find((t) => t.id === task)
+          ?.updates?.find((u) => u.id === update.id);
+        if (update.id && !old) throw new PlanError(`That task has no update with id ${update.id}.`);
+        edits.push({
+          do: "set update",
+          id: task,
+          update: { id: shortId(), day: this.#store.today(), note: "", ...old, ...update },
+        });
+      }
+      for (const gone of removeUpdates) edits.push({ do: "remove update", id: task, update: gone });
     }
     for (const task of remove) edits.push({ do: "remove task", id: task });
     if (!edits.length) throw new PlanError("Nothing to change was given.");
@@ -741,17 +768,31 @@ export class LibraryTools {
 
   readPlan(id: string): string {
     const plan = this.#requirePlan(id);
-    return JSON.stringify({ ...plan, draft: !!plan.draft });
+    const days = this.#store.reviewDays(this.#spaceId);
+    const stages = plan.stages.map((stage) => ({
+      ...stage,
+      tasks: stage.tasks.map((t) => ({ ...t, workedOn: this.#workedOn(t, days) ?? undefined })),
+    }));
+    return JSON.stringify({ ...plan, stages, draft: !!plan.draft });
+  }
+
+  #workedOn(task: Task, reviewed: Map<string, string[]>) {
+    return workedOn(task, reviewed.get(task.id) ?? [], (at) => this.#store.dayOf(at));
+  }
+
+  dayOf(moment: string): string {
+    return this.#store.dayOf(moment);
   }
 
   /** Where the user is in each plan, in a few lines. */
   plansNow(): string {
+    const days = this.#store.reviewDays(this.#spaceId);
     return this.plans()
-      .map((plan) => this.#planNow(plan))
+      .map((plan) => this.#planNow(plan, days))
       .join("\n");
   }
 
-  #planNow(plan: Plan): string {
+  #planNow(plan: Plan, days: Map<string, string[]>): string {
     const now = currentStage(plan);
     const open = now?.tasks.slice(0, TASKS_TOLD) ?? [];
     // What has a day or waits matters before its stage comes up.
@@ -760,12 +801,16 @@ export class LibraryTools {
       .slice(0, TASKS_TOLD);
     const say = (t: Task) => {
       const last = this.#store.lastReview(this.#spaceId, t.id);
+      const worked = this.#workedOn(t, days);
       return [
         `  - ${t.done ? "[done]" : "[to do]"} ${t.title}, id ${t.id}`,
         ...(t.doneAt ? [`done on ${this.#store.localTime(t.doneAt)}`] : []),
         ...(t.day && !t.done ? [`by ${t.day}`] : []),
         ...(t.wait && !t.done ? [`waits until ${t.wait}`] : []),
         ...(last ? [`last review: ${last.review.result}`] : []),
+        ...(worked && (!t.done || worked.from !== worked.to)
+          ? [`worked on from ${worked.from} to ${worked.to}`]
+          : []),
       ].join(", ");
     };
     return [
