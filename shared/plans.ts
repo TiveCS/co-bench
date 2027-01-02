@@ -107,6 +107,8 @@ const Update = z.object({
   id: z.string().min(1).max(40),
   day: RealDay,
   note: z.string().trim().max(MAX_UPDATE),
+  /** The moment it was written down. It gives the time for as long as it is on that day. */
+  at: z.iso.datetime().optional(),
 });
 export type Update = z.infer<typeof Update>;
 

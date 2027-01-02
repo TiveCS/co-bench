@@ -95,13 +95,20 @@ export function PictureCarousel({
   label,
   pictures,
   cover,
+  at: atFrom,
+  onAt,
 }: {
   label: string;
   pictures: Shown[];
   /** Classes for the first picture, which can fill the box. The others are always shown whole. */
   cover?: string;
+  /** Which one shows, for when something else can pick it too. */
+  at?: number;
+  onAt?: (at: number) => void;
 }) {
-  const [at, setAt] = useState(0);
+  const [own, setOwn] = useState(0);
+  const at = atFrom ?? own;
+  const setAt = onAt ?? setOwn;
   const [large, setLarge] = useState(false);
   const many = pictures.length > 1;
   return (

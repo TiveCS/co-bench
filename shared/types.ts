@@ -47,6 +47,17 @@ export type Source = {
   /** The card in the conversation it was made from. */
   cardId: string | null;
   savedAt: string;
+  /** The same work over time, such as a drawing from sketch to finish. The oldest comes first. Empty when there is only one. */
+  versions: Version[];
+};
+
+export type Version = {
+  /** The first one saved has the id of the source itself. */
+  id: string;
+  /** When the user sent it, or only the day when they corrected that. */
+  at: string;
+  /** What is different from the one before, or what the first one shows. */
+  note: string;
 };
 
 /** The largest file the user can add to the library. A web server set up as in the README lets it through. */
@@ -317,7 +328,7 @@ export type SpaceSummary = {
   /** The largest first. */
   folders: { name: string; sources: number }[];
   /** A few sources with a picture, newest first. */
-  covers: Pick<Source, "id" | "spaceId" | "cardId">[];
+  covers: Pick<Source, "id" | "spaceId" | "cardId" | "versions">[];
   inbox: number;
   plans: Plan[];
   usedAt: string | null;

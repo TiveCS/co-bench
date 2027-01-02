@@ -16,6 +16,7 @@ import type {
   Queue,
   SearchHit,
   Source,
+  Version,
   Space,
   SpaceSummary,
   SpaceView,
@@ -105,13 +106,14 @@ type About = Pick<Source, "reason" | "labels" | "folder">;
 
 type SourceRow = Omit<
   Source,
-  "labels" | "here" | "hasCopy" | "waiting" | "hasImage" | "pictures"
+  "labels" | "here" | "hasCopy" | "waiting" | "hasImage" | "pictures" | "versions"
 > & {
   waiting: number | null;
   here: number;
   drawn: number;
   labels: string;
   pictures: string;
+  versions: string;
   hasCopy: number;
   imageType: string | null;
 };
@@ -180,6 +182,9 @@ const SOURCE = `s.id, s.spaceId, s.url, s.title, s.kind, s.reason, s.labels, she
   s.original, s.pages, s.attachmentId, attachments.mime, s.cardId, s.savedAt, shelves.sourceId IS NOT NULL AS here,
   EXISTS (SELECT 1 FROM json_each(s.card, CASE s.kind WHEN 'steps' THEN '$.steps' ELSE '$.parts' END) AS part
     WHERE part.value ->> 'drawing' IS NOT NULL OR part.value ->> 'sourceId' IS NOT NULL) AS drawn,
+  (SELECT json_group_array(json_object('id', v.id, 'note', COALESCE(v.versionNote, v.reason), 'at', COALESCE(v.madeOn,
+      (SELECT t.startedAt FROM attachments a JOIN turns t ON t.id = a.turnId WHERE a.id = v.attachmentId), v.savedAt)))
+    FROM sources v WHERE EXISTS (SELECT 1 FROM sources o WHERE o.versionOf = s.id) AND (v.versionOf = s.id OR v.id = s.id)) AS versions,
   CASE WHEN s.spaceId <> $space THEN COALESCE(spaces.deletedName, spaces.name) END AS "from"`;
 const SOURCES = `sources s JOIN spaces ON spaces.id = s.spaceId
   LEFT JOIN attachments ON attachments.id = s.attachmentId
@@ -206,12 +211,14 @@ const toSource = ({
   imageType,
   drawn,
   pictures,
+  versions,
   ...row
 }: SourceRow): Source => ({
   ...row,
+  versions: (JSON.parse(versions) as Version[]).toSorted((a, b) => (a.at < b.at ? -1 : 1)),
   labels: JSON.parse(labels),
   here: !!here,
-  hasCopy: !!hasCopy,
+  hasCopy: !!hasCopy || versions !== "[]",
   waiting: !!waiting,
   hasImage: imageType !== null || !!drawn,
   pictures: JSON.parse(pictures),
@@ -240,7 +247,11 @@ export function youtubeId(url: URL): string | null {
 }
 
 export const hasPicture = (source: Source, number: number) =>
-  Number.isInteger(number) && number > 0 && number <= (source.pages ?? source.pictures.length);
+  Number.isInteger(number) && number > 0 && number <= picturesIn(source);
+
+/** The pages of a PDF, the versions of the user's own work, or the pictures inside a page. */
+export const picturesIn = (source: Source) =>
+  source.pages ?? (source.versions.length || source.pictures.length);
 
 const sourceKey = (spaceId: string, id: string, kind: string) => `sources/${spaceId}/${id}.${kind}`;
 const attachmentKey = (spaceId: string, id: string) => `attachments/${spaceId}/${id}`;
@@ -632,6 +643,22 @@ export class Store {
         PRAGMA user_version = 33;
         COMMIT;
       `);
+    // A version is a source of its own inside another one, so it can come out again as it was.
+    if (version < 34)
+      this.#db.exec(`
+        BEGIN;
+        ALTER TABLE sources ADD COLUMN versionOf TEXT;
+        ALTER TABLE sources ADD COLUMN versionNote TEXT;
+        ALTER TABLE sources ADD COLUMN madeOn TEXT;
+        CREATE INDEX versionsOf ON sources (versionOf);
+        DROP VIEW shelves;
+        CREATE VIEW shelves AS
+          SELECT spaceId, id AS sourceId, folder, savedAt AS addedAt FROM sources
+            WHERE deletedAt IS NULL AND versionOf IS NULL
+          UNION ALL SELECT spaceId, sourceId, folder, addedAt FROM shared;
+        PRAGMA user_version = 34;
+        COMMIT;
+      `);
     const { id } = this.#db.query("SELECT id FROM library").get() as { id: string };
     this.files = new Files(dir, bucket, id);
     this.#eraseSpaces(daysAgo(KEEP_DELETED_DAYS));
@@ -840,7 +867,7 @@ export class Store {
           covers: sources
             .filter((s) => s.hasImage)
             .slice(0, 4)
-            .map(({ id, spaceId, cardId }) => ({ id, spaceId, cardId })),
+            .map(({ id, spaceId, cardId, versions }) => ({ id, spaceId, cardId, versions })),
           inbox: this.inbox(space.id).length,
           plans: this.plans(space.id),
           usedAt,
@@ -1071,9 +1098,62 @@ export class Store {
     return this.#find(spaceId, "shelves.sourceId IS NOT NULL");
   }
 
-  /** Any space's source, as this space sees it. */
+  /** Any space's source, as this space sees it. The id of a version gives the source it belongs to. */
   source(spaceId: string, id: string): Source | null {
-    return this.#find(spaceId, "s.id = $value", id)[0] ?? null;
+    const whole = "s.id = (SELECT COALESCE(versionOf, id) FROM sources WHERE id = $value)";
+    return this.#find(spaceId, whole, id)[0] ?? null;
+  }
+
+  /**
+   * Puts a saved picture into another source as a version of the same work, with the versions it has itself. For one that is
+   * in there already, this changes what is given. `reason` is about the work as a whole.
+   */
+  setVersion(
+    spaceId: string,
+    of: string,
+    id: string,
+    { note, day, reason }: { note?: string; day?: string; reason?: string } = {},
+  ) {
+    this.#db.transaction(() => {
+      if (id !== of) {
+        // Who has the one picture gets the whole work.
+        this.#db
+          .query(
+            `INSERT OR IGNORE INTO shared (spaceId, sourceId, folder, addedAt)
+             SELECT spaceId, $of, folder, addedAt FROM shared WHERE sourceId = $id`,
+          )
+          .run({ $of: of, $id: id });
+        this.#db.query("DELETE FROM shared WHERE sourceId = ?").run(id);
+        this.#db
+          .query(
+            "UPDATE sources SET versionOf = $of WHERE spaceId = $space AND $id IN (id, versionOf)",
+          )
+          .run({ $of: of, $id: id, $space: spaceId });
+      }
+      this.#db
+        .query(
+          "UPDATE sources SET versionNote = COALESCE(?, versionNote), madeOn = COALESCE(?, madeOn) WHERE id = ?",
+        )
+        .run(note ?? null, day ?? null, id);
+      if (reason)
+        this.#db
+          .query(
+            "UPDATE sources SET versionNote = COALESCE(versionNote, reason), reason = ? WHERE id = ?",
+          )
+          .run(reason, of);
+    })();
+  }
+
+  /** Makes a version a source of its own again, in the same folder. False when it is not in there. */
+  takeOutVersion(spaceId: string, of: string, id: string): boolean {
+    return (
+      this.#db
+        .query(
+          `UPDATE sources SET versionOf = NULL, (folder, labels) = (SELECT folder, labels FROM sources WHERE id = $of)
+           WHERE spaceId = $space AND id = $id AND versionOf = $of`,
+        )
+        .run({ $of: of, $id: id, $space: spaceId }).changes > 0
+    );
   }
 
   /** The one in this space's library, or else one that another space saved. */
@@ -1319,7 +1399,7 @@ export class Store {
   deleted(spaceId: string): Source[] {
     const rows = this.#db
       .query(
-        `SELECT ${SOURCE} FROM ${SOURCES} WHERE s.spaceId = $space AND s.deletedAt >= $oldest
+        `SELECT ${SOURCE} FROM ${SOURCES} WHERE s.spaceId = $space AND s.versionOf IS NULL AND s.deletedAt >= $oldest
          ORDER BY s.deletedAt DESC, s.rowid DESC`,
       )
       .all({ $space: spaceId, $oldest: daysAgo(KEEP_DELETED_DAYS) });
@@ -1356,10 +1436,16 @@ export class Store {
     const gone = this.#db
       .query(
         `SELECT id, spaceId, json_array_length(pictures) AS pictures FROM sources
-         WHERE deletedAt IS NOT NULL AND id NOT IN (SELECT sourceId FROM shared) AND ${where}`,
+         WHERE deletedAt IS NOT NULL AND versionOf IS NULL AND id NOT IN (SELECT sourceId FROM shared) AND ${where}`,
       )
       .all(...values) as { id: string; spaceId: string; pictures: number }[];
-    for (const { id, spaceId, pictures } of gone) {
+    const versions = gone.flatMap(
+      ({ id }) =>
+        this.#db
+          .query("SELECT id, spaceId, 0 AS pictures FROM sources WHERE versionOf = ?")
+          .all(id) as typeof gone,
+    );
+    for (const { id, spaceId, pictures } of [...gone, ...versions]) {
       this.#db.query("DELETE FROM links WHERE ? IN (fromId, toId)").run(id);
       this.#db.query("DELETE FROM sources WHERE id = ?").run(id);
       const inside = Array.from({ length: pictures }, (_, i) => `picture-${i + 1}`);
@@ -1368,17 +1454,23 @@ export class Store {
     }
   }
 
+  #whole = (spaceId: string, found: Source | undefined) =>
+    found ? this.source(spaceId, found.id) : null;
+
   /** The same file sent again counts as the same source. */
   sourceByAttachment(spaceId: string, attachmentId: string): Source | null {
     const same = `s.spaceId = $space AND s.attachmentId IN (
       SELECT a.id FROM attachments a JOIN attachments b ON a.name = b.name AND a.size = b.size
       WHERE a.spaceId = $space AND b.id = $value)`;
-    return this.#find(spaceId, same, attachmentId)[0] ?? null;
+    return this.#whole(spaceId, this.#find(spaceId, same, attachmentId)[0]);
   }
 
   /** Adding a file again gives the one that is already there, also from another space or from Recently deleted. */
   sourceByFile(spaceId: string, hash: string): Source | null {
-    const [found] = this.#find(spaceId, "s.fileHash = $value", hash);
+    const found = this.#whole(
+      spaceId,
+      this.#find(spaceId, "s.fileHash = $value", hash).find((s) => this.source(spaceId, s.id)),
+    );
     if (found) return found;
     const gone = this.#db
       .query("SELECT id FROM sources WHERE spaceId = ? AND fileHash = ?")
@@ -1780,6 +1872,24 @@ export class Store {
     return Temporal.Instant.from(iso).toZonedDateTimeISO(this.zone()).toPlainDate().toString();
   }
 
+  /** The same with the time, such as "2027-01-02 21:04". A day that was corrected has none. */
+  momentOf(iso: string): string {
+    if (isDayOnly(iso)) return iso;
+    return Temporal.Instant.from(iso)
+      .toZonedDateTimeISO(this.zone())
+      .toPlainDateTime()
+      .toString({ smallestUnit: "minute" })
+      .replace("T", " ");
+  }
+
+  /** A time on the user's own clock, as a moment. */
+  momentAt(day: string, time: string): string {
+    return Temporal.PlainDateTime.from(`${day}T${time}`)
+      .toZonedDateTime(this.zone())
+      .toInstant()
+      .toString();
+  }
+
   /** The date on the user's own clock. */
   today(): string {
     return Temporal.Now.plainDateISO(this.zone()).toString();
@@ -1793,19 +1903,26 @@ export class Store {
   }
 
   text(source: Source): string | null {
-    if (!source.hasCopy) return null;
-    return (
-      this.#db.query("SELECT body FROM sources WHERE id = ?").get(source.id) as { body: string }
-    ).body;
+    const body = (id: string) =>
+      (this.#db.query("SELECT body FROM sources WHERE id = ?").get(id) as { body: string }).body;
+    if (source.versions.length)
+      return source.versions
+        .map(({ id, at, note }, i) =>
+          [`## Version ${i + 1}, ${this.momentOf(at)}`, note, body(id)]
+            .filter(Boolean)
+            .join("\n\n"),
+        )
+        .join("\n\n");
+    return source.hasCopy ? body(source.id) : null;
   }
 
-  async image(source: Source): Promise<Image | null> {
+  /** Of the user's own work, the newest version stands for it. */
+  async image(source: Source, id = source.versions.at(-1)?.id ?? source.id): Promise<Image | null> {
     if (source.cardId) return this.#cover(source);
-    const { imageType } = this.#db
-      .query("SELECT imageType FROM sources WHERE id = ?")
-      .get(source.id) as { imageType: string | null };
-    const bytes =
-      imageType && (await this.files.read(sourceKey(source.spaceId, source.id, "image")));
+    const { imageType } = this.#db.query("SELECT imageType FROM sources WHERE id = ?").get(id) as {
+      imageType: string | null;
+    };
+    const bytes = imageType && (await this.files.read(sourceKey(source.spaceId, id, "image")));
     return bytes ? { bytes, type: imageType } : null;
   }
 
@@ -1834,7 +1951,8 @@ export class Store {
       const isFrom = fromId === source.id;
       const other = this.source(spaceId, isFrom ? toId : fromId);
       const [from, to] = SIDES[kind];
-      return other?.here
+      // A link between two pictures that became one work leads nowhere.
+      return other?.here && other.id !== source.id
         ? [{ side: isFrom ? from : to, source: other, reason: isFrom ? onFrom : onTo }]
         : [];
     });
@@ -1921,6 +2039,8 @@ export class Store {
       const pdf = hasPicture(source, number) && (await this.original(source));
       return pdf ? drawPage(pdf.bytes, number) : null;
     }
+    const version = source.versions[number - 1];
+    if (version) return this.image(source, version.id);
     const about = source.pictures[number - 1];
     const key = sourceKey(source.spaceId, source.id, `picture-${number}`);
     const bytes = about && (await this.files.read(key));
@@ -1930,10 +2050,11 @@ export class Store {
   /** Matches in this library first, then what only other spaces have. With no space, it looks through all of them. */
   search(spaceId: string | null, query: string, limit = 10): SearchHit[] {
     const rows = this.#db
-      .query(`SELECT ${SOURCE}, s.body FROM ${SOURCES} WHERE ${ALIVE}`)
+      .query(`SELECT ${SOURCE}, s.body FROM ${SOURCES} WHERE ${ALIVE} AND s.versionOf IS NULL`)
       .all({ $space: spaceId ?? "" }) as (SourceRow & { body: string })[];
-    const docs = rows.map(({ body: text, ...row }) => {
+    const docs = rows.map(({ body, ...row }) => {
       const source = toSource(row as SourceRow);
+      const text = source.versions.length ? this.text(source)! : body;
       return {
         source,
         text,

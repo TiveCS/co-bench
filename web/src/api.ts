@@ -269,6 +269,12 @@ export const api = {
     call<SourceLink[]>(`/spaces/${spaceId}/sources/${sourceId}/links`),
   removeLink: (spaceId: string, sourceId: string, other: string, removed: boolean) =>
     call<void>(`/spaces/${spaceId}/sources/${sourceId}/links`, { other, removed }),
+  setVersion: async (s: Source, version: string, on: boolean) => {
+    const res = await send(`/api${sourcePath(s)}/versions/${version}`, {
+      method: on ? "PUT" : "DELETE",
+    });
+    if (!res.ok) throw new Error("This could not be changed.");
+  },
   claims: (s: Source) => call<Claim[]>(`${sourcePath(s)}/claims`),
   fetchTranscript: (s: Source, language: TranscriptLanguage) =>
     call<void>(`${sourcePath(s)}/transcript`, { language }),
@@ -280,8 +286,9 @@ export const api = {
   file: (spaceId: string, attachment: string) => `/api/spaces/${spaceId}/attachments/${attachment}`,
   original: (s: Source) => `/api${sourcePath(s)}/original`,
   /** The agent can put a newer card in place of a kept one. Then its picture changes, and so must the address. */
-  image: (s: Pick<Source, "id" | "spaceId" | "cardId">) =>
-    api.picture(s.spaceId, s.id) + (s.cardId ? `?card=${encodeURIComponent(s.cardId)}` : ""),
+  image: (s: Pick<Source, "id" | "spaceId" | "cardId" | "versions">) =>
+    api.picture(s.spaceId, s.versions.at(-1)?.id ?? s.id) +
+    (s.cardId ? `?card=${encodeURIComponent(s.cardId)}` : ""),
   picture: (spaceId: string, sourceId: string, number?: number) =>
     number
       ? `/api/spaces/${spaceId}/sources/${sourceId}/pictures/${number}`

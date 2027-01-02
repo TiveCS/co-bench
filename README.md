@@ -182,6 +182,11 @@ about the next task when you open the space. That uses none of your Claude limit
 
 ## Sources that go together
 
+Everything in the library shows the day it was saved. A work you go on with, such as a drawing, stays one item: send the next
+picture in the chat and the agent adds it as a version. The item then shows the days from the first to the last, and **Versions**
+shows each one with what changed. You can also ask the agent to join pictures you saved before, or to correct a day. Press
+**Not the same work, take it out** when two do not belong together.
+
 Some explanations are clear and some are not, so an opened source shows what else you saved about the same thing under **Goes with this**: what to read first, the steps for it, or another explanation, with one sentence on how the two differ. The agent links two sources only after reading both. It does so when it saves something new, and for older sources when you press **Look in my library**. **Made from** and **Used in** are facts, worked out from what a saved card was built on. Press the cross to remove a wrong link, and the agent does not add it again by itself.
 
 **Find another one** looks for an explanation that is different from this one.

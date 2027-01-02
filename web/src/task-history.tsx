@@ -21,7 +21,19 @@ export function workedText(task: Task, reviews: Reviewed[]): string | undefined 
   return `Started ${dayTitle(worked.from).replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())}`;
 }
 
-type Row = { key: string; day: string; when: string; text: string; change?: Update | "done" };
+const whenOf = ({ day, at }: Update) =>
+  at && dayKey(at) === day
+    ? { day, when: timeTitle(at), order: at }
+    : { day, when: dayTitle(day), order: day };
+
+type Row = {
+  key: string;
+  day: string;
+  /** To put those of one day in order. */ order?: string;
+  when: string;
+  text: string;
+  change?: Update | "done";
+};
 
 /** What was done for a task, day by day. Co-Bench and the agent fill it, and the user can correct it. */
 export function TaskHistory({
@@ -40,8 +52,8 @@ export function TaskHistory({
   const rows: Row[] = [
     ...(task.updates ?? []).map((u) => ({
       key: u.id,
-      day: u.day,
-      when: dayTitle(u.day),
+      // A day that was corrected later no longer fits the time it was written down.
+      ...whenOf(u),
       text: u.note || "Worked on it",
       change: u,
     })),
@@ -51,13 +63,14 @@ export function TaskHistory({
             {
               key: `review-${i}`,
               day: dayKey(turn.startedAt),
+              order: turn.startedAt,
               when: timeTitle(turn.startedAt),
               text: `Work reviewed: ${RESULTS[card.result]}`,
             },
           ]
         : [],
     ),
-  ].toSorted((a, b) => a.day.localeCompare(b.day));
+  ].toSorted((a, b) => a.day.localeCompare(b.day) || (a.order ?? "").localeCompare(b.order ?? ""));
   if (task.doneAt)
     rows.push({
       key: "done",
@@ -133,7 +146,15 @@ export function TaskHistory({
           today={today}
           onClose={close}
           onSave={({ day, note = "" }) =>
-            save({ id: crypto.randomUUID().slice(0, 8), day, note }, "Update added")
+            save(
+              {
+                id: crypto.randomUUID().slice(0, 8),
+                day,
+                note,
+                ...(day === today && { at: new Date().toISOString() }),
+              },
+              "Update added",
+            )
           }
         />
       ) : (

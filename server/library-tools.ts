@@ -35,7 +35,7 @@ import { passages } from "./search.ts";
 import type { Pointed } from "./agent.ts";
 import { hashOf } from "./adding.ts";
 import { pageAt, startOfPage } from "../shared/pdf-pages.ts";
-import { hasPicture, type Image, type Store } from "./store.ts";
+import { hasPicture, picturesIn, type Image, type Store } from "./store.ts";
 import { readUpload, type Recording } from "./uploads.ts";
 import { fetchAgain } from "./transcripts.ts";
 import { findVideos } from "./youtube.ts";
@@ -81,6 +81,16 @@ export type LinkInput = {
   kind: LinkKind;
   onThis: string;
   onOther: string;
+};
+
+export type VersionInput = {
+  of: string;
+  id: string;
+  note: string;
+  reason?: string;
+  text?: string;
+  day?: string;
+  time?: string;
 };
 
 export type FileInput = Omit<SaveInput, "url"> & { id: string; text: string };
@@ -135,11 +145,24 @@ export class LibraryTools {
           : [];
         return {
           ...describe(source),
-          saved: this.#store.dayOf(source.savedAt),
+          ...this.#days(source),
           ...(found.length ? { passages: found } : { excerpt }),
         };
       }),
     );
+  }
+
+  #days({ savedAt, versions }: Source) {
+    return versions.length
+      ? {
+          versions: versions.map(({ id, at, note }, i) => ({
+            picture: i + 1,
+            id,
+            at: this.#store.momentOf(at),
+            note,
+          })),
+        }
+      : { saved: this.#store.dayOf(savedAt) };
   }
 
   /** One page of short lines. The link and the reason come with a search. */
@@ -159,7 +182,7 @@ export class LibraryTools {
         kind: s.kind,
         labels: s.labels,
         folder: s.folder,
-        saved: this.#store.dayOf(s.savedAt),
+        ...this.#days(s),
       })),
       ...(end < all.length && { more: `Continue with start=${end}.` }),
     });
@@ -340,6 +363,11 @@ export class LibraryTools {
   /** The user can undo this for 30 days. */
   delete(ids: string[]): string {
     const sources = ids.map((id) => this.#requireHere(id));
+    const one = sources.find((s, i) => s.id !== ids[i]);
+    if (one)
+      throw new Error(
+        `That is one version of "${one.title}", and nothing was deleted. Take it out with take_out_version first, then delete it.`,
+      );
     for (const source of sources) {
       this.#onStep({ kind: "delete", detail: source.title });
       this.#store.remove(this.#spaceId, source.id);
@@ -382,6 +410,63 @@ export class LibraryTools {
     return `Saved with id ${source.id}.`;
   }
 
+  /** A new state of saved work, from a file the user sent or from a picture that is a source of its own. */
+  async addVersion({ of, id, note, reason, text, day, time }: VersionInput): Promise<string> {
+    if (time && !day) throw new Error("Give the day too.");
+    const made = day && time ? this.#store.momentAt(day, time) : day;
+    if (made && (time ? Date.parse(made) > Date.now() : made > this.#store.today()))
+      throw new Error("That is still to come.");
+    const work = this.#ownPicture(of);
+    if (!this.#store.source(this.#spaceId, id)) {
+      if (!this.#store.attachment(this.#spaceId, id)?.isImage)
+        throw new Error(`No attached picture and no source with id ${id}.`);
+      const { title, labels, folder } = work;
+      await this.saveFile({ id, title, labels, folder, reason: note, text: text ?? note });
+    }
+    const found =
+      this.#store.source(this.#spaceId, id) ?? this.#store.sourceByAttachment(this.#spaceId, id);
+    const version = this.#ownPicture(found?.id ?? id);
+    const isKnown = version.id === work.id;
+    if (isKnown && !work.versions.some((v) => v.id === id))
+      throw new Error(
+        `That picture is in "${work.title}" already. To correct one of its versions, give the id of that version.`,
+      );
+    this.#onStep({ kind: "save", detail: work.title });
+    this.#store.setVersion(this.#spaceId, work.id, isKnown ? id : version.id, {
+      note,
+      day: made,
+      reason,
+    });
+    this.shown.delete(version.id);
+    const now = this.#requireHere(work.id);
+    this.shown.set(now.id, now);
+    return `"${now.title}" now has these versions: ${JSON.stringify(this.#days(now).versions)}. Look at one with read_source, its id ${now.id} and the number of the picture.`;
+  }
+
+  takeOutVersion(of: string, id: string): string {
+    const work = this.#requireHere(of);
+    if (id === work.id)
+      throw new Error("The first version carries the source. Take the others out instead.");
+    if (!this.#store.takeOutVersion(this.#spaceId, work.id, id))
+      throw new Error(`"${work.title}" has no version with id ${id}.`);
+    const alone = this.#requireHere(id);
+    for (const source of [this.#requireHere(work.id), alone]) this.shown.set(source.id, source);
+    return `It is a source of its own again, with id ${id} and the title "${alone.title}".`;
+  }
+
+  #ownPicture(id: string): Source {
+    const source = this.#requireHere(id);
+    if (source.kind !== "image")
+      throw new Error(
+        `"${source.title}" is not a picture of the user's own. Only those have versions.`,
+      );
+    if (source.spaceId !== this.#spaceId)
+      throw new Error(
+        `"${source.title}" was saved in the space "${source.from}". Only that space can change it.`,
+      );
+    return source;
+  }
+
   /** A picture the user sent earlier in the conversation. */
   async sent(id: string): Promise<Image | null> {
     const file = this.#store.attachment(this.#spaceId, id);
@@ -410,7 +495,7 @@ export class LibraryTools {
       const image = await this.#store.picture(source, number);
       if (!image)
         throw new Error(
-          `"${source.title}" has ${source.pages ?? source.pictures.length} ${source.pages ? "pages" : "pictures"}, and no ${number}.`,
+          `"${source.title}" has ${picturesIn(source)} ${source.pages ? "pages" : "pictures"}, and no ${number}.`,
         );
       return image;
     }
@@ -457,7 +542,10 @@ export class LibraryTools {
         text: `The source ${named}.${shows || " Open it with read_source."}${goesWith}`,
       };
     }
-    const what = place || (number ? `picture:${number} of ` : "the cover of ");
+    const version = number ? source!.versions[number - 1] : undefined;
+    const what = version
+      ? `version ${number} of `
+      : place || (number ? `picture:${number} of ` : "the cover of ");
     return {
       title,
       image,
@@ -469,6 +557,8 @@ export class LibraryTools {
     const source = this.#require(id);
     this.#onStep({ kind: "read", detail: source.title });
     if (source.pages) return `Page ${number} of "${source.title}".`;
+    const version = this.#days(source).versions?.[number - 1];
+    if (version) return `Version ${number} of "${source.title}", ${version.at}. ${version.note}`;
     return `picture:${number} of "${source.title}". Caption: ${source.pictures[number - 1]?.caption || "none"}`;
   }
 
@@ -599,7 +689,14 @@ export class LibraryTools {
         edits.push({
           do: "set update",
           id: task,
-          update: { id: shortId(), day: this.#store.today(), note: "", ...old, ...update },
+          update: {
+            id: shortId(),
+            day: this.#store.today(),
+            note: "",
+            ...(!old && !update.day && { at: new Date().toISOString() }),
+            ...old,
+            ...update,
+          },
         });
       }
       for (const gone of removeUpdates) edits.push({ do: "remove update", id: task, update: gone });
@@ -776,7 +873,14 @@ export class LibraryTools {
     const days = this.#store.reviewDays(this.#spaceId);
     const stages = plan.stages.map((stage) => ({
       ...stage,
-      tasks: stage.tasks.map((t) => ({ ...t, workedOn: this.#workedOn(t, days) ?? undefined })),
+      tasks: stage.tasks.map((t) => ({
+        ...t,
+        updates: t.updates?.map(({ at, ...u }) => ({
+          ...u,
+          ...(at && this.dayOf(at) === u.day && { at: this.#store.momentOf(at) }),
+        })),
+        workedOn: this.#workedOn(t, days) ?? undefined,
+      })),
     }));
     return JSON.stringify({ ...plan, stages, draft: !!plan.draft });
   }
