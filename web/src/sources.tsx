@@ -55,6 +55,7 @@ import {
 } from "@/components/ui/morph-dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { dayKey, dayTitle, timeText } from "./time.ts";
 import { CalmSearch } from "./calm-search.tsx";
 import { BackTitle } from "./back-title.tsx";
 import { folderName, isInFolder, tidyFolder, topFolder } from "../../shared/folders.ts";
@@ -104,7 +105,7 @@ const kindOf = (source: Source) =>
       }
     : KINDS[source.kind];
 
-function Subtitle({ source }: { source: Source }) {
+function Subtitle({ source, when }: { source: Source; when: string }) {
   const { Icon, name } = kindOf(source);
   const pages = source.pages && `${source.pages} ${source.pages === 1 ? "page" : "pages"}`;
   return (
@@ -112,6 +113,7 @@ function Subtitle({ source }: { source: Source }) {
       <Icon size={16} className="me-1.5 inline-block align-[-3px]" aria-hidden />
       {[
         source.waiting ? "Waiting for its transcript" : name,
+        when,
         ...(pages ? [pages] : []),
         ...source.labels,
         ...(source.from ? [`From ${source.from}`] : []),
@@ -190,7 +192,7 @@ export function SourceCard({
             <MorphDialogSubtitle
               className={`mt-1 text-[14px] text-fg-2 ${source.waiting ? "whitespace-normal!" : ""}`}
             >
-              <Subtitle source={source} />
+              <Subtitle source={source} when={dayTitle(dayKey(source.savedAt))} />
             </MorphDialogSubtitle>
           </span>
         </MorphDialogTrigger>
@@ -269,7 +271,7 @@ function SourceDetails({
             {source.title}
           </MorphDialogTitle>
           <MorphDialogSubtitle className="text-[15px] text-fg-2">
-            <Subtitle source={source} />
+            <Subtitle source={source} when={`Saved ${timeText(source.savedAt)}`} />
           </MorphDialogSubtitle>
         </div>
         <MorphDialogFade className="flex flex-col items-start gap-4">

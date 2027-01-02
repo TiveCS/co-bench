@@ -4661,6 +4661,7 @@ test.each([1280, 390])(
     const { tab, errors, shot } = await open(server.url, width, 740);
     await tab.getByRole("button", { name: "Library, 1" }).click();
     await tab.getByRole("button", { name: /^How to draw a basic head/ }).click();
+    await tab.getByText(/Video · Saved today \d\d:\d\d · Head/).waitFor();
     const again = tab.getByRole("button", { name: "Fetch transcript again" });
     await again.click();
     await tab.getByRole("menuitem", { name: "Japanese" }).waitFor();

@@ -133,7 +133,11 @@ export class LibraryTools {
         const found = text
           ? passages(text, query, 2).map((p) => ({ ...p, page: pageAt(text, p.start) }))
           : [];
-        return { ...describe(source), ...(found.length ? { passages: found } : { excerpt }) };
+        return {
+          ...describe(source),
+          saved: this.#store.dayOf(source.savedAt),
+          ...(found.length ? { passages: found } : { excerpt }),
+        };
       }),
     );
   }
@@ -155,6 +159,7 @@ export class LibraryTools {
         kind: s.kind,
         labels: s.labels,
         folder: s.folder,
+        saved: this.#store.dayOf(s.savedAt),
       })),
       ...(end < all.length && { more: `Continue with start=${end}.` }),
     });

@@ -1093,6 +1093,7 @@ test("the library list comes in pages, and one folder at a time", () => {
     () => {},
   );
   const first = JSON.parse(tools.list());
+  expect(first.sources[0].saved).toBe(store.today());
   expect([first.total, first.sources.length, first.more]).toEqual([
     45,
     40,

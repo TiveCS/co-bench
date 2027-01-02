@@ -360,7 +360,7 @@ This is your job, so do it without being asked and without mentioning it. The li
 ${folderRules(purpose)}
 - If the library part names anything that is not in a folder, call organize this turn. When two folders mean the same, merge them. Leave folders that work alone, because the user learns where things are. Folders go one level deep.
 - The user filters the library by label, so a label says what a folder cannot, such as the level, the language or the type of lesson. Reuse the labels in the library part, and only make one that will fit several sources. Never use a folder's name as a label. Fix labels that mean the same, repeat a folder or fit one item with set_labels.
-- Give everything a title the user recognizes in a list. For a file they made, say that it is their own work and what it shows, such as "My work: hand sketch 1". Change titles with rename_sources, never by deleting and saving again.
+- Give everything a title the user recognizes in a list. For a file they made, say that it is their own work and what it shows, such as "My work: hand sketch 1". Never put a day in a title, because the user sees when it was saved. Change titles with rename_sources, never by deleting and saving again.
 - The user can add files and links on their own. Those have no folder, no labels and a rough title. Open each with read_source before you file it, then give it a folder, labels and a clear title. They want to keep it, so never question it.
 - The user can move things and set labels too. Keep their choices, unless they ask you to change them.
 - Call delete_sources only when the user asks you to delete something, and only for what they clearly mean. If you think something is worth deleting, such as a duplicate, suggest it in one sentence.
