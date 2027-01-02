@@ -4694,3 +4694,52 @@ test.each([1280, 390])(
   },
   60_000,
 );
+
+test("a search shows its hits with their pictures at once, and does not wait for a slow one", async () => {
+  const store = new Store(join(dir, "calm-hits"));
+  const { id } = store.createSpace("Drawing", "learn");
+  const maker = await browser.newPage({ viewport: { width: 480, height: 300 } });
+  await maker.setContent("<h1>Hand</h1>");
+  const bytes = new Uint8Array(await maker.screenshot({ type: "jpeg" }));
+  await maker.close();
+  for (const title of ["Hand one", "Hand two", "Palm"])
+    store.saveSource(id, {
+      url: `https://example.com/${encodeURIComponent(title)}`,
+      title,
+      kind: "page",
+      reason: "R",
+      labels: [],
+      folder: "Lessons",
+      text: "手を描く",
+      image: { bytes, type: "image/jpeg" },
+    });
+  const server = start("calm-hits");
+  const { tab, errors } = await open(server.url, 1280, 740);
+  let wait = 200;
+  await tab.route(/\/pictures?\b|\/image\b/, async (route) => {
+    await Bun.sleep(wait);
+    await route.continue().catch(() => {});
+  });
+  await tab.getByRole("button", { name: "Library, 3" }).click();
+  const library = tab.getByRole("dialog", { name: "Library" });
+  // How many pictures of a new card were still empty when the card came in.
+  await tab.evaluate(() => {
+    const seen: boolean[] = [];
+    Object.assign(window, { seen });
+    new MutationObserver((changes) => {
+      for (const added of changes.flatMap((c) => [...c.addedNodes]))
+        if (added instanceof HTMLElement)
+          seen.push(...[...added.querySelectorAll("img")].map((i) => i.complete && !!i.width));
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const seen = () => tab.evaluate(() => (window as unknown as { seen: boolean[] }).seen.splice(0));
+  await library.getByRole("searchbox", { name: "Search the library" }).fill("hand");
+  await library.getByRole("button", { name: /^Hand one/ }).waitFor();
+  expect(await seen()).toEqual([true, true]);
+  wait = 5000;
+  await library.getByRole("searchbox", { name: "Search the library" }).fill("palm");
+  await library.getByRole("button", { name: /^Palm/ }).waitFor({ timeout: 3000 });
+  expect(errors).toEqual([]);
+  await tab.close();
+  await server.stop(true);
+}, 60_000);

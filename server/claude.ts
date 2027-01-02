@@ -1268,14 +1268,7 @@ export const tellNow = ({
   tables,
 }: Pick<Ask, "profile" | "tools" | "desk" | "jobs" | "tables">): Told => ({
   today: jobs.now(),
-  user:
-    profile
-      .facts()
-      .map(
-        (f) =>
-          `- ${f.topic} (${f.everywhere ? "every space" : "this space"}, ${f.updatedAt.slice(0, 10)}): ${f.text}`,
-      )
-      .join("\n") || "- Nothing yet.",
+  user: profile.factsNow() || "- Nothing yet.",
   rules: profile.rules() || "- None.",
   plans: tools.plansNow() || "- None yet.",
   library: tools.outline() || "- Empty.",

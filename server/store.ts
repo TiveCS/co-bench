@@ -1760,6 +1760,11 @@ export class Store {
     });
   }
 
+  /** The day it was on the user's own clock. */
+  dayOf(iso: string): string {
+    return Temporal.Instant.from(iso).toZonedDateTimeISO(this.zone()).toPlainDate().toString();
+  }
+
   /** The date on the user's own clock. */
   today(): string {
     return Temporal.Now.plainDateISO(this.zone()).toString();

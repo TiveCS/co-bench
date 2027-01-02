@@ -7,6 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Agent, Ask } from "../server/agent.ts";
 import { libraryServer } from "../server/claude.ts";
 import { JobTools } from "../server/job-tools.ts";
+import { ProfileTools } from "../server/profile-tools.ts";
 import { Gone } from "../server/reader.ts";
 import { Skills } from "../server/skills.ts";
 import { standIn, standInFetcher, standInReader } from "../server/stand-in.ts";
@@ -352,4 +353,18 @@ test("something for one time runs once and is gone", async () => {
   expect(() => daily({ when: { every: "once", date: "2020-01-02", time: "08:00" } })).toThrow(
     "already passed",
   );
+});
+
+test("the agent gets each day as it was on the user's own clock, not on the server's", async () => {
+  await tools().save([job("api")]);
+  const profile = new ProfileTools(store, space.id, () => {});
+  store.saveFact(space.id, { topic: "Level", text: "New", everywhere: false });
+  // At any moment, one of these two has another date than UTC.
+  for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+    store.setZone(zone);
+    expect(tools().list()).toContain(`found ${store.today()}`);
+    expect(profile.factsNow()).toContain(`, ${store.today()})`);
+  }
+  store.setZone("Asia/Jakarta");
+  expect(store.dayOf("2027-01-01T18:30:00.000Z")).toBe("2027-01-02");
 });

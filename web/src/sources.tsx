@@ -36,6 +36,7 @@ import {
   type Subject,
 } from "../../shared/types.ts";
 import { Button } from "@/components/ui/button";
+import { findSources } from "./find-sources.ts";
 import { FetchAgainButton } from "./fetch-again.tsx";
 import { PcLine } from "./pc-line.tsx";
 import { Callout } from "@/components/ui/callout";
@@ -161,6 +162,8 @@ export function SourceCard({
       <img
         src={api.image(source)}
         alt=""
+        // Firefox else shows a picture that is already there one moment later than its card.
+        decoding="sync"
         onError={() => setBroken(true)}
         // What a card shows is often a drawing with words at its edge, so it is never cut off.
         className={`size-full ${source.cardId ? "bg-white object-contain" : `object-cover ${source.pages ? "object-top" : ""}`}`}
@@ -384,6 +387,7 @@ function FolderCard({
               key={s.id}
               src={api.image(s)}
               alt=""
+              decoding="sync"
               className="size-full min-h-0 bg-white object-cover"
             />
           ))}
@@ -454,7 +458,7 @@ export function Library({
   useEffect(() => {
     if (!wanted) return;
     let current = true;
-    api.search(spaceId, wanted).then(
+    findSources(spaceId, wanted).then(
       (found) => current && setHits(found),
       () => current && setHits([]),
     );
