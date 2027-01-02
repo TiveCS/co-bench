@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Subject } from "../../shared/types.ts";
+import { useLeave } from "./go-anywhere.tsx";
 import { AskAboutButton, AskAboutFrom } from "./subjects.tsx";
 import { Lightbox, LightboxTrigger } from "@/components/ui/lightbox";
 import {
@@ -50,6 +51,7 @@ export function PictureViewer({
   const [own, setOwn] = useState(false);
   const open = openFrom ?? own;
   const setOpen = onOpenChange ?? setOwn;
+  useLeave(() => open && setOpen(false));
   // Pages of one PDF nearly always share a shape.
   const known = Object.values(sizes)[0] ?? UNKNOWN;
   return (

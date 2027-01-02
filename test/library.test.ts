@@ -276,6 +276,11 @@ test("sources are linked once they were read, and a link the user removed stays 
   tools.linkSources([{ ...link, id: why.id, other: how.id, kind: "first" }]);
   expect(seen(how)).toEqual([["before", "why", "One line at a time"]]);
 
+  // What the user made and what they looked at each say so.
+  tools.linkSources([{ ...link, kind: "reference" }]);
+  expect(seen(how)).toEqual([["reference", "why", "Says why"]]);
+  expect(seen(why)).toEqual([["work", "how", "One line at a time"]]);
+
   store.removeLink(space, how.id, why.id, true);
   expect(seen(how)).toEqual([]);
   expect(tools.linkSources([link])).toContain("The user removed these links before");

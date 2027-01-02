@@ -7,6 +7,7 @@ import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
 import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
 import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
 import { TrayIcon } from "@phosphor-icons/react/dist/csr/Tray";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GaugeIcon } from "@phosphor-icons/react/dist/csr/Gauge";
@@ -102,8 +103,17 @@ import { STEP } from "./steps.ts";
 import { StepsTaken } from "./steps-taken.tsx";
 import { WorkerDock, WorkerReport, WorkersPanel } from "./workers.tsx";
 import { type Adding, useAdding } from "./adding.tsx";
-import { Library, type LibraryView, opens, SavedCopy, SourceCard } from "./sources.tsx";
+import {
+  Library,
+  type LibraryView,
+  opens,
+  SavedCopy,
+  SourceCard,
+  SourceWindow,
+} from "./sources.tsx";
 import { Gate } from "./gate.tsx";
+import { GoAnywhere, leaveWindows } from "./go-anywhere.tsx";
+import { newSpace, placesIn } from "./places.tsx";
 import { AnswerFacts, duration, fullUntil, LimitsNow, UsagePanel } from "./usage.tsx";
 
 /** About as much of the conversation as the prompt box covers. */
@@ -182,6 +192,10 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
   const [overview, setOverview] = useState(false);
   /** Whether the next space to open shows its library at once. */
   const [openLibrary, setOpenLibrary] = useState(false);
+  /** Whether the list that reaches everything is open. */
+  const [going, setGoing] = useState(false);
+  /** Whether the next space to open puts the cursor in its prompt box. */
+  const [toType, setToType] = useState(false);
 
   const checkLogin = useCallback(() => {
     api.login().then(setLogin, (e) => setLogin({ ok: false, reason: message(e) }));
@@ -283,15 +297,33 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       }}
     />
   );
+  const goTo = (picked: Space) => {
+    setGoing(false);
+    setNaming(null);
+    setToType(true);
+    void visit(picked);
+  };
+  const goFromHere = spaces && (
+    <GoAnywhere
+      spaces={spaces}
+      groups={[{ heading: "Go to", items: [newSpace(() => setNaming(""))] }]}
+      open={going}
+      onOpenChange={setGoing}
+      onSpace={goTo}
+    />
+  );
   if (!spaces) return <div className="mx-auto max-w-[680px] p-4">{notices}</div>;
   if (space && naming === null && overview)
     return (
-      <AllSpaces
-        onOpen={(picked) => void visit(picked)}
-        onLibrary={(picked) => void visit(picked, true)}
-        onCreate={() => setNaming("")}
-        onBack={() => setOverview(false)}
-      />
+      <>
+        <AllSpaces
+          onOpen={(picked) => void visit(picked)}
+          onLibrary={(picked) => void visit(picked, true)}
+          onCreate={() => setNaming("")}
+          onBack={() => setOverview(false)}
+        />
+        {goFromHere}
+      </>
     );
   if (!space || naming !== null)
     return (
@@ -303,6 +335,7 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
           onCreate={create}
           onRestore={(gone) => void restore(gone)}
         />
+        {goFromHere}
       </div>
     );
   return (
@@ -335,8 +368,13 @@ function App({ onSignOut }: { onSignOut?: () => void }) {
       }}
       onSelect={(id) => {
         setOpenLibrary(false);
+        setToType(false);
         select(id);
       }}
+      going={going}
+      onGoing={setGoing}
+      onGoTo={goTo}
+      startTyping={toType}
       onOverview={() => {
         setOpenLibrary(false);
         setOverview(true);
@@ -513,6 +551,10 @@ function SpaceScreen({
   arrived,
   onLink,
   onSelect,
+  going,
+  onGoing,
+  onGoTo,
+  startTyping,
   onCreate,
   onOverview,
   startInLibrary,
@@ -540,6 +582,12 @@ function SpaceScreen({
   arrived: number;
   onLink: (link: string) => Promise<void>;
   onSelect: (id: string) => void;
+  /** Whether the list that reaches everything is open. */
+  going: boolean;
+  onGoing: (open: boolean) => void;
+  onGoTo: (space: Space) => void;
+  /** Puts the cursor in the prompt box once the space is there. */
+  startTyping: boolean;
   onCreate: (name: string) => void;
   onOverview: () => void;
   startInLibrary: boolean;
@@ -566,6 +614,8 @@ function SpaceScreen({
   const [profile, setProfile] = useState(false);
   const [usage, setUsage] = useState(false);
   const [reading, setReading] = useState<Source | null>(null);
+  /** The source in a window of its own, opened without its card. */
+  const [opened, setOpened] = useState<string | null>(null);
   const [jobsOpen, setJobsOpen] = useState(false);
   const [repeatsOpen, setRepeatsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -700,6 +750,10 @@ function SpaceScreen({
     setPicked(name);
     setTimeout(() => box.current?.focus());
   };
+  const isThere = !!view;
+  useEffect(() => {
+    if (isThere && startTyping) box.current?.focus();
+  }, [isThere, startTyping]);
 
   const send = async (
     question: string,
@@ -1143,6 +1197,74 @@ function SpaceScreen({
   const kept = new Map(view?.sources.map((s) => [s.cardId, s]));
 
   const purpose = view?.space.purpose ?? space.purpose;
+  /** Whatever is in front would hide the place the user goes to. */
+  const closeAll = () => {
+    for (const close of [
+      setLibrary,
+      setTarget,
+      setPlanShown,
+      setTableShown,
+      setReading,
+      setReport,
+      setOpened,
+    ])
+      close(null);
+    for (const close of [
+      setProfile,
+      setUsage,
+      setJobsOpen,
+      setRepeatsOpen,
+      setRulesOpen,
+      setPracticing,
+      setManaging,
+      setManagingWorkers,
+      setFeedbackOpen,
+      setSettingUpGemini,
+      setPalette,
+      setPointing,
+    ])
+      close(false);
+    leaveWindows();
+  };
+  const after = (open: () => void) => () => {
+    closeAll();
+    open();
+  };
+  const showUsage = () => {
+    onUsageChange();
+    if (gemini?.state === "ok") onCheckGeminiLimits();
+    setUsage(true);
+  };
+  const places = placesIn({
+    pages: {
+      library: after(() => setLibrary("library")),
+      add: after(() => setLibrary("add")),
+      ...(view?.inbox.length && { inbox: after(() => setLibrary("inbox")) }),
+      plans: after(() => setPlanShown("all")),
+      practice: after(() => setPracticing(true)),
+      repeats: after(() => setRepeatsOpen(true)),
+      tables: after(() => setTableShown("all")),
+      ...(hasJobs && { jobs: after(() => setJobsOpen(true)) }),
+      feedback: after(() => setFeedbackOpen(true)),
+      workers: after(() => setManagingWorkers(true)),
+      profile: after(() => setProfile(true)),
+      rules: after(() => setRulesOpen(true)),
+      usage: after(showUsage),
+      skills: after(() => setManaging(true)),
+      overview: after(onOverview),
+    },
+    plans: view?.plans ?? [],
+    onPlan: (id) => after(() => setPlanShown(id))(),
+    tables: view?.tables ?? [],
+    onTable: (id) => after(() => setTableShown(id))(),
+    skills: skills.skills,
+    onSkill: (name) => after(() => pickSkill(name))(),
+    models: withGemini(models, gemini),
+    choice,
+    onPick,
+    onSetUpGemini: gemini?.state === "ok" ? undefined : after(() => setSettingUpGemini(true)),
+    onNewSpace: after(() => onCreate("")),
+  });
   const suggestions = [
     ...(canInterview(skills)
       ? [{ text: "Interview me first", Icon: ChatsCircleIcon, use: INTERVIEW }]
@@ -1470,6 +1592,15 @@ function SpaceScreen({
               >
                 <SquaresFourIcon size={18} />
               </IconButton>
+              <IconButton
+                label="Go to anything"
+                shortcut="Ctrl P"
+                tooltipSide="bottom"
+                className="max-sm:hidden"
+                onClick={() => onGoing(true)}
+              >
+                <MagnifyingGlassIcon size={18} />
+              </IconButton>
               <WorkspaceSwitcher
                 compact
                 shortcut={false}
@@ -1515,11 +1646,7 @@ function SpaceScreen({
                   ].join(", ")}
                   className="max-sm:px-1"
                   leadingIcon={limits?.length ? undefined : <GaugeIcon size={16} />}
-                  onClick={() => {
-                    onUsageChange();
-                    if (gemini?.state === "ok") onCheckGeminiLimits();
-                    setUsage(true);
-                  }}
+                  onClick={showUsage}
                 >
                   {limits?.length ? (
                     <LimitsNow limits={limits} provider={usesGemini ? "Gemini" : null} />
@@ -1561,6 +1688,7 @@ function SpaceScreen({
                 onTables={() => setTableShown("all")}
                 onJobs={hasJobs ? () => setJobsOpen(true) : undefined}
                 onOverview={onOverview}
+                onGo={() => onGoing(true)}
                 onDelete={onDelete}
                 describe={message}
               />
@@ -1949,7 +2077,22 @@ function SpaceScreen({
             open={managing}
             onOpenChange={setManaging}
           />
+          <SourceWindow
+            source={view?.sources.find((s) => s.id === opened) ?? null}
+            onClose={() => setOpened(null)}
+            onRead={setReading}
+          />
           <SavedCopy source={reading} onClose={() => setReading(null)} />
+          <GoAnywhere
+            space={space}
+            spaces={spaces}
+            groups={places}
+            sources={view?.sources}
+            open={going}
+            onOpenChange={onGoing}
+            onSpace={onGoTo}
+            onSource={({ id }) => after(() => setOpened(id))()}
+          />
         </div>
       </AskAbout>
     </FromHere>

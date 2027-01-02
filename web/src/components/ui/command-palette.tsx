@@ -347,6 +347,8 @@ export type CommandPaletteProps = {
   recentLimit?: number;
   /** Called with every item that runs, after its own onSelect. */
   onSelect?: (item: CommandItem) => void;
+  /** What is typed, for results that come from elsewhere. Empty again once it is closed. */
+  onQueryChange?: (query: string) => void;
   /** Results are still arriving: a spinner replaces the search icon (after 150ms) and the empty state waits. */
   loading?: boolean;
   /** Render into this element instead of document.body. The backdrop then covers only the container. */
@@ -375,6 +377,7 @@ export function CommandPalette({
   onRecentChange,
   recentLimit = 4,
   onSelect,
+  onQueryChange,
   loading = false,
   container,
   label = "Command palette",
@@ -386,7 +389,11 @@ export function CommandPalette({
   const platform = usePlatform();
   const [open, setOpen] = useControllableState({ value: openProp, defaultValue: defaultOpen, onChange: onOpenChange });
   const [recent, setRecent] = useControllableState({ value: recentProp, defaultValue: defaultRecent, onChange: onRecentChange });
-  const [query, setQuery] = useState("");
+  const [query, setTyped] = useState("");
+  const setQuery = (next: string) => {
+    setTyped(next);
+    onQueryChange?.(next);
+  };
   // Opened or closed from the keyboard: no transition either way.
   const [instant, setInstant] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
