@@ -17,6 +17,15 @@ export class ProfileTools {
     return this.#store.facts(this.#spaceId);
   }
 
+  factsNow(): string {
+    return this.facts()
+      .map(
+        (f) =>
+          `- ${f.topic} (${f.everywhere ? "every space" : "this space"}, ${this.#store.dayOf(f.updatedAt)}): ${f.text}`,
+      )
+      .join("\n");
+  }
+
   rules(): string {
     return this.#store.rules(this.#spaceId);
   }

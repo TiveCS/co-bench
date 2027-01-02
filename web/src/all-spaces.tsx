@@ -19,6 +19,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { CalmSearch } from "./calm-search.tsx";
 import { BackTitle } from "./back-title.tsx";
+import { findSources } from "./find-sources.ts";
 import { api } from "./api.ts";
 import { todayHere } from "./plans.tsx";
 import { comingUp, doneShare } from "../../shared/plans.ts";
@@ -67,7 +68,7 @@ export function AllSpaces({
   useEffect(() => {
     if (!wanted) return;
     let current = true;
-    api.search(null, wanted).then(
+    findSources(null, wanted).then(
       (found) => current && setHits(found),
       (e: Error) => current && setError(e.message),
     );

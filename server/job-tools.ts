@@ -20,7 +20,7 @@ const CLOSED_SITE = /(^|\.)linkedin\.com$/i;
 /** More would fill the conversation. */
 const LISTED = 150;
 
-const line = (j: Vacancy) =>
+const line = (j: Vacancy, found: string) =>
   [
     j.id,
     `${j.title}, ${j.company}`,
@@ -30,7 +30,7 @@ const line = (j: Vacancy) =>
     j.note && `because: ${j.note}`,
     !isOpen(j) && "closed",
     isOpen(j) && j.status !== "no" && lacksNumbers(j) && "numbers missing",
-    `found ${j.foundAt.slice(0, 10)}`,
+    `found ${found}`,
     j.url,
   ]
     .filter(Boolean)
@@ -86,7 +86,7 @@ export class JobTools {
     const gaps = gapsOf(jobs).map((g) => `${g.name} (${g.jobs})`);
     return [
       "id | job | where | fit | what the user decided | page",
-      ...jobs.slice(0, LISTED).map(line),
+      ...jobs.slice(0, LISTED).map((j) => line(j, this.#store.dayOf(j.foundAt))),
       ...(jobs.length > LISTED ? [`${jobs.length - LISTED} older ones are left out.`] : []),
       `Names of gaps so far, with how many jobs have them: ${gaps.join(", ") || "none"}`,
     ].join("\n");
