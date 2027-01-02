@@ -30,6 +30,7 @@ import type {
   StorageStatus,
   Turn,
   WorkerSettings,
+  TranscriptLanguage,
 } from "../../shared/types.ts";
 import type { PromptAttachment } from "@/components/ui/prompt-input";
 import type { SpacePurpose } from "../../shared/space-purpose.ts";
@@ -269,6 +270,8 @@ export const api = {
   removeLink: (spaceId: string, sourceId: string, other: string, removed: boolean) =>
     call<void>(`/spaces/${spaceId}/sources/${sourceId}/links`, { other, removed }),
   claims: (s: Source) => call<Claim[]>(`${sourcePath(s)}/claims`),
+  fetchTranscript: (s: Source, language: TranscriptLanguage) =>
+    call<void>(`${sourcePath(s)}/transcript`, { language }),
   text: async (s: Source) => {
     const res = await send(`/api${sourcePath(s)}/text`);
     if (!res.ok) throw new Error("The saved copy could not be opened.");

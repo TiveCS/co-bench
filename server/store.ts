@@ -1458,9 +1458,17 @@ export class Store {
 
   /** Null when the video has no words to read. */
   endWait(id: string, text: string | null) {
-    const row = this.#db
-      .query("SELECT spaceId, title, url FROM sources WHERE id = ? AND waiting = 1")
-      .get(id) as { spaceId: string; title: string; url: string } | null;
+    const waits = this.#db.query("SELECT 1 FROM sources WHERE id = ? AND waiting = 1").get(id);
+    if (waits) this.setTranscript(id, text);
+  }
+
+  /** Takes the place of the one before, if there is one. */
+  setTranscript(id: string, text: string | null) {
+    const row = this.#db.query("SELECT spaceId, title, url FROM sources WHERE id = ?").get(id) as {
+      spaceId: string;
+      title: string;
+      url: string;
+    } | null;
     if (!row) return;
     if (text !== null)
       this.files.write(

@@ -215,3 +215,27 @@ test("the PC's key is added once, can only open the line, and leaves other keys 
   expect(() => allow(`${key("A")}",command="rm`, "/x")).toThrow("not the key");
   expect(() => allow("ssh-rsa AAAA", "/x")).toThrow("not the key");
 });
+
+test("a new transcript replaces the old one, which stays when nothing comes", async () => {
+  const { id } = save("aaaaaaaaaaa", { text: "箱を描く" });
+  let said: Said = { text: null, missing: "Nothing." };
+  const asked: unknown[] = [];
+  const tools = new LibraryTools(
+    store,
+    async (_url, language) => {
+      asked.push(language);
+      return { kind: "video", image: null, ...said };
+    },
+    space,
+    () => {},
+  );
+  expect(await tools.fetchAgain(id, "en")).toContain("The old one is still there");
+  expect(store.text(now(id))).toContain("箱を描く");
+  said = { text: "Draw a box" };
+  expect(await tools.fetchAgain(id, "spoken")).toContain("The new transcript is saved");
+  expect(asked).toEqual(["en", "spoken"]);
+  expect(store.text(now(id))).toContain("Draw a box");
+  expect(store.text(now(id))).not.toContain("箱を描く");
+  expect(tools.search("Draw a box")).toContain(id);
+  expect(tools.search("箱を描く")).not.toContain(id);
+});

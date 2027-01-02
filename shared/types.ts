@@ -257,6 +257,10 @@ export const KEEP_DELETED_DAYS = 30;
 export const KEEP_FINDS_DAYS = 30;
 
 /** How far Co-Bench is with the transcripts it fetches through the user's PC. */
+/** What a video's transcript can be fetched in. "spoken" is whatever the person in it speaks. */
+export const TRANSCRIPT_LANGUAGES = ["spoken", "en", "ja"] as const;
+export type TranscriptLanguage = (typeof TRANSCRIPT_LANGUAGES)[number];
+
 export type PcStatus = {
   /** "resting" when YouTube refused, and "failed" when a transcript broke off and is tried again. */
   state: "checking" | "away" | "fetching" | "resting" | "failed" | "idle";

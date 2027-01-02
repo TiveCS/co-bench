@@ -7,6 +7,7 @@ import { type Browser, chromium, type Locator, type Page } from "playwright";
 import { serve } from "../server/app.ts";
 import { StorageError } from "../server/bucket.ts";
 import { Skills } from "../server/skills.ts";
+import type { Reader } from "../server/reader.ts";
 import { standIn, standInFetcher, standInLook, standInReader } from "../server/stand-in.ts";
 import { Store } from "../server/store.ts";
 import type { Pc } from "../server/transcripts.ts";
@@ -40,6 +41,7 @@ const start = (
   interview = false,
   password: string | null = null,
   pc?: Pc,
+  reader: Reader = standInReader,
 ) => {
   const skills = new Skills(join(dir, name, "skills"), standInFetcher);
   skills.enable("interview", interview);
@@ -47,7 +49,7 @@ const start = (
     store: new Store(join(dir, name)),
     skills,
     agent: standIn(pause),
-    reader: standInReader,
+    reader,
     look: standInLook,
     page,
     port: 0,
@@ -4629,4 +4631,66 @@ test.each([360, 1280])(
     await tab.close();
     await server.stop(true);
   },
+);
+
+test.each([1280, 390])(
+  "a transcript in the wrong language is fetched again, and the old one stays until then (%i wide)",
+  async (width) => {
+    const name = `again-${width}`;
+    const store = new Store(join(dir, name));
+    const { id } = store.createSpace("Drawing", "learn");
+    store.saveSource(id, {
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      title: "How to draw a basic head for beginners",
+      kind: "video",
+      reason: "Starts from a ball.",
+      labels: ["Head"],
+      folder: null,
+      text: "[0:00] 頭は丸です。",
+      image: null,
+    });
+    const problem = `The PC that fetches transcripts is not connected. ${"never-ends-".repeat(12)}`;
+    let answer = Promise.withResolvers<string | null>();
+    const server = start(name, 60, false, null, undefined, async (_url, language) => {
+      const text = await answer.promise;
+      return text
+        ? { kind: "video", text: `${text} (${language})`, image: null }
+        : { kind: "video", text: null, missing: problem, image: null };
+    });
+    const { tab, errors, shot } = await open(server.url, width, 740);
+    await tab.getByRole("button", { name: "Library, 1" }).click();
+    await tab.getByRole("button", { name: /^How to draw a basic head/ }).click();
+    const again = tab.getByRole("button", { name: "Fetch transcript again" });
+    await again.click();
+    await tab.getByRole("menuitem", { name: "Japanese" }).waitFor();
+    expect(await tooWide(tab)).toEqual([]);
+    await shot(`${name}-1`);
+    await tab.getByRole("menuitem", { name: "English" }).click();
+    await tab.getByRole("button", { name: "Fetching…" }).waitFor();
+    expect(await tooWide(tab)).toEqual([]);
+    await shot(`${name}-2`);
+    answer.resolve(null);
+    await tab.getByText("The old transcript stays").first().waitFor();
+    await tab
+      .getByText(/is not connected/)
+      .first()
+      .waitFor();
+    expect(await tooWide(tab)).toEqual([]);
+    await shot(`${name}-3`);
+
+    answer = Promise.withResolvers();
+    await again.click();
+    await tab.getByRole("menuitem", { name: "Spoken language" }).click();
+    await tab.getByRole("button", { name: "Fetching…" }).waitFor();
+    answer.resolve("[0:00] The head is a ball.");
+    await tab.getByText("The new transcript is saved").first().waitFor();
+    await tab.getByRole("button", { name: "Read transcript" }).click();
+    await tab.getByText("The head is a ball. (spoken)").waitFor();
+    expect(await tab.getByText("頭は丸です。").count()).toBe(0);
+    // The one failed try answers with an error status, which the browser logs.
+    expect(errors.filter((e) => !e.includes("502"))).toEqual([]);
+    await tab.close();
+    await server.stop(true);
+  },
+  60_000,
 );

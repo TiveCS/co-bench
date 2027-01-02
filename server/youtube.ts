@@ -1,11 +1,12 @@
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TranscriptLanguage } from "../shared/types.ts";
 import { pcPort, reachesYouTube } from "./pc.ts";
 
 // yt-dlp reads YouTube the way a browser does, so no key or paid service is needed.
 const INSTALL =
-  "yt-dlp is not installed on this computer. The user can add it with: winget install yt-dlp";
+  "yt-dlp is not installed on this computer. It can be added with: winget install yt-dlp";
 
 /** The PC lets only www.youtube.com through, and the video itself is not needed. */
 const through = (port: number) => [
@@ -116,13 +117,19 @@ export function transcript(vtt: string): string {
   return lines.join(" ").trim();
 }
 
-/** The captions that a person wrote in the spoken language, from the two lines that yt-dlp prints about a video. */
-function writtenIn(out: string): string | undefined {
+/** "en" for "en-US" and "en-orig". */
+const base = (language: string) => language.split("-")[0]!;
+
+/** The spoken language, or "NA", and the languages that a person wrote captions in. yt-dlp prints both on a line of their own. */
+function about(out: string): { spoken: string; written: string[] } {
   const [language = "", captions = ""] = out.trim().split("\n");
-  const spoken = language.split("-")[0];
-  if (!captions.startsWith("{")) return undefined;
-  return Object.keys(JSON.parse(captions) as object).find((l) => l.split("-")[0] === spoken);
+  return {
+    spoken: base(language),
+    written: captions.startsWith("{") ? Object.keys(JSON.parse(captions) as object) : [],
+  };
 }
+
+const NAMES = { en: "English", ja: "Japanese" };
 
 export type Said = {
   text: string | null;
@@ -132,12 +139,19 @@ export type Said = {
   later?: "away" | "refused" | "failed";
 };
 
-/** What is said in a video, or why that could not be read. */
-export async function readTranscript(id: string): Promise<Said> {
+/**
+ * What is said in a video, or why that could not be read. Without a language, it takes the spoken one, and another when
+ * that is not there. With one, the user chose it and waits for it, so it takes no other and gives up sooner.
+ */
+export async function readTranscript(id: string, language?: TranscriptLanguage): Promise<Said> {
   const pc = pcPort(process.env);
   if (!Bun.which("yt-dlp")) return { text: null, missing: INSTALL };
   if (pc && !(await reachesYouTube(pc)))
-    return { text: null, missing: "The user's PC is not connected.", later: "away" };
+    return {
+      text: null,
+      missing: "The PC that fetches transcripts is not connected.",
+      later: "away",
+    };
   const dir = await mkdtemp(join(tmpdir(), "co-bench-"));
   try {
     const get = (name: string, ...which: string[]) =>
@@ -153,15 +167,18 @@ export async function readTranscript(id: string): Promise<Said> {
           "--",
           `https://www.youtube.com/watch?v=${id}`,
         ],
-        60,
+        language ? 25 : 60,
         pc,
       );
-    const saved = async (name: string) => {
-      const file = (await readdir(dir)).find((f) => f.startsWith(name) && f.endsWith(".vtt"));
+    /** The saved captions in the wanted language, or else any. Sorted, because a folder lists its files in no fixed order. */
+    const saved = async (name: string, wanted: string, orAny: boolean) => {
+      const files = (await readdir(dir)).filter((f) => f.startsWith(name) && f.endsWith(".vtt"));
+      const file =
+        files.find((f) => base(f.split(".")[1]!) === wanted) ?? (orAny && files.toSorted()[0]);
       return file ? transcript(await Bun.file(join(dir, file)).text()) : "";
     };
-    // "-orig" is the language spoken in the video. Plain "en" or "ja" can also be a translation that YouTube makes on
-    // the spot, and it refuses those to programs.
+    // "-orig" is what is heard: the spoken language, and also every voice that was dubbed in later. Plain "en" or "ja"
+    // can be a translation that YouTube makes on the spot, and it refuses those to programs.
     const { out, problems, failed } = await get(
       "automatic",
       "--write-auto-subs",
@@ -173,14 +190,17 @@ export async function readTranscript(id: string): Promise<Said> {
       "--print",
       "%(subtitles)j",
     );
-    let text = await saved("automatic");
+    const { spoken, written } = about(out);
+    const chosen = language === "en" || language === "ja" ? language : null;
+    const wanted = chosen ?? spoken;
+    let text = await saved("automatic", wanted, !language);
     if (!failed) {
-      // A person hears better than a program. What they wrote in the spoken language comes first, and a translation by a
-      // person only when there is nothing else.
-      const written = writtenIn(out);
-      if (written || !text) {
-        await get("written", "--write-subs", "--sub-langs", written ?? "en.*,ja.*");
-        text = (await saved("written")) || text;
+      // A person hears better than a program. What they wrote in the wanted language comes first, and another
+      // language only when there is nothing else.
+      const byPerson = written.find((l) => base(l) === wanted);
+      if (byPerson || (!text && !language)) {
+        await get("written", "--write-subs", "--sub-langs", byPerson ?? "en.*,ja.*");
+        text = (await saved("written", wanted, !language)) || text;
       }
     }
     if (text) return { text };
@@ -195,7 +215,12 @@ export async function readTranscript(id: string): Promise<Said> {
         ...(pc && { later: "failed" as const }),
       };
     }
-    return { text: null, missing: "This video has no English or Japanese captions." };
+    return {
+      text: null,
+      missing: chosen
+        ? `This video has no ${NAMES[chosen]} captions, except a translation by YouTube, which cannot be fetched.`
+        : "This video has no English or Japanese captions.",
+    };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

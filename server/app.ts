@@ -17,6 +17,7 @@ import {
   type Session,
   type Space,
   type SpaceView,
+  TRANSCRIPT_LANGUAGES,
 } from "../shared/types.ts";
 import { addFile, addLink, linkIn } from "./adding.ts";
 import { type Agent, AgentError } from "./agent.ts";
@@ -38,7 +39,7 @@ import {
   type Upload,
   UploadError,
 } from "./uploads.ts";
-import { type Pc, Transcripts } from "./transcripts.ts";
+import { fetchAgain, type Pc, Transcripts } from "./transcripts.ts";
 import { Turns } from "./turns.ts";
 
 type Config = {
@@ -1017,6 +1018,19 @@ export function serve({
           const source = store.source(space.id, params.source);
           const text = source && store.text(source);
           return text === null ? notFound() : new Response(text);
+        }),
+      },
+      "/api/spaces/:id/sources/:source/transcript": {
+        POST: inSpace(async (space, req, params) => {
+          const source = store.source(space.id, params.source);
+          const wish = await field(req, "language", 10);
+          const language = TRANSCRIPT_LANGUAGES.find((l) => l === wish);
+          if (!source || !language) return notFound();
+          server.timeout(req, 0);
+          const problem = await fetchAgain(store, reader, source, language);
+          if (problem) return Response.json({ error: problem }, { status: 502 });
+          turns.publishEverywhere({ library: true });
+          return new Response(null, { status: 204 });
         }),
       },
       "/api/spaces/:id/sources/:source/original": {

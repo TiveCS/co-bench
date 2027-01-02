@@ -89,7 +89,8 @@ YouTube refuses transcripts to servers in data centers, but not to your PC at ho
 
 The PC then connects by itself when you sign in to Windows. Videos that were saved as a link only get their transcript too,
 one after another. While videos wait, a line at the top of the library says whether your PC is connected and why they wait,
-with a button to try now. Videos without English or Japanese captions stay a link.
+with a button to try now. Videos without English or Japanese captions stay a link. A transcript in the wrong language can be
+replaced: open the video in the library and press "Fetch transcript again", or ask the agent.
 
 Through the PC, the server reaches `www.youtube.com` and nothing else at home. The PC's key cannot open a terminal on the
 server. To undo it, run the second line again with `-Remove` at the end.

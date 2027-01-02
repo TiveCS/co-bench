@@ -3,7 +3,7 @@ import { BlockList, isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
-import { MAX_ADDED, type Picture, type Source } from "../shared/types.ts";
+import { MAX_ADDED, type Picture, type Source, type TranscriptLanguage } from "../shared/types.ts";
 import { isPdf, readPdf } from "./pdf.ts";
 import { type Image, type Original, youtubeId } from "./store.ts";
 import { readTranscript, type Said } from "./youtube.ts";
@@ -25,7 +25,8 @@ export type ReadPage = {
   /** Set when its words can still come through the user's PC. */
   later?: Said["later"];
 };
-export type Reader = (url: string) => Promise<ReadPage>;
+/** The language is for a video whose transcript the user wants in that one and no other. */
+export type Reader = (url: string, language?: TranscriptLanguage) => Promise<ReadPage>;
 /** The words on a page, or null when it has none to read. Cheaper than a Reader, which also gets the pictures. */
 export type Look = (url: string) => Promise<string | null>;
 
@@ -267,7 +268,7 @@ export async function pdfPage(bytes: Uint8Array, name: string): Promise<ReadPage
   };
 }
 
-export const readWeb: Reader = async (address) => {
+export const readWeb: Reader = async (address, language) => {
   const video = youtubeId(new URL(address));
   if (video) {
     // The agent can misremember an address. This lookup fails when there is no such video.
@@ -276,7 +277,7 @@ export const readWeb: Reader = async (address) => {
     );
     const { title } = JSON.parse(new TextDecoder().decode(about.bytes)) as { title?: string };
     const [said, image] = await Promise.all([
-      readTranscript(video),
+      readTranscript(video, language),
       downloadImage(`https://i.ytimg.com/vi/${video}/hqdefault.jpg`),
     ]);
     return { kind: "video", ...said, image, title };
